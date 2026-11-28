@@ -82,6 +82,10 @@ func (s *SQLiteStore) ForceOccurrence(ctx context.Context, input ForceOccurrence
 	if err != nil {
 		return ForceOccurrenceResult{}, err
 	}
+	superseded, err := deleteSupersededJobsTx(ctx, tx, input, job.ID)
+	if err != nil {
+		return ForceOccurrenceResult{}, err
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE media_sources SET status = ?, updated_at = ? WHERE id = ?`, string(domain.MediaSourceActive), encodeTime(now), int64(source.ID)); err != nil {
 		return ForceOccurrenceResult{}, fmt.Errorf("activate forced source occurrence: %w", err)
 	}
@@ -106,7 +110,34 @@ func (s *SQLiteStore) ForceOccurrence(ctx context.Context, input ForceOccurrence
 		return ForceOccurrenceResult{}, fmt.Errorf("commit force occurrence: %w", err)
 	}
 	s.notifyWork()
-	return ForceOccurrenceResult{Source: source, Asset: asset, Job: job}, nil
+	return ForceOccurrenceResult{Source: source, Asset: asset, Job: job, Superseded: superseded}, nil
+}
+
+// deleteSupersededJobsTx deletes the earlier jobs of a requeued path that
+// ended without a result: failed, canceled, or skipped. The new job is the
+// operator's answer to them, and left in the queue they read as a failure
+// nobody dealt with. A completed job stays, it is the history of the file,
+// and so does any job whose publish journal is not committed: the journal
+// owns files only that job's recovery can resolve.
+func deleteSupersededJobsTx(ctx context.Context, tx *sql.Tx, input ForceOccurrenceInput, replacement domain.JobID) ([]DeletedJob, error) {
+	condition := `j.id != ? AND j.library_name = ? AND j.state IN (?, ?, ?)
+	AND EXISTS (SELECT 1 FROM media_sources s WHERE s.id = j.source_id AND s.relative_path = ?)
+	AND EXISTS (SELECT 1 FROM media_assets a WHERE a.id = j.asset_id AND a.relative_path = ?)
+	AND NOT EXISTS (SELECT 1 FROM publish_operations p WHERE p.job_id = j.id AND p.stage != ?)`
+	args := []any{
+		int64(replacement), string(input.LibraryName),
+		string(domain.JobStateFailed), string(domain.JobStateCanceled), string(domain.JobStateSkipped),
+		input.SourceRelativePath, input.AssetRelativePath, committedPublishStage(),
+	}
+	superseded, err := deletedJobsTx(ctx, tx, condition, args...)
+	if err != nil {
+		return nil, fmt.Errorf("superseded jobs of %q: %w", input.SourceRelativePath, err)
+	}
+	// Attempts, attempt events, and publish journals follow by cascade.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM jobs AS j WHERE `+condition, args...); err != nil {
+		return nil, fmt.Errorf("delete superseded jobs of %q: %w", input.SourceRelativePath, err)
+	}
+	return superseded, nil
 }
 
 func currentSourceTx(ctx context.Context, tx *sql.Tx, libraryName domain.LibraryName, relativePath string) (domain.MediaSource, bool, error) {

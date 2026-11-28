@@ -148,6 +148,10 @@ type ForceOccurrenceResult struct {
 	Source domain.MediaSource
 	Asset  domain.MediaAsset
 	Job    domain.Job
+	// Superseded are the earlier jobs of the path that had ended without a
+	// result and were deleted in favor of Job. The caller reclaims what they
+	// left on disk.
+	Superseded []DeletedJob
 }
 
 type CompleteJobOccurrenceInput struct {
