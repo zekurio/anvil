@@ -33,7 +33,7 @@
 .fe-problems-warning { color: var(--warn); }
 .fe-problems-warning:hover, .fe-problems-warning[data-open] { background: var(--warn-soft); }
 .fe-problems:focus-visible, .fe-problem:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.fe-problems-pop { box-sizing: border-box; width: 400px; max-width: calc(100vw - var(--space-6)); max-height: min(480px, var(--available-height)); margin: 0; padding: var(--space-1); overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-raised); color: var(--text); box-shadow: var(--shadow-overlay); }
+.fe-problems-pop { z-index: 50; box-sizing: border-box; width: 400px; max-width: calc(100vw - var(--space-6)); max-height: min(480px, var(--available-height)); margin: 0; padding: var(--space-1); overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-raised); color: var(--text); box-shadow: var(--shadow-overlay); }
 .fe-problems-title { margin: 0; padding: var(--space-1) var(--space-2); font: var(--text-label); color: var(--text-muted); }
 .fe-problems-list { margin: 0; padding: 0; list-style: none; }
 .fe-problem { display: grid; grid-template-columns: 14px minmax(0, 1fr); column-gap: var(--space-2); row-gap: 2px; align-items: start; width: 100%; padding: var(--space-2); border: 0; border-radius: var(--radius-sm); background: none; color: var(--text); text-align: left; cursor: pointer; }

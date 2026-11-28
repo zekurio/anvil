@@ -1,5 +1,12 @@
 /* anvil: dialog, menu, tooltip, toast. Things that float; the only place shadows appear. Colours, spacing and radii come from tokens. */
 
+/* Stacking outside the top layer. Overlays open in the browser's top layer, where z-index means nothing, but the SDK falls back to plain fixed
+   positioning when showPopover() fails, and then a sticky table header (z-index 1) or the page's progress line (6) would paint over them. */
+.av-scrim { z-index: 40; }
+.av-sheet, .av-dialog { z-index: 41; }
+.av-menu, .av-tip { z-index: 50; }
+.av-toasts { z-index: 60; }
+
 /* dialog */
 .av-scrim { position: fixed; inset: 0; margin: 0; padding: 0; border: 0; width: auto; height: auto; background: var(--scrim); }
 .av-dialog { box-sizing: border-box; position: fixed; inset: 0; display: flex; flex-direction: column; width: min(480px, calc(100vw - var(--space-6))); height: fit-content; max-height: calc(100dvh - var(--space-6)); margin: auto; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); color: var(--text); box-shadow: var(--shadow-overlay); font: var(--text-body); }
