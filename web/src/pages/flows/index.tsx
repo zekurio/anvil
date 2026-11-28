@@ -1,3 +1,4 @@
+import { Show } from "solid-js";
 
 import { api, invalidate, keys, type ApiError, type FlowSummary } from "../../api";
 import { appHref, useAppNavigate } from "../../lib/base";
@@ -90,25 +91,25 @@ export default function FlowsPage() {
   return (
     <>
       <Topbar title="Flows">
-        <LinkButton variant="primary" icon="plus" href={appHref("/flows/new")}>
-          New flow
-        </LinkButton>
+        <Show when={flows().length > 0}>
+          <LinkButton variant="primary" icon="plus" href={appHref("/flows/new")}>
+            New flow
+          </LinkButton>
+        </Show>
       </Topbar>
       <div class="av-page-body">
-        <DataTable
-          label="Flows"
-          columns={columns}
-          rows={flows()}
-          rowId={(flow) => flow.id}
-          onRowClick={(flow) => navigate(`/flows/${flow.id}`)}
-          empty={
-            <EmptyState icon="workflow" title="No flows">
+        <Show
+          when={flows().length > 0}
+          fallback={
+            <EmptyState icon="workflow" title="No flows" description="A flow decides how a library's files are encoded and where the results go.">
               <LinkButton variant="primary" icon="plus" href={appHref("/flows/new")}>
                 New flow
               </LinkButton>
             </EmptyState>
           }
-        />
+        >
+          <DataTable label="Flows" columns={columns} rows={flows()} rowId={(flow) => flow.id} onRowClick={(flow) => navigate(`/flows/${flow.id}`)} />
+        </Show>
       </div>
     </>
   );
