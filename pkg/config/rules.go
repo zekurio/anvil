@@ -150,6 +150,30 @@ func CompileRules(rules []Rule, fallback string) (RuleSet, error) {
 	return set, nil
 }
 
+// GlobProblem says what is wrong with a path glob, the kind GlobMatches
+// takes, or returns "" for a valid one. Path rules and the flow's path
+// condition share it.
+func GlobProblem(pattern string) string {
+	pattern = filepath.ToSlash(strings.TrimSpace(pattern))
+	if pattern == "" {
+		return "the glob must not be empty; write a pattern such as \"**/Extras/**\" or \"*.mkv\""
+	}
+	if !doublestar.ValidatePattern(pattern) {
+		return fmt.Sprintf("%q is not a valid glob; write a pattern such as \"**/Extras/**\" or \"*.mkv\"", pattern)
+	}
+	return ""
+}
+
+// libraryNamePattern is what a library may be called. The name keys the
+// library in the store, URLs, job slugs, log lines, and the flow's library
+// condition, so it stays plain, and a library cannot be renamed.
+var libraryNamePattern = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`)
+
+// ValidLibraryName reports whether a library may be called name.
+func ValidLibraryName(name string) bool {
+	return libraryNamePattern.MatchString(name)
+}
+
 // compileRule returns the part of the rule at fault and a message when the
 // rule is not valid.
 func compileRule(rule Rule) (compiledRule, string, string) {
@@ -166,14 +190,10 @@ func compileRule(rule Rule) (compiledRule, string, string) {
 	case RuleFieldPath:
 		switch rule.Op {
 		case RuleOpMatches:
-			pattern := filepath.ToSlash(value)
-			if pattern == "" {
-				return compiled, "value", "the glob must not be empty; write a pattern such as \"**/Extras/**\" or \"*.mkv\""
+			if message := GlobProblem(value); message != "" {
+				return compiled, "value", message
 			}
-			if !doublestar.ValidatePattern(pattern) {
-				return compiled, "value", fmt.Sprintf("%q is not a valid glob; write a pattern such as \"**/Extras/**\" or \"*.mkv\"", value)
-			}
-			compiled.glob = pattern
+			compiled.glob = filepath.ToSlash(value)
 		case RuleOpRegex:
 			if value == "" {
 				return compiled, "value", "the regular expression must not be empty"

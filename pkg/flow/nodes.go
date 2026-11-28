@@ -12,6 +12,8 @@ import (
 // Node type IDs. They are stored in graphs, so they never change.
 const (
 	typeInput              = "input"
+	typeCheckLibrary       = "check.library"
+	typeCheckPath          = "check.path"
 	typeCheckVideoCodec    = "check.video_codec"
 	typeCheckResolution    = "check.resolution"
 	typeCheckHDR           = "check.hdr"
@@ -79,6 +81,8 @@ type nodeDef struct {
 func nodeDefs() []nodeDef {
 	return []nodeDef{
 		inputNode(),
+		checkLibraryNode(),
+		checkPathNode(),
 		checkVideoCodecNode(),
 		checkResolutionNode(),
 		checkHDRNode(),

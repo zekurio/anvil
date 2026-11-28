@@ -1,8 +1,10 @@
 package webapi
 
 import (
+	"fmt"
 	"net/http"
 
+	"github.com/zekurio/anvil/pkg/config"
 	"github.com/zekurio/anvil/pkg/ffmpeg"
 	"github.com/zekurio/anvil/pkg/flow"
 	"github.com/zekurio/anvil/pkg/video"
@@ -18,7 +20,11 @@ func (s *Server) encoders(_ http.ResponseWriter, _ *http.Request) (int, any, err
 
 func (s *Server) flowCheck(graph flow.Graph) FlowCheck {
 	check := flowCheck(graph)
-	if s.EncoderCapabilities == nil || len(graph.Nodes) > flow.MaxNodes || len(graph.Edges) > flow.MaxEdges {
+	if len(graph.Nodes) > flow.MaxNodes || len(graph.Edges) > flow.MaxEdges {
+		return check
+	}
+	check.Issues = append(check.Issues, unknownLibraries(graph, s.Config().Libraries)...)
+	if s.EncoderCapabilities == nil {
 		return check
 	}
 	report := s.EncoderCapabilities()
@@ -48,4 +54,26 @@ func (s *Server) flowCheck(graph flow.Graph) FlowCheck {
 		}
 	}
 	return check
+}
+
+// unknownLibraries warns about each library a library condition names that
+// does not exist. The flow stays valid: a library may be created later, and
+// deleting one must not break the flows that mention it.
+func unknownLibraries(graph flow.Graph, libraries map[string]config.LibraryConfig) []flow.Issue {
+	var issues []flow.Issue
+	for _, node := range graph.Nodes {
+		names, ok := node.Libraries()
+		if !ok {
+			continue
+		}
+		for _, name := range names {
+			if _, exists := libraries[name]; !exists {
+				issues = append(issues, flow.Issue{
+					Severity: flow.SeverityWarning, NodeID: node.ID, Field: "libraries",
+					Message: fmt.Sprintf("There is no library %q. Files only come from existing libraries, so this name never matches.", name),
+				})
+			}
+		}
+	}
+	return issues
 }

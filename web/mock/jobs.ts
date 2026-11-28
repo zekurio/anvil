@@ -3,7 +3,7 @@
 // same job always shows the same history.
 
 import type { AttemptDetail, AttemptEventDetail, AttemptStreamSelection, EventPayload, Job, JobDetail, JobFlow, StreamDecision, StreamSelectionDecision } from "../src/api/types.ts";
-import { absolutePath, db, factsOf, findLibrary, progressOf, publishOf } from "./db.ts";
+import { absolutePath, db, factsOf, findLibrary, placeOf, progressOf, publishOf } from "./db.ts";
 import type { MockFile } from "./fixtures/files.ts";
 import { testGraph } from "./flowcheck.ts";
 
@@ -250,7 +250,7 @@ export function jobDetail(file: MockFile): JobDetail {
   const probed = file.attempt_count > 0;
   let flow: JobFlow | undefined;
   if (stored && probed) {
-    const run = testGraph(stored.graph, factsOf(file));
+    const run = testGraph(stored.graph, factsOf(file), placeOf(file));
     flow = { flow_id: stored.id, flow_name: stored.name, revision: stored.revision, graph: stored.graph, outcome: run.outcome, path: run.path, decisions: run.decisions, plan: run.plan };
   }
   const history = attempts(file, flow);

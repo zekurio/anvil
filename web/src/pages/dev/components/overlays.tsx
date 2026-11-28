@@ -1,6 +1,6 @@
 import { createSignal, Show } from "solid-js";
 
-import { Banner, Button, confirm, Dialog, EmptyState, ErrorState, Field, FolderPicker, Input, LoadingRows, LoadingState, Menu, Spinner, StatusBadge, toast, Tooltip } from "../../../ui";
+import { Banner, Button, confirm, ContextMenu, createContextMenu, Dialog, EmptyState, ErrorState, Field, FolderPicker, Input, LoadingRows, LoadingState, Menu, Spinner, StatusBadge, toast, Tooltip } from "../../../ui";
 import { Item, Section } from "./parts";
 
 export function Overlays() {
@@ -8,6 +8,7 @@ export function Overlays() {
   const [picker, setPicker] = createSignal<"folder" | "file" | null>(null);
   const [picked, setPicked] = createSignal("");
   const [answer, setAnswer] = createSignal("");
+  const context = createContextMenu();
 
   const ask = async () => {
     const yes = await confirm({
@@ -84,6 +85,26 @@ export function Overlays() {
           </Tooltip>
           <Tooltip content="Scans the folder for new and changed files" render={(trigger) => <Button {...trigger} icon="refresh-cw" label="Scan library" />} />
         </div>
+      </Item>
+      <Item title="Context menu">
+        <div
+          class="av-row"
+          tabindex="0"
+          onContextMenu={(event) => {
+            event.preventDefault();
+            void context.open({
+              anchor: { x: event.clientX, y: event.clientY },
+              payload: [
+                { id: "duplicate", label: "Duplicate", icon: "copy", onSelect: () => toast("Duplicated 1 node") },
+                { separator: true },
+                { id: "delete", label: "Delete", icon: "trash-2", danger: true, onSelect: () => toast("Deleted 1 node") },
+              ],
+            });
+          }}
+        >
+          Right-click here
+        </div>
+        <ContextMenu controller={context} label="Node actions" />
       </Item>
       <Item title="Toast">
         <div class="av-row">

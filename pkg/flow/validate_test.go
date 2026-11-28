@@ -279,6 +279,30 @@ func TestValidateOptions(t *testing.T) {
 		want     []Issue
 	}{
 		{
+			name:     "library name that cannot be one",
+			nodeType: typeCheckLibrary,
+			options:  `{"libraries": ["movies", "My Films"]}`,
+			want:     []Issue{problem("n", "libraries", `"My Films" is not a library name. A name has 1 to 64 characters out of a-z, 0-9, "-", and "_".`)},
+		},
+		{
+			name:     "no library chosen",
+			nodeType: typeCheckLibrary,
+			options:  `{"libraries": []}`,
+			want:     []Issue{{Severity: SeverityWarning, NodeID: "n", Field: "libraries", Message: "Choose at least one library, or every file takes the false branch."}},
+		},
+		{
+			name:     "no path glob",
+			nodeType: typeCheckPath,
+			options:  `{"globs": []}`,
+			want:     []Issue{problem("n", "globs", "Add at least one glob.")},
+		},
+		{
+			name:     "invalid path glob",
+			nodeType: typeCheckPath,
+			options:  `{"globs": ["Anime/**", "[a"]}`,
+			want:     []Issue{problem("n", "globs", `"[a" is not a valid glob; write a pattern such as "**/Extras/**" or "*.mkv".`)},
+		},
+		{
 			name:     "unknown option key",
 			nodeType: typeVideoCopy,
 			options:  `{"speed": "fast"}`,

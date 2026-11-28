@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/zekurio/anvil/pkg/config"
 )
 
 // options are a node's settings after decoding: one entry per field of the
@@ -249,6 +251,18 @@ func decodeValue(field Field, value any) (any, string) {
 			return nil, "Must be a list of text values."
 		}
 		return list, ""
+	case FieldLibraryList:
+		list, ok := stringList(value)
+		if !ok {
+			return nil, "Must be a list of library names."
+		}
+		for _, name := range list {
+			if !config.ValidLibraryName(name) {
+				return nil, fmt.Sprintf("%q is not a library name. A name has 1 to 64 characters out of a-z, 0-9, \"-\", and \"_\".", name)
+			}
+		}
+		slices.Sort(list)
+		return slices.Compact(list), ""
 	default:
 		return nil, "Must be a value this field supports."
 	}

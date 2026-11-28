@@ -36,6 +36,9 @@
 .av-edge-remove:hover { background: var(--surface-hover); }
 .av-edge-remove:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 
+/* the box Shift and a drag draw to select nodes; under the nodes, so it never hides one */
+.av-canvas-marquee { position: absolute; z-index: 0; box-sizing: border-box; border: 1px solid var(--accent); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--accent) 8%, transparent); pointer-events: none; }
+
 /* canvas toolbar additions */
 .av-canvas-tools { z-index: 4; cursor: default; }
 .av-canvas-sep { width: 1px; height: 16px; margin: 0 2px; background: var(--line); }

@@ -3,10 +3,11 @@
 // come from the catalog.
 
 import type { Component } from "solid-js";
-import { createSignal, For } from "solid-js";
+import { createEffect, createSignal, For } from "solid-js";
 
 import type { Field as CatalogField, FieldType, OptionValue } from "../../api";
-import { Button, Checkbox, FolderPicker, Input, NumberInput, Segmented, Select, Switch, TokenInput } from "../../ui";
+import { useAppData } from "../../shell/data";
+import { Button, Checkbox, FolderPicker, Input, NumberInput, Segmented, Select, Switch, Textarea, TokenInput } from "../../ui";
 
 export interface ControlProps {
   field: CatalogField;
@@ -123,7 +124,56 @@ function EnumListControl(props: ControlProps) {
   );
 }
 
+/** Lines of "option value" to the flat list the daemon stores. A line without a value adds the option alone, which the check reports. */
+const parsePairs = (text: string): string[] =>
+  text.split("\n").flatMap((line) => {
+    const trimmed = line.trim();
+    if (trimmed === "") return [];
+    const at = trimmed.search(/\s/);
+    return at < 0 ? [trimmed] : [trimmed.slice(0, at), trimmed.slice(at).trim()];
+  });
+
+const formatPairs = (entries: string[]): string => {
+  const lines: string[] = [];
+  for (let index = 0; index < entries.length; index += 2) lines.push(entries.slice(index, index + 2).join(" "));
+  return lines.join("\n");
+};
+
+const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((entry, index) => entry === b[index]);
+
+/** Field.pairs: ffmpeg arguments, one option and its value per line. */
+function PairsControl(props: ControlProps) {
+  // The text as typed, so a trailing space or an empty line survives until the next keystroke.
+  const [text, setText] = createSignal(formatPairs(list(props.value)));
+  // An outside change (undo, reset) rewrites the text; the echo of typing does not.
+  createEffect(
+    () => list(props.value),
+    (value) => {
+      if (!sameList(value, parsePairs(text()))) setText(formatPairs(value));
+    },
+  );
+  return (
+    <Textarea
+      id={props.id}
+      mono
+      rows={Math.max(3, Math.ceil(list(props.value).length / 2) + 1)}
+      placeholder={props.field.placeholder ? `${props.field.placeholder} …` : undefined}
+      invalid={props.invalid}
+      autocomplete="off"
+      spellcheck={false}
+      value={text()}
+      onInput={(event) => {
+        const next = event.currentTarget.value;
+        setText(next);
+        const parsed = parsePairs(next);
+        if (!sameList(parsed, list(props.value))) props.onChange(parsed);
+      }}
+    />
+  );
+}
+
 function StringListControl(props: ControlProps) {
+  if (props.field.pairs) return <PairsControl {...props} />;
   // Field.tokens: simple tokens end at a comma and form a set. Anything else is free-form (an ffmpeg argument may hold a comma) and is kept as typed.
   return (
     <TokenInput
@@ -139,6 +189,29 @@ function StringListControl(props: ControlProps) {
   );
 }
 
+/** A set of library names: one box per stored library, and one for each name the node keeps that no library has any more. */
+function LibraryListControl(props: ControlProps) {
+  const { libraries } = useAppData();
+  const chosen = () => list(props.value);
+  const names = () => [...new Set([...libraries().map((library) => library.name), ...chosen()])].sort();
+  const exists = (name: string) => libraries().some((library) => library.name === name);
+  // Stored sorted, as the daemon decodes the set.
+  const toggle = (name: string) => props.onChange(chosen().includes(name) ? chosen().filter((other) => other !== name) : [...chosen(), name].sort());
+  return (
+    <div id={props.id} class={["fe-checks", { "fe-checks-invalid": props.invalid }]} role="group" aria-label={props.field.label}>
+      <For each={names()} fallback={<span class="fe-check-id">No libraries yet.</span>}>
+        {(name) => (
+          <label class="fe-check">
+            <Checkbox checked={chosen().includes(name)} onChange={() => toggle(name)} />
+            <span class="fe-check-label">{name}</span>
+            {exists(name) ? null : <span class="fe-check-id">missing</span>}
+          </label>
+        )}
+      </For>
+    </div>
+  );
+}
+
 export const CONTROLS: Record<FieldType, Component<ControlProps>> = {
   string: TextControl,
   int: NumberControl,
@@ -151,4 +224,5 @@ export const CONTROLS: Record<FieldType, Component<ControlProps>> = {
   duration: TextControl,
   // The daemon stores the path cleaned; a save checks it against library folders, temp_dir and media_roots.
   path: PathControl,
+  library_list: LibraryListControl,
 };

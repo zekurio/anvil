@@ -1,11 +1,24 @@
 // Node catalog and flow routes.
 
-import type { Flow, FlowCheckRequest, FlowList, FlowSummary, FlowTestRequest, FlowWrite, Graph, Issue, NodeTypes } from "../../src/api/types.ts";
-import { absolutePath, db, factsOf, pathsOverlap, TEMP_DIR } from "../db.ts";
+import type { Flow, FlowCheck, FlowCheckRequest, FlowList, FlowSummary, FlowTestRequest, FlowWrite, Graph, Issue, NodeTypes } from "../../src/api/types.ts";
+import { absolutePath, db, factsOf, pathsOverlap, placeOf, TEMP_DIR } from "../db.ts";
 import { NODE_TYPES } from "../fixtures/catalog.ts";
 import type { StoredFlow } from "../fixtures/flows.ts";
-import { checkGraph, moveOutputs, testGraph } from "../flowcheck.ts";
+import { checkGraph as checkFlow, libraryConditions, moveOutputs, testGraph } from "../flowcheck.ts";
 import { conflict, created, HttpError, invalid, noContent, notFound, objectBody, type Context, type Router } from "../http.ts";
+
+/** As Server.flowCheck: the flow's own check, and a warning for each library a condition names that does not exist. */
+function checkGraph(graph: Graph): FlowCheck {
+  const check = checkFlow(graph);
+  for (const { node, libraries } of libraryConditions(graph)) {
+    for (const name of libraries) {
+      if (!db.libraries.some((library) => library.name === name)) {
+        check.issues.push({ severity: "warning", node_id: node, field: "libraries", message: `There is no library "${name}". Files only come from existing libraries, so this name never matches.` });
+      }
+    }
+  }
+  return check;
+}
 
 function summary(flow: StoredFlow): FlowSummary {
   return {
@@ -100,7 +113,7 @@ export function flowRoutes(router: Router): void {
     if (!check.valid) throw new HttpError(422, "invalid_flow", "The flow has problems, so it cannot be tested yet.", undefined, check.issues);
     // The files whose jobs failed on corrupt data cannot be probed here either.
     if (file.last_error?.includes("Invalid data found")) throw invalid("ffprobe could not read the file: Invalid data found when processing input.", "path");
-    return testGraph(graph, factsOf(file));
+    return { ...testGraph(graph, factsOf(file), placeOf(file)), check };
   });
 
   router.on("GET", "/flows/:id", (ctx) => view(find(ctx)));

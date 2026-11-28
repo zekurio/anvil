@@ -184,6 +184,7 @@ func videoEncodeNode() nodeDef {
 						Key:   "ffmpeg_args",
 						Label: "Extra encoder arguments",
 						Type:  FieldStringList,
+						Pairs: true,
 
 						Default: []string{},
 						Mono:    true,
@@ -319,7 +320,7 @@ func encoderFieldVariant(key string, encoder video.Encoder) (FieldVariant, bool)
 		if len(accepts) == 0 {
 			return FieldVariant{Hidden: true}, true
 		}
-		return FieldVariant{Placeholder: accepts[0], Hint: "Enter each option and value separately. Accepted options: " + strings.Join(accepts, ", ") + "."}, true
+		return FieldVariant{Placeholder: accepts[0], Hint: "One option and its value per line. Accepted options: " + strings.Join(accepts, ", ") + "."}, true
 	default:
 		return FieldVariant{}, false
 	}

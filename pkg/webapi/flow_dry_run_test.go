@@ -69,6 +69,42 @@ func TestFlowDryRun(t *testing.T) {
 	}
 }
 
+// A dry run knows the library that holds the file, and its path below the
+// root, as a job does. A library condition that names no stored library
+// gets a warning, not an error.
+func TestFlowDryRunKnowsTheLibraryAndPath(t *testing.T) {
+	f := newFixture(t, "", nil)
+	film := f.writeMedia("film.mkv")
+	f.mediaLibrary("movies", f.defaultFlow().ID)
+	graph := flow.Graph{
+		Nodes: []flow.Node{
+			{ID: "in", Type: "input"},
+			{ID: "library", Type: "check.library", Options: map[string]any{"libraries": []string{"movies", "gone"}}},
+			{ID: "path", Type: "check.path", Options: map[string]any{"globs": []string{"*.mkv"}}},
+			{ID: "publish", Type: "output.replace"},
+			{ID: "skip", Type: "output.skip"},
+		},
+		Edges: []flow.Edge{
+			{From: "in", To: "library"},
+			{From: "library", To: "path"},
+			{From: "library", Port: 1, To: "skip"},
+			{From: "path", To: "publish"},
+			{From: "path", Port: 1, To: "skip"},
+		},
+	}
+	result := want[FlowTest](t, f.send(http.MethodPost, "/api/v1/flows/test", FlowTestRequest{Graph: graph, Path: film}), http.StatusOK)
+	if !result.Check.Valid || result.Outcome != flow.OutcomeProcess || len(result.Decisions) != 2 ||
+		!strings.HasSuffix(result.Decisions[0], "(library is movies)") || !strings.Contains(result.Decisions[1], "(path is ") {
+		t.Fatalf("dry run = %+v", result)
+	}
+	warned := slices.ContainsFunc(result.Check.Issues, func(issue flow.Issue) bool {
+		return issue.Severity == flow.SeverityWarning && issue.NodeID == "library" && issue.Field == "libraries" && strings.Contains(issue.Message, `"gone"`)
+	})
+	if !warned || slices.ContainsFunc(result.Check.Issues, func(issue flow.Issue) bool { return strings.Contains(issue.Message, `"movies"`) }) {
+		t.Fatalf("issues = %+v, want one warning about gone", result.Check.Issues)
+	}
+}
+
 func TestFlowDryRunOnlyReadsLibraryFiles(t *testing.T) {
 	f := newFixture(t, "", nil)
 	f.writeMedia("film.mkv")

@@ -1,5 +1,5 @@
 import type { JSX } from "@solidjs/web";
-import { Menu as MenuRoot, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/solid/menu";
+import { createMenuController, Menu as MenuRoot, MenuContent, MenuItem, MenuSeparator, MenuTrigger, type MenuController } from "@ui-sdk/solid/menu";
 import { Toast as ToastPart, ToastAction, ToastClose, ToastDescription, ToastRegion, ToastTitle, toast as push } from "@ui-sdk/solid/toast";
 import { Tooltip as TooltipRoot, TooltipContent, TooltipTrigger } from "@ui-sdk/solid/tooltip";
 import { For, Show } from "solid-js";
@@ -40,18 +40,46 @@ export function Menu(props: MenuProps) {
         {props.children}
       </MenuTrigger>
       <MenuContent class="av-menu" align="end" sideOffset={4}>
-        <For each={props.items} keyed={false}>
-          {(entry) => (
-            <Show when={"id" in entry() ? (entry() as Extract<MenuEntry, { id: string }>) : undefined} fallback={<MenuSeparator class="av-menu-sep" />}>
-              {(item) => (
-                <MenuItem class={["av-menu-item", { "av-menu-danger": item().danger }]} value={item().id} disabled={item().disabled} onSelect={() => item().onSelect()}>
-                  <Show when={item().icon}>{(name) => <Icon name={name()} size={14} />}</Show>
-                  {item().label}
-                </MenuItem>
-              )}
-            </Show>
+        <MenuEntries items={props.items} />
+      </MenuContent>
+    </MenuRoot>
+  );
+}
+
+function MenuEntries(props: { items: MenuEntry[] }) {
+  return (
+    <For each={props.items} keyed={false}>
+      {(entry) => (
+        <Show when={"id" in entry() ? (entry() as Extract<MenuEntry, { id: string }>) : undefined} fallback={<MenuSeparator class="av-menu-sep" />}>
+          {(item) => (
+            <MenuItem class={["av-menu-item", { "av-menu-danger": item().danger }]} value={item().id} disabled={item().disabled} onSelect={() => item().onSelect()}>
+              <Show when={item().icon}>{(name) => <Icon name={name()} size={14} />}</Show>
+              {item().label}
+            </MenuItem>
           )}
-        </For>
+        </Show>
+      )}
+    </For>
+  );
+}
+
+/* ---------- Context menu ---------- */
+
+/** Opens a ContextMenu with the entries for what was pressed: `menu.open({ anchor: { x, y }, payload: entries })`. */
+export type ContextMenuController = MenuController<MenuEntry[]>;
+
+export const createContextMenu = (): ContextMenuController => createMenuController<MenuEntry[]>();
+
+/**
+ * Actions at the pointer, for a right-click on something that is not a
+ * button: a node on the canvas. Mounted once; each open brings its own
+ * entries, so one menu serves everything the area holds.
+ */
+export function ContextMenu(props: { controller: ContextMenuController; label: string }) {
+  return (
+    <MenuRoot controller={props.controller}>
+      <MenuContent<MenuEntry[]> class="av-menu" aria-label={props.label} side="bottom" align="start" sideOffset={2}>
+        {(state) => <MenuEntries items={state.payload ?? []} />}
       </MenuContent>
     </MenuRoot>
   );

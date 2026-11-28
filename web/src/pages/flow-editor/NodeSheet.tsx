@@ -175,30 +175,12 @@ function NodeOptions(props: { editor: Editor; id: string; focus: FieldFocus | nu
     },
   );
 
-  const removable = createMemo(() => (draft.order(), editor.canRemove(id)));
-  const copyable = createMemo(() => (draft.order(), editor.canDuplicate(id)));
-
   return (
     <SideSheet
       title={editor.titleOf(node())}
       subtitle={`${editor.kindLabel(node())} · node ${draft.order().indexOf(id) + 1} of ${draft.order().length}`}
       icon={NODE_KINDS[editor.kindOf(node())].icon}
       onClose={() => props.onClose()}
-      footer={
-        <Show when={removable() || copyable()}>
-          <Show when={removable()}>
-            <Button variant="danger" size="sm" icon="trash-2" onClick={() => editor.removeNode(id)}>
-              Delete node
-            </Button>
-          </Show>
-          <span class="av-spacer" />
-          <Show when={copyable()}>
-            <Button variant="ghost" size="sm" icon="copy" onClick={() => editor.duplicate(id)}>
-              Duplicate
-            </Button>
-          </Show>
-        </Show>
-      }
     >
       <Show when={nodeIssues().length > 0}>
         <ul class="fe-issues fe-issues-node" aria-label="Problems with this node">

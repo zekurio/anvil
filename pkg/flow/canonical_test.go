@@ -172,6 +172,14 @@ func TestCanonicalChangesWithMeaning(t *testing.T) {
 	}
 }
 
+func TestCanonicalTreatsLibrariesAsASet(t *testing.T) {
+	first := canonical(t, branching(newNode("which", typeCheckLibrary, map[string]any{"libraries": []any{"tv", "movies"}})))
+	second := canonical(t, branching(newNode("which", typeCheckLibrary, map[string]any{"libraries": []any{"movies", "tv", "movies"}})))
+	if first != second {
+		t.Errorf("library order or repeats changed the canonical form:\n%s\n%s", first, second)
+	}
+}
+
 func TestCanonicalIsValidJSONWithSortedContent(t *testing.T) {
 	data, err := Canonical(viaJSON(t, FromProfile(profileWithOverrides(t))))
 	if err != nil {

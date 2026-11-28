@@ -1,15 +1,16 @@
 // The editing canvas: pan and zoom, drag nodes on the grid, draw edges from
-// output ports, select and delete. It draws with the design system's
-// FlowNode and edgePath, and owns only the pointer work; every change goes
-// through the draft.
+// output ports, select one node or a group, and the right-click actions. It
+// draws with the design system's FlowNode and edgePath, and owns only the
+// pointer work; every change goes through the draft.
 //
 // A node reads its own signal and each edge reads the two nodes it joins, so
-// dragging updates one node and its edges, whatever the size of the flow.
+// dragging updates the nodes that move and their edges, whatever the size of
+// the flow.
 
 import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
 
 import type { GraphEdge, GraphNode } from "../../api";
-import { Button, edgeMidpoint, edgePath, FlowNode, Icon, NODE_HEIGHT, NODE_WIDTH, outputX } from "../../ui";
+import { Button, ContextMenu, createContextMenu, edgeMidpoint, edgePath, FlowNode, Icon, NODE_HEIGHT, NODE_WIDTH, outputX, type MenuEntry } from "../../ui";
 import type { Editor } from "./editor";
 import { GRID, snap } from "./graph";
 
@@ -28,14 +29,31 @@ interface Connecting {
   over: string | null;
 }
 
+/** A box drawn on the empty canvas with Shift held, in canvas coordinates. */
+interface Marquee {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
 const edgeKey = (edge: GraphEdge) => `${edge.from}:${edge.port}`;
+
+const APPLE = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent);
+/** A click that adds to the selection or takes from it. Control-click is the right-click on Apple machines. */
+const additive = (event: MouseEvent) => event.shiftKey || event.metaKey || (event.ctrlKey && !APPLE);
+
+const NO_IDS: ReadonlySet<string> = new Set();
 
 export function EditorCanvas(props: { editor: Editor }) {
   const editor = props.editor;
   const draft = editor.draft;
   let root: HTMLDivElement | undefined;
 
-  const [dragging, setDragging] = createSignal<string | null>(null);
+  const [dragging, setDragging] = createSignal<ReadonlySet<string>>(NO_IDS);
+  const [marquee, setMarquee] = createSignal<Marquee | null>(null);
+  /** The nodes inside the marquee while it is drawn. */
+  const [boxed, setBoxed] = createSignal<ReadonlySet<string>>(NO_IDS);
   const [connecting, setConnecting] = createSignal<Connecting | null>(null);
   const [panning, setPanning] = createSignal(false);
 
@@ -65,6 +83,7 @@ export function EditorCanvas(props: { editor: Editor }) {
 
   const canvasDown = (event: PointerEvent & { currentTarget: HTMLDivElement }) => {
     if ((event.target as Element).closest(".av-node, .av-edge-hit, .av-edge-remove, .av-canvas-tools")) return;
+    if (event.button === 0 && event.shiftKey && pointers.size === 0) return boxDown(event);
     if (event.button !== 0 && event.button !== 1) return;
     // The middle button pans too; without this the browser starts its own scroll mode.
     if (event.button === 1) event.preventDefault();
@@ -126,10 +145,6 @@ export function EditorCanvas(props: { editor: Editor }) {
     return () => el.removeEventListener("wheel", wheel);
   });
 
-  /* ---------- drag a node ---------- */
-
-  let gesture = 0;
-
   /** Runs `cancel` if Escape is pressed before the returned function is called. */
   const onEscape = (cancel: () => void) => {
     const listener = (event: KeyboardEvent) => {
@@ -142,9 +157,60 @@ export function EditorCanvas(props: { editor: Editor }) {
     return () => window.removeEventListener("keydown", listener, true);
   };
 
+  /* ---------- select with a box ---------- */
+
+  /** Shift and a drag on the empty canvas draws a box; the nodes it touches join the selection. */
+  const boxDown = (down: PointerEvent & { currentTarget: HTMLDivElement }) => {
+    const el = down.currentTarget;
+    const start = editor.toWorld(down.clientX, down.clientY);
+    const before = editor.selectedIds();
+    let moved = false;
+    el.setPointerCapture(down.pointerId);
+
+    const move = (event: PointerEvent) => {
+      if (event.pointerId !== down.pointerId) return;
+      if (!moved && Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) < SLOP) return;
+      moved = true;
+      const at = editor.toWorld(event.clientX, event.clientY);
+      const box = { x1: Math.min(start.x, at.x), y1: Math.min(start.y, at.y), x2: Math.max(start.x, at.x), y2: Math.max(start.y, at.y) };
+      setMarquee(box);
+      const inside = draft.current().nodes.filter((node) => node.x < box.x2 && node.x + NODE_WIDTH > box.x1 && node.y < box.y2 && node.y + NODE_HEIGHT > box.y1);
+      setBoxed(new Set(inside.map((node) => node.id)));
+    };
+    const finish = (apply: boolean) => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+      stopEscape();
+      if (el.hasPointerCapture(down.pointerId)) el.releasePointerCapture(down.pointerId);
+      const inside = boxed();
+      setMarquee(null);
+      setBoxed(NO_IDS);
+      // A shift-click on the empty canvas keeps the selection as it was.
+      if (apply && moved && inside.size > 0) editor.selectNodes([...before, ...inside]);
+    };
+    const up = (event: PointerEvent) => {
+      if (event.pointerId === down.pointerId) finish(event.type === "pointerup");
+    };
+    const stopEscape = onEscape(() => finish(false));
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  };
+
+  /* ---------- drag a node ---------- */
+
+  let gesture = 0;
+
+  /** A press on a node selects it. A drag moves it, or the whole selection when the node is part of one. */
   const nodeDown = (id: string, down: PointerEvent & { currentTarget: HTMLDivElement }) => {
     if (down.button !== 0 || (down.target as Element).closest(".av-port-hit")) return;
-    const start = draft.find(id);
+    const starts = new Map<string, GraphNode>();
+    for (const member of editor.groupOf(id)) {
+      const node = draft.find(member);
+      if (node) starts.set(member, node);
+    }
+    const start = starts.get(id);
     if (!start) return;
     const el = down.currentTarget;
     const key = `drag:${++gesture}`;
@@ -156,10 +222,14 @@ export function EditorCanvas(props: { editor: Editor }) {
       const dx = event.clientX - down.clientX;
       const dy = event.clientY - down.clientY;
       if (!moved && Math.hypot(dx, dy) < SLOP) return;
-      if (!moved) setDragging(id);
+      if (!moved) setDragging(new Set(starts.keys()));
       moved = true;
       const k = editor.currentView().k;
-      draft.moveNode(id, snap(start.x + dx / k), snap(start.y + dy / k), { coalesce: key, sticky: true });
+      // The pressed node snaps to the grid and the rest keep their places around it.
+      const tx = snap(start.x + dx / k) - start.x;
+      const ty = snap(start.y + dy / k) - start.y;
+      const positions = new Map([...starts].map(([member, node]) => [member, { x: node.x + tx, y: node.y + ty }]));
+      draft.moveNodes(positions, { coalesce: key, sticky: true });
     };
     const finish = (cancelled: boolean) => {
       el.removeEventListener("pointermove", move);
@@ -167,12 +237,15 @@ export function EditorCanvas(props: { editor: Editor }) {
       el.removeEventListener("pointercancel", up);
       stopEscape();
       if (el.hasPointerCapture(down.pointerId)) el.releasePointerCapture(down.pointerId);
-      setDragging(null);
+      setDragging(NO_IDS);
       const end = draft.find(id);
       // A drag that ends where it began, or was cancelled, leaves no undo step.
       if (cancelled || (moved && end?.x === start.x && end.y === start.y)) draft.abort(key);
       // A press without movement is a click. A drag leaves the selection, and so the sheet, as it was.
-      else if (!moved) editor.select({ kind: "node", id });
+      else if (!moved) {
+        if (additive(down)) editor.toggleNode(id);
+        else editor.select({ kind: "node", id });
+      }
     };
     const up = (event: PointerEvent) => {
       if (event.pointerId === down.pointerId) finish(event.type === "pointercancel");
@@ -234,6 +307,49 @@ export function EditorCanvas(props: { editor: Editor }) {
     return edgePath(from.x + outputX(ports, state.port), from.y + NODE_HEIGHT, over ? over.x + NODE_WIDTH / 2 : state.x, over ? over.y : state.y);
   });
 
+  /* ---------- right-click actions ---------- */
+
+  const menu = createContextMenu();
+
+  const nodeActions = (id: string): MenuEntry[] => {
+    const ids = editor.groupOf(id);
+    const copies = ids.filter(editor.canDuplicate).length;
+    const removals = ids.filter(editor.canRemove).length;
+    return [
+      { id: "duplicate", label: copies > 1 ? `Duplicate ${copies} nodes` : "Duplicate", icon: "copy", disabled: copies === 0, onSelect: () => editor.duplicate(ids) },
+      { separator: true },
+      { id: "delete", label: removals > 1 ? `Delete ${removals} nodes` : "Delete", icon: "trash-2", danger: true, disabled: removals === 0, onSelect: () => editor.removeNodes(ids) },
+    ];
+  };
+
+  const contextMenu = (event: MouseEvent) => {
+    const target = event.target as Element;
+    // The toolbar keeps the browser's menu.
+    if (target.closest(".av-canvas-tools")) return;
+    event.preventDefault();
+    if (connecting() || dragging().size > 0 || marquee()) return;
+    const node = target.closest("[data-node-id]");
+    const edge = target.closest("[data-edge-from]");
+    const item = node ?? edge;
+    let entries: MenuEntry[];
+    if (node) entries = nodeActions(node.getAttribute("data-node-id") as string);
+    else if (edge) {
+      const from = edge.getAttribute("data-edge-from") as string;
+      const port = Number(edge.getAttribute("data-edge-port"));
+      entries = [{ id: "delete-edge", label: "Delete edge", icon: "trash-2", danger: true, onSelect: () => draft.disconnect(from, port) }];
+    } else {
+      entries = [
+        { id: "select-all", label: "Select all", disabled: draft.order().length === 0, onSelect: () => editor.selectAll() },
+        { id: "tidy", label: "Tidy up", onSelect: () => editor.tidyUp() },
+        { id: "fit", label: "Fit to view", onSelect: () => editor.fit() },
+      ];
+    }
+    // From the keyboard (Shift+F10, the menu key) there is no pointer: the menu opens at the focused node or edge.
+    const rect = item?.getBoundingClientRect();
+    const atPointer = !rect || (event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom);
+    void menu.open({ anchor: atPointer || !(item instanceof HTMLElement) ? { x: event.clientX, y: event.clientY } : item, payload: entries });
+  };
+
   /* ---------- view ---------- */
 
   /** Whole pixels, so 1px borders stay sharp at 100%. */
@@ -266,6 +382,7 @@ export function EditorCanvas(props: { editor: Editor }) {
       onPointerMove={canvasMove}
       onPointerUp={canvasUp}
       onPointerCancel={canvasUp}
+      onContextMenu={contextMenu}
     >
       <div class="av-canvas-layer" style={{ transform: `translate(${offset().x}px, ${offset().y}px) scale(${editor.view().k})`, visibility: editor.placed() ? "visible" : "hidden" }}>
         {/* Nodes first in the document, so Tab reaches them before the edges; z-index puts them on top. */}
@@ -291,12 +408,12 @@ export function EditorCanvas(props: { editor: Editor }) {
                 invalid={invalid()}
                 status={editor.marks()?.nodes.has(id) ? "done" : undefined}
                 dimmed={!!editor.marks() && !editor.marks()?.nodes.has(id)}
-                selected={editor.selectedId() === id}
+                selected={editor.selectedIds().has(id) || boxed().has(id)}
                 x={node().x}
                 y={node().y}
                 connectedIn={linked().in.has(id)}
                 connectedOutputs={(type()?.outputs ?? []).map((_, port) => linked().out.has(`${id}:${port}`))}
-                dragging={dragging() === id}
+                dragging={dragging().has(id)}
                 dropTarget={connecting()?.targets.has(id)}
                 onPointerDown={(event) => nodeDown(id, event)}
                 onKeyDown={(event) => {
@@ -327,6 +444,8 @@ export function EditorCanvas(props: { editor: Editor }) {
                     tabindex="0"
                     role="button"
                     aria-pressed={isSelectedEdge(edge()) ? "true" : "false"}
+                    data-edge-from={edge().from}
+                    data-edge-port={edge().port}
                     aria-label={`Edge from ${editor.titleOf(draft.node(edge().from))} to ${editor.titleOf(draft.node(edge().to))}`}
                     onPointerDown={(event) => {
                       if (event.button === 0) select();
@@ -359,6 +478,15 @@ export function EditorCanvas(props: { editor: Editor }) {
           <Show when={preview()}>{(d) => <path class="av-edge av-edge-preview" d={d()} />}</Show>
         </svg>
 
+        <Show when={marquee()}>
+          {(box) => (
+            <div
+              class="av-canvas-marquee"
+              style={{ left: `${box().x1}px`, top: `${box().y1}px`, width: `${box().x2 - box().x1}px`, height: `${box().y2 - box().y1}px`, "border-width": `${1 / editor.view().k}px` }}
+            />
+          )}
+        </Show>
+
         <Show when={removeHandle()}>
           {(handle) => (
             <button
@@ -388,6 +516,8 @@ export function EditorCanvas(props: { editor: Editor }) {
           Tidy up
         </Button>
       </div>
+
+      <ContextMenu controller={menu} label="Canvas actions" />
     </div>
   );
 }

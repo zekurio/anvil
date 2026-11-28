@@ -66,6 +66,10 @@ const (
 	// FieldPath is a JSON string holding an absolute folder path, edited
 	// with the daemon's folder picker. It is stored cleaned.
 	FieldPath FieldType = "path"
+	// FieldLibraryList is a JSON array of library names, edited by ticking
+	// the stored libraries. It decodes sorted and without repeats, since
+	// it is a set.
+	FieldLibraryList FieldType = "library_list"
 )
 
 // Field describes one option of a node type.
@@ -94,6 +98,10 @@ type Field struct {
 	// typed: an entry ends at Enter only, pasted text splits on line
 	// breaks only, and repeats stay, as ffmpeg arguments need.
 	Tokens bool `json:"tokens,omitempty"`
+	// Pairs marks a string_list read as option/value pairs, such as ffmpeg
+	// arguments, where no entry holds whitespace. The editor shows one pair
+	// per line and still stores the flat list.
+	Pairs bool `json:"pairs,omitempty"`
 	// Suffix is the unit shown inside the input, e.g. "kb/s".
 	Suffix string `json:"suffix,omitempty"`
 	// Mono renders the value in the monospace face: codec ids, globs,

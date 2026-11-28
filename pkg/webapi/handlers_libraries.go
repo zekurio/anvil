@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/zekurio/anvil/pkg/config"
@@ -18,10 +17,6 @@ import (
 	"github.com/zekurio/anvil/pkg/staging"
 	"github.com/zekurio/anvil/pkg/store"
 )
-
-// libraryName is what a new library may be called. The name is part of
-// URLs, job slugs, and log lines, so it stays plain.
-var libraryName = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`)
 
 // maxRequeuePaths bounds one requeue request.
 const maxRequeuePaths = 1000
@@ -181,7 +176,7 @@ func (s *Server) createLibrary(_ http.ResponseWriter, r *http.Request) (int, any
 	if err := decodeBody(r, &write); err != nil {
 		return fail(err)
 	}
-	if !libraryName.MatchString(write.Name) {
+	if !config.ValidLibraryName(write.Name) {
 		return fail(invalidf("name", "A library name has 1 to 64 characters out of a-z, 0-9, \"-\", and \"_\"."))
 	}
 	library, err := libraryConfig(write)

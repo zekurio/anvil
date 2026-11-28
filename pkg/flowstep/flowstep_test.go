@@ -2,6 +2,7 @@ package flowstep
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -39,5 +40,56 @@ func TestFlowBlocksOnlyKnownUnavailableEncode(t *testing.T) {
 	job.RenderDevice = "/dev/dri/renderD129"
 	if err := block.Run(t.Context(), &job); err != nil {
 		t.Errorf("report for another device blocked encode: %v", err)
+	}
+}
+
+func TestFlowBranchesOnTheLibraryAndPath(t *testing.T) {
+	check := func(id, nodeType string, options map[string]any) flow.Node {
+		return flow.Node{ID: id, Type: nodeType, Options: options}
+	}
+	graph, err := json.Marshal(flow.Graph{
+		Nodes: []flow.Node{
+			{ID: "in", Type: "input"},
+			check("library", "check.library", map[string]any{"libraries": []string{"anime"}}),
+			check("path", "check.path", map[string]any{"globs": []string{"Shows/**"}}),
+			{ID: "publish", Type: "output.replace"},
+			{ID: "skip", Type: "output.skip"},
+		},
+		Edges: []flow.Edge{
+			{From: "in", Port: 0, To: "library"},
+			{From: "library", Port: 0, To: "path"},
+			{From: "library", Port: 1, To: "skip"},
+			{From: "path", Port: 0, To: "publish"},
+			{From: "path", Port: 1, To: "skip"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		library string
+		input   string
+		want    string
+	}{
+		{"anime", "/srv/anime/Shows/a/e01.mkv", "publish"},
+		{"anime", "/srv/anime/Films/b.mkv", "skip"},
+		{"movies", "/srv/anime/Shows/a/e01.mkv", "skip"},
+	}
+	for _, test := range tests {
+		job := &pipeline.JobContext{
+			Library:   domain.Library{Name: domain.LibraryName(test.library), Path: "/srv/anime/"},
+			InputPath: test.input,
+			Flow:      domain.FlowSnapshot{Name: "split", Graph: graph},
+			Probe:     &domain.ProbeResult{},
+		}
+		if err := (Block{}).Run(t.Context(), job); err != nil && !errors.Is(err, ErrSkipped) {
+			t.Fatalf("%s %s: %v", test.library, test.input, err)
+		}
+		if job.FlowResolution == nil {
+			t.Fatalf("%s %s: no resolution", test.library, test.input)
+		}
+		if path := job.FlowResolution.Path; path[len(path)-1] != test.want {
+			t.Errorf("%s %s: path = %v, want it to end at %s", test.library, test.input, path, test.want)
+		}
 	}
 }

@@ -10,10 +10,15 @@ import (
 	"github.com/zekurio/anvil/pkg/video"
 )
 
-// Facts is everything evaluating a flow may look at: the probe of the input
-// file and the job metadata gathered before it.
+// Facts is everything evaluating a flow may look at: where the input file
+// came from, its probe, and the job metadata gathered before it.
 type Facts struct {
-	Probe domain.ProbeResult
+	// Library is the library the file was queued from.
+	Library domain.LibraryName
+	// RelativePath is the file's slash-separated path below the library
+	// root, such as "Anime/Show/episode.mkv".
+	RelativePath string
+	Probe        domain.ProbeResult
 	// Metadata supplies OriginalLanguage for the "orig" language token.
 	Metadata domain.JobMetadata
 }

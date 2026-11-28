@@ -265,10 +265,14 @@ function Editor(props: { data: Loaded; onReload: () => void }) {
       }
       if (typing) return;
       if (mod && key === "d") {
-        const id = editor.selectedId();
-        if (!id) return;
+        if (editor.selectedIds().size === 0) return;
         event.preventDefault();
-        editor.duplicate(id);
+        editor.duplicate(editor.selectedIds());
+        return;
+      }
+      if (mod && key === "a" && !target.closest(".av-sheet")) {
+        event.preventDefault();
+        editor.selectAll();
         return;
       }
       if (mod || event.altKey) return;
@@ -286,8 +290,8 @@ function Editor(props: { data: Loaded; onReload: () => void }) {
       }
       const step = ARROWS[event.key];
       if (!step || !(target === document.body || target.closest(".av-canvas"))) return;
-      // The node that has focus, or else the selected one.
-      const id = target.closest("[data-node-id]")?.getAttribute("data-node-id") ?? editor.selectedId();
+      // The node that has focus, or else the selected ones.
+      const id = target.closest("[data-node-id]")?.getAttribute("data-node-id") ?? [...editor.selectedIds()][0];
       if (!id) return;
       event.preventDefault();
       const reach = event.shiftKey ? 4 : 1;

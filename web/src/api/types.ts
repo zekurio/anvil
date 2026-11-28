@@ -70,8 +70,8 @@ export interface Section {
   fields: Field[];
 }
 
-/** "duration" is a Go duration string such as "20s"; "path" an absolute folder path, stored cleaned. */
-export type FieldType = "string" | "int" | "float" | "bool" | "enum" | "enum_list" | "string_list" | "duration" | "path";
+/** "duration" is a Go duration string such as "20s"; "path" an absolute folder path, stored cleaned; "library_list" a set of library names, stored sorted. */
+export type FieldType = "string" | "int" | "float" | "bool" | "enum" | "enum_list" | "string_list" | "duration" | "path" | "library_list";
 
 export interface Field {
   key: string;
@@ -96,6 +96,8 @@ export interface Field {
    * breaks only, and repeats stay.
    */
   tokens?: boolean;
+  /** Marks a string_list of option/value pairs, such as ffmpeg arguments: the editor shows one pair per line and stores the flat list. */
+  pairs?: boolean;
   /** Unit shown inside the input, e.g. "kb/s". */
   suffix?: string;
   mono?: boolean;

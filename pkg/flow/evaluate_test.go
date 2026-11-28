@@ -43,6 +43,16 @@ func TestEvaluateConditions(t *testing.T) {
 		want     bool
 		reason   string
 	}{
+		{"library listed", typeCheckLibrary, map[string]any{"libraries": []string{"anime", "movies"}}, Facts{Library: "movies"}, true, "library is movies"},
+		{"library not listed", typeCheckLibrary, map[string]any{"libraries": []string{"anime"}}, Facts{Library: "movies"}, false, "library is movies"},
+		{"library none chosen", typeCheckLibrary, nil, Facts{Library: "movies"}, false, "library is movies"},
+		{"library unknown", typeCheckLibrary, map[string]any{"libraries": []string{"anime"}}, Facts{}, false, "library is unknown"},
+		{"path below a folder", typeCheckPath, nil, Facts{RelativePath: "Anime/Show/e01.mkv"}, true, "path is Anime/Show/e01.mkv"},
+		{"path any of several", typeCheckPath, map[string]any{"globs": []string{"Kids/**", "**/Season 01/*"}}, Facts{RelativePath: "TV/Show/Season 01/e01.mkv"}, true, "path is TV/Show/Season 01/e01.mkv"},
+		{"path glob on the file name", typeCheckPath, map[string]any{"globs": []string{"*.mp4"}}, Facts{RelativePath: "Movies/film.mp4"}, true, "path is Movies/film.mp4"},
+		{"path not matched", typeCheckPath, nil, Facts{RelativePath: "Movies/Anime.mkv"}, false, "path is Movies/Anime.mkv"},
+		{"path unknown", typeCheckPath, nil, Facts{}, false, "path is unknown"},
+
 		{"video codec listed", typeCheckVideoCodec, map[string]any{"codecs": []string{"h264", "hevc"}}, probeOf(hevc), true, "video codec is hevc"},
 		{"video codec not listed", typeCheckVideoCodec, map[string]any{"codecs": []string{"hevc"}}, probeOf(sdr), false, "video codec is h264"},
 		{"video codec default is av1", typeCheckVideoCodec, nil, probeOf(videoStream("av1", 1920, 1080)), true, "video codec is av1"},
@@ -510,6 +520,9 @@ func TestSummaries(t *testing.T) {
 		want     string
 	}{
 		{typeInput, nil, "every queued file"},
+		{typeCheckLibrary, map[string]any{"libraries": []string{"tv", "movies", "tv"}}, "library in movies, tv"},
+		{typeCheckLibrary, nil, "library in nothing"},
+		{typeCheckPath, nil, "path matches Anime/**"},
 		{typeCheckVideoCodec, map[string]any{"codecs": []string{"mpeg2", "h264"}}, "video.codec in h264, mpeg2"},
 		{typeCheckVideoCodec, map[string]any{"codecs": []string{}}, "video.codec in nothing"},
 		{typeCheckResolution, map[string]any{"resolution": "2160p"}, "at least 2160p"},

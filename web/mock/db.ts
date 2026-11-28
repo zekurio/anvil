@@ -4,7 +4,7 @@
 import type { Arr, DaemonValues, EncoderProbeState, FileFacts, FileStatus, JobState, Library, LibraryFile, LibraryStats, LibraryWrite, Progress } from "../src/api/types.ts";
 import { generateFiles, type MockFile } from "./fixtures/files.ts";
 import { initialFlows, type StoredFlow } from "./fixtures/flows.ts";
-import { publishPolicy, type Publish } from "./flowcheck.ts";
+import { publishPolicy, type Place, type Publish } from "./flowcheck.ts";
 
 export const VERSION = "0.5.0";
 export const WORKERS = 2;
@@ -223,7 +223,7 @@ export function absolutePath(file: MockFile): string {
 /** How the library's flow publishes the file now. A file the flow skips, or a library without a flow, counts as replaced in place. */
 export function publishOf(file: MockFile): Publish {
   const flow = db.flows.find((f) => f.id === findLibrary(file.library)?.flow_id);
-  return (flow && publishPolicy(flow.graph, factsOf(file))) ?? { mode: "replace", destination: "", keep_source: false, preserve_structure: false, prune_empty_dirs: false };
+  return (flow && publishPolicy(flow.graph, factsOf(file), placeOf(file))) ?? { mode: "replace", destination: "", keep_source: false, preserve_structure: false, prune_empty_dirs: false };
 }
 
 const RESOLUTION_LABEL: Record<number, string> = { 2160: "2160p", 1080: "1080p", 720: "720p", 480: "480p" };
@@ -253,6 +253,11 @@ export function fileView(file: MockFile): LibraryFile {
     ...(file.status === "running" ? { progress: progressOf(file) } : {}),
     updated_at: new Date(file.updated_at).toISOString(),
   };
+}
+
+/** The library and library-relative path a flow's library and path conditions read. */
+export function placeOf(file: MockFile): Place {
+  return { library: file.library, relative: file.path };
 }
 
 export function factsOf(file: MockFile): FileFacts {

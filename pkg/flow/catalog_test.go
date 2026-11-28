@@ -20,6 +20,8 @@ func TestCatalogListsEveryNodeTypeInPaletteOrder(t *testing.T) {
 		outputs []string
 	}{
 		{"input", KindInput, "Input", "Input file", []string{""}},
+		{"check.library", KindCondition, "Inspect", "Check library", []string{"true", "false"}},
+		{"check.path", KindCondition, "Inspect", "Check path", []string{"true", "false"}},
 		{"check.video_codec", KindCondition, "Inspect", "Check video codec", []string{"true", "false"}},
 		{"check.resolution", KindCondition, "Inspect", "Check resolution", []string{"true", "false"}},
 		{"check.hdr", KindCondition, "Inspect", "Check HDR", []string{"true", "false"}},
@@ -67,7 +69,8 @@ func TestCatalogListsEveryNodeTypeInPaletteOrder(t *testing.T) {
 func TestCatalogIsAFreshCopy(t *testing.T) {
 	first := Catalog()
 	first[0].Label = "changed"
-	encode := first[9]
+	at := slices.IndexFunc(first, func(nodeType NodeType) bool { return nodeType.ID == typeVideoEncode })
+	encode := first[at]
 	encode.Sections[0].Fields[0].Default = "changed"
 	encode.Sections[0].Fields[0].Choices[0].Value = "changed"
 	encode.Sections[1].Fields[1].VisibleWhen.Key = "changed"
@@ -76,11 +79,11 @@ func TestCatalogIsAFreshCopy(t *testing.T) {
 	if second[0].Label != "Input file" {
 		t.Errorf("label leaked: %q", second[0].Label)
 	}
-	field := second[9].Sections[0].Fields[0]
+	field := second[at].Sections[0].Fields[0]
 	if field.Default != "av1" || field.Choices[0].Value != "av1" {
 		t.Errorf("field leaked: %+v", field)
 	}
-	if key := second[9].Sections[1].Fields[1].VisibleWhen.Key; key != "quality_mode" {
+	if key := second[at].Sections[1].Fields[1].VisibleWhen.Key; key != "quality_mode" {
 		t.Errorf("visibility leaked: %q", key)
 	}
 	if def := nodeDefsByID[typeVideoEncode]; def.Sections[0].Fields[0].Default != "av1" {
@@ -200,7 +203,7 @@ func checkFieldDefault(t *testing.T, name string, field Field) {
 		_, ok = wire.(float64)
 	case FieldBool:
 		_, ok = wire.(bool)
-	case FieldEnumList, FieldStringList:
+	case FieldEnumList, FieldStringList, FieldLibraryList:
 		var entries []any
 		entries, ok = wire.([]any)
 		for _, entry := range entries {

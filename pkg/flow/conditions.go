@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/zekurio/anvil/pkg/config"
 	"github.com/zekurio/anvil/pkg/domain"
 	"github.com/zekurio/anvil/pkg/language"
 )
@@ -24,6 +25,106 @@ func comparisonField(first, firstLabel, second, secondLabel string) Field {
 		Choices:   []Choice{{Value: first, Label: firstLabel}, {Value: second, Label: secondLabel}},
 		Segmented: true,
 		Half:      true,
+	}
+}
+
+func checkLibraryNode() nodeDef {
+	return nodeDef{
+		NodeType: NodeType{
+			ID:          typeCheckLibrary,
+			Kind:        KindCondition,
+			Group:       groupInspect,
+			Label:       "Check library",
+			Description: "Branches on the library the file was queued from, so one flow can treat libraries differently.",
+			Outputs:     conditionOutputs(),
+			Sections: []Section{{Title: "Condition", Fields: []Field{{
+				Key:     "libraries",
+				Label:   "Libraries",
+				Type:    FieldLibraryList,
+				Hint:    "True when the file comes from any of these.",
+				Default: []string{},
+			}}}},
+		},
+		// No library is valid, as a fresh node is, but sends every file down
+		// the false branch.
+		warn: func(o options) []optionProblem {
+			return requireEntries(o, "libraries", "Choose at least one library, or every file takes the false branch.")
+		},
+		summary: func(o options) string {
+			return "library in " + listOr(o.list("libraries"), "nothing")
+		},
+		test: func(o options, facts Facts) (bool, string) {
+			if facts.Library == "" {
+				return false, "library is unknown"
+			}
+			return slices.Contains(o.list("libraries"), string(facts.Library)), "library is " + string(facts.Library)
+		},
+	}
+}
+
+// Libraries returns the library names a check.library node tests for, and
+// false for any other node or one whose options do not decode. The flow
+// itself cannot know which libraries exist; the web API warns about a name
+// that is not one of them.
+func (n Node) Libraries() ([]string, bool) {
+	if n.Type != typeCheckLibrary {
+		return nil, false
+	}
+	decoded, problems := decodeOptions(nodeDefsByID[typeCheckLibrary], n.Options)
+	if len(problems) != 0 {
+		return nil, false
+	}
+	return decoded.list("libraries"), true
+}
+
+func checkPathNode() nodeDef {
+	return nodeDef{
+		NodeType: NodeType{
+			ID:          typeCheckPath,
+			Kind:        KindCondition,
+			Group:       groupInspect,
+			Label:       "Check path",
+			Description: "Branches on where the file lies inside its library.",
+			Outputs:     conditionOutputs(),
+			// Not tokens: a glob may hold a comma in braces, as in
+			// "*.{mkv,mp4}".
+			Sections: []Section{{Title: "Condition", Fields: []Field{{
+				Key:         "globs",
+				Label:       "Paths",
+				Type:        FieldStringList,
+				Hint:        "Globs on the path below the library root. One without a slash also matches the file name. True when any matches.",
+				Default:     []string{"Anime/**"},
+				Mono:        true,
+				Placeholder: "**/Season 01/*",
+			}}}},
+		},
+		check: func(o options) []optionProblem {
+			if problems := requireEntries(o, "globs", "Add at least one glob."); problems != nil {
+				return problems
+			}
+			for _, glob := range o.list("globs") {
+				if message := config.GlobProblem(glob); message != "" {
+					return []optionProblem{{Field: "globs", Message: sentence(message)}}
+				}
+			}
+			return nil
+		},
+		summary: func(o options) string {
+			return "path matches " + listOr(o.list("globs"), "nothing")
+		},
+		test: func(o options, facts Facts) (bool, string) {
+			if facts.RelativePath == "" {
+				return false, "path is unknown"
+			}
+			reason := "path is " + facts.RelativePath
+			for _, glob := range o.list("globs") {
+				// check has rejected an invalid glob, so err is never set.
+				if matched, err := config.GlobMatches(strings.TrimSpace(glob), facts.RelativePath); err == nil && matched {
+					return true, reason
+				}
+			}
+			return false, reason
+		},
 	}
 }
 

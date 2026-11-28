@@ -5,14 +5,15 @@
 
 import { createMemo, createSignal, flush } from "solid-js";
 
-import { api, ApiError, errorMessage, type FlowTest, type GraphNode, type NodeType } from "../../api";
+import { api, ApiError, errorMessage, type FlowTest, type GraphEdge, type GraphNode, type NodeType } from "../../api";
 import { NODE_HEIGHT, NODE_KINDS, NODE_WIDTH, type NodeKind } from "../../ui";
 import { createLiveCheck, type LiveCheckSeed } from "./check";
 import { createDraft, type DraftSnapshot } from "./draft";
-import { ancestors, BRANCH, freePosition, GRID, outgoing, pathTo, ROW, sameGraph, snap, type Doc } from "./graph";
+import { ancestors, BRANCH, freePosition, freshId, GRID, isFree, outgoing, pathTo, ROW, sameGraph, snap, type Doc } from "./graph";
 import { tidy } from "./tidy";
 
-export type Selection = { kind: "node"; id: string } | { kind: "edge"; from: string; port: number } | null;
+/** One node opens its sheet; several (always two or more) move, duplicate and delete together. */
+export type Selection = { kind: "node"; id: string } | { kind: "nodes"; ids: readonly string[] } | { kind: "edge"; from: string; port: number } | null;
 
 export interface View {
   /** Canvas offset in px. */
@@ -92,12 +93,24 @@ export function createEditor(init: EditorInit) {
   const selection = createMemo<Selection>(() => {
     const current = rawSelection();
     if (current?.kind === "node") return draft.order().includes(current.id) ? current : null;
+    if (current?.kind === "nodes") {
+      const live = new Set(draft.order());
+      const ids = current.ids.filter((id) => live.has(id));
+      if (ids.length === current.ids.length) return current;
+      return ids.length > 1 ? { kind: "nodes", ids } : ids[0] !== undefined ? { kind: "node", id: ids[0] } : null;
+    }
     if (current?.kind === "edge") return draft.edges().some((edge) => edge.from === current.from && edge.port === current.port) ? current : null;
     return null;
   });
   const selectedId = createMemo(() => {
     const current = selection();
     return current?.kind === "node" ? current.id : undefined;
+  });
+  /** Every selected node, one or many. */
+  const selectedIds = createMemo<ReadonlySet<string>>(() => {
+    const current = selection();
+    if (current?.kind === "node") return new Set([current.id]);
+    return current?.kind === "nodes" ? new Set(current.ids) : EMPTY;
   });
 
   /* ---------- test on a file ---------- */
@@ -209,6 +222,22 @@ export function createEditor(init: EditorInit) {
     reveal(next.id);
   };
 
+  /** Selects these nodes: none clears the selection, one opens its sheet, more select them together. */
+  const selectNodes = (ids: Iterable<string>) => {
+    const unique = [...new Set(ids)];
+    if (unique.length > 1) return select({ kind: "nodes", ids: unique });
+    select(unique[0] === undefined ? null : { kind: "node", id: unique[0] });
+  };
+
+  /** Adds a node to the selection, or takes it out: a shift-click. */
+  const toggleNode = (id: string) => {
+    const current = selectedIds();
+    selectNodes(current.has(id) ? [...current].filter((other) => other !== id) : [...current, id]);
+  };
+
+  /** What a node's actions apply to: the whole selection when the node is part of it, else the node alone. */
+  const groupOf = (id: string): string[] => (selectedIds().has(id) ? [...selectedIds()] : [id]);
+
   /* ---------- edits that need the catalog or the view ---------- */
 
   /** A flow has one input, so the only input node cannot go; every other node can. */
@@ -271,33 +300,75 @@ export function createEditor(init: EditorInit) {
     return id;
   };
 
-  const duplicate = (id: string): string | undefined => {
-    const node = draft.find(id);
-    if (!node || !canDuplicate(id)) return undefined;
-    const at = freePosition(node.x + 2 * GRID, node.y + ROW, draft.current().nodes);
-    const copy = draft.addNode(node.type, at.x, at.y, undefined, node);
-    check.hint(copy, check.summary(id, typeOf(node)));
-    select({ kind: "node", id: copy });
-    return copy;
+  /**
+   * Copies nodes with their options and labels, and the edges among them, in
+   * one step. The copies keep their layout, shifted down until none of them
+   * lands on another node, and become the selection. An input is never
+   * copied: a flow has one.
+   */
+  const duplicate = (ids: Iterable<string>): string[] => {
+    const sources = [...ids].filter(canDuplicate).map((id) => draft.find(id) as GraphNode);
+    if (sources.length === 0) return [];
+    const nodes = draft.current().nodes;
+    let dx = 2 * GRID;
+    let dy = ROW;
+    if (sources.length === 1) {
+      const only = sources[0] as GraphNode;
+      const at = freePosition(only.x + dx, only.y + dy, nodes);
+      dx = at.x - only.x;
+      dy = at.y - only.y;
+    } else {
+      for (let tries = 0; tries < 40 && !sources.every((node) => isFree(node.x + dx, node.y + dy, nodes)); tries++) dy += ROW;
+    }
+    const taken = [...nodes];
+    const renamed = new Map<string, string>();
+    const copies: GraphNode[] = sources.map((node) => {
+      const id = freshId(node.type, taken);
+      renamed.set(node.id, id);
+      const copy: GraphNode = { ...structuredClone(node), id, x: node.x + dx, y: node.y + dy };
+      taken.push(copy);
+      return copy;
+    });
+    const edges: GraphEdge[] = draft
+      .current()
+      .edges.filter((edge) => renamed.has(edge.from) && renamed.has(edge.to))
+      .map((edge) => ({ from: renamed.get(edge.from) as string, port: edge.port, to: renamed.get(edge.to) as string }));
+    draft.insert(copies, edges);
+    for (const node of sources) check.hint(renamed.get(node.id) as string, check.summary(node.id, typeOf(node)));
+    selectNodes(copies.map((copy) => copy.id));
+    return copies.map((copy) => copy.id);
   };
 
-  const removeNode = (id: string) => {
-    if (canRemove(id)) draft.removeNode(id);
+  /** Deletes the nodes that may go, in one step. The only input stays. */
+  const removeNodes = (ids: Iterable<string>) => {
+    const wanted = new Set(ids);
+    const inputs = draft.current().nodes.filter(isInput);
+    // Every input but one may go, even when all of them are named.
+    const keep = inputs.every((node) => wanted.has(node.id)) ? inputs[0]?.id : undefined;
+    draft.removeNodes([...wanted].filter((id) => id !== keep && draft.find(id)));
   };
 
-  /** Deletes the selected node or edge. Returns false when there was nothing it could delete. */
+  /** Deletes the selected nodes or edge. Returns false when there was nothing it could delete. */
   const removeSelection = (): boolean => {
     const current = selection();
-    if (current?.kind === "edge") draft.disconnect(current.from, current.port);
-    else if (current?.kind === "node" && canRemove(current.id)) draft.removeNode(current.id);
-    else return false;
+    if (current?.kind === "edge") {
+      draft.disconnect(current.from, current.port);
+      return true;
+    }
+    const ids = [...selectedIds()];
+    if (!ids.some(canRemove)) return false;
+    removeNodes(ids);
     return true;
   };
 
+  /** Moves a node by whole grid steps; a selected node takes the rest of the selection along. */
   const nudge = (id: string, dx: number, dy: number) => {
-    const node = draft.find(id);
-    if (!node) return;
-    draft.moveNode(id, snap(node.x) + dx * GRID, snap(node.y) + dy * GRID, { coalesce: `nudge:${id}` });
+    const positions = new Map<string, { x: number; y: number }>();
+    for (const member of groupOf(id)) {
+      const node = draft.find(member);
+      if (node) positions.set(member, { x: snap(node.x) + dx * GRID, y: snap(node.y) + dy * GRID });
+    }
+    draft.moveNodes(positions, { coalesce: `nudge:${[...positions.keys()].join(",")}` });
     reveal(id);
   };
 
@@ -354,7 +425,12 @@ export function createEditor(init: EditorInit) {
 
     selection,
     selectedId,
+    selectedIds,
     select,
+    selectNodes,
+    toggleNode,
+    selectAll: () => selectNodes(draft.order()),
+    groupOf,
     /** The edges that draw in edge-active: the tested file's path, or the ways down to the selected node. */
     activeEdges: createMemo<ReadonlySet<string>>(() => {
       const tested = marks();
@@ -385,7 +461,7 @@ export function createEditor(init: EditorInit) {
     addFromPalette,
     addAt,
     duplicate,
-    removeNode,
+    removeNodes,
     removeSelection,
     nudge,
     validTargets,

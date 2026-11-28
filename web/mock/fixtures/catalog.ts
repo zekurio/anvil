@@ -189,7 +189,7 @@ function encoderVariant(key: EncoderFieldKey, encoder: MockEncoder): EncoderVari
       const accepts = [...(encoder.paramsOption === "" ? [] : [`-${encoder.paramsOption}`]), ...encoder.tuning.map((option) => `-${option}`)];
       const first = accepts[0];
       if (first === undefined) return { hidden: true };
-      return { placeholder: first, hint: `Enter each option and value separately. Accepted options: ${accepts.join(", ")}.` };
+      return { placeholder: first, hint: `One option and its value per line. Accepted options: ${accepts.join(", ")}.` };
     }
   }
 }
@@ -244,6 +244,20 @@ export const NODE_TYPES: NodeType[] = [
     sections: [],
   },
 
+  condition("check.library", "Check library", "Branches on the library the file was queued from, so one flow can treat libraries differently.", [
+    { key: "libraries", label: "Libraries", type: "library_list", hint: "True when the file comes from any of these.", default: [] },
+  ]),
+  condition("check.path", "Check path", "Branches on where the file lies inside its library.", [
+    {
+      key: "globs",
+      label: "Paths",
+      type: "string_list",
+      hint: "Globs on the path below the library root. One without a slash also matches the file name. True when any matches.",
+      default: ["Anime/**"],
+      mono: true,
+      placeholder: "**/Season 01/*",
+    },
+  ]),
   condition("check.video_codec", "Check video codec", "Branches on the codec of the main video stream.", [
     {
       key: "codecs",
@@ -377,7 +391,7 @@ export const NODE_TYPES: NodeType[] = [
         [
           { key: "samples", label: "Samples per quality value", type: "int", hint: "0 uses one sample per 12 minutes of runtime.", default: 0, min: 0, max: 100, mono: true, half: true, visible_when: search() },
           { key: "sample_duration", label: "Sample length", type: "duration", default: "20s", mono: true, half: true, visible_when: search() },
-          encoderField("ffmpeg_args", { key: "ffmpeg_args", label: "Extra encoder arguments", type: "string_list", default: [], mono: true }),
+          encoderField("ffmpeg_args", { key: "ffmpeg_args", label: "Extra encoder arguments", type: "string_list", pairs: true, default: [], mono: true }),
         ],
         { collapsible: true, collapsed: true },
       ),

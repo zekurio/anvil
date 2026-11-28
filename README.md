@@ -207,11 +207,13 @@ There is no per-file flow override, no scaling node, and no tone mapping.
 
 ### Node reference
 
-Condition nodes read the main video stream, the audio tracks, or the file as a
-whole. Each has a `true` and a `false` output.
+Condition nodes read where the file came from, the main video stream, the
+audio tracks, or the file as a whole. Each has a `true` and a `false` output.
 
 | Node | True when | Options and defaults |
 | --- | --- | --- |
+| `check.library` Check library | The file was queued from one of the chosen libraries. | Library names. Default none, which is a warning: every file takes the false branch. A name no library has is a warning too. |
+| `check.path` Check path | The file's path below the library root matches any of the globs. | Globs as library rules write them, such as `Anime/**`; one without `/` also matches the file name. Default `Anime/**`. |
 | `check.video_codec` Check video codec | The video codec is one of the chosen ones. | `h264`, `hevc`, `av1`, `vp9`, `vp8`, `mpeg2`, `mpeg4`, `mpeg1`, `vc1`, `wmv3`, `theora`, `prores`. Default `av1`. |
 | `check.resolution` Check resolution | The resolution class is at least, or at most, the chosen one. | `480p`, `720p`, `1080p`, `1440p`, `2160p`. Default at least `1080p`. A frame reaches a class by width or by height, so 1920x800 is `1080p`. |
 | `check.hdr` Check HDR | The video is any of the chosen formats. | `hdr10`, `hlg`, `dolby_vision`. Default all three. Dolby Vision on an HDR10 or HLG base layer counts as both. |
@@ -333,9 +335,9 @@ hardware AV1 encoders count to 255.
 
 ### Encoder arguments and crop
 
-Extra encoder arguments are option and value pairs, and the option and its
-value are separate entries, such as `-svtav1-params` followed by
-`tune=0:film-grain=8`. They apply to both the search and the final encode.
+Extra encoder arguments are option and value pairs. The editor takes one pair
+per line, such as `-svtav1-params tune=0:film-grain=8`, and stores the option
+and its value as separate entries, as `ffmpeg_args` in TOML does. They apply to both the search and the final encode.
 Only an allow-list is accepted, and everything else is rejected:
 
 - The parameter bundles `-svtav1-params`, `-x265-params`, and `-x264-params`.

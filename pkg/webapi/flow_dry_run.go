@@ -78,7 +78,9 @@ func (s *Server) testFlow(_ http.ResponseWriter, r *http.Request) (int, any, err
 	// before it evaluates the flow. A dry run talks to nobody, so it evaluates
 	// as a job would whose lookup found nothing.
 	metadata := domain.JobMetadata{}
-	resolution, err := flow.Evaluate(graph, flow.Facts{Probe: probed, Metadata: metadata})
+	// The checks above made sure a library holds the resolved file.
+	library, relative, _ := libraryHolding(s.Config().Libraries, resolved)
+	resolution, err := flow.Evaluate(graph, flow.Facts{Library: domain.LibraryName(library), RelativePath: relative, Probe: probed, Metadata: metadata})
 	if err != nil {
 		return fail(err)
 	}
@@ -142,7 +144,7 @@ func (s *Server) dryRunInput(requested string) (input, resolved string, err erro
 	case err != nil:
 		return "", "", invalidf("path", "%s", sentence(fmt.Sprintf("%s cannot be read: %v", input, err)))
 	}
-	if !insideLibrary(libraries, resolved) {
+	if _, _, inside := libraryHolding(libraries, resolved); !inside {
 		return "", "", outside
 	}
 	info, err := os.Stat(resolved)
@@ -158,16 +160,26 @@ func (s *Server) dryRunInput(requested string) (input, resolved string, err erro
 // insideLibrary reports whether a path lies below the resolved root of any
 // library.
 func insideLibrary(libraries map[string]config.LibraryConfig, resolved string) bool {
-	for _, library := range libraries {
+	_, _, inside := libraryHolding(libraries, resolved)
+	return inside
+}
+
+// libraryHolding finds the library whose resolved root holds a resolved path, and
+// the path's slash-separated place below that root. Library folders never
+// nest (config.LibraryPathConflicts), so at most one does.
+func libraryHolding(libraries map[string]config.LibraryConfig, resolved string) (name, relative string, inside bool) {
+	for name, library := range libraries {
 		root, err := filepath.EvalSymlinks(library.Path)
+		if err != nil || !below(root, resolved) {
+			continue
+		}
+		relative, err := filepath.Rel(root, resolved)
 		if err != nil {
 			continue
 		}
-		if below(root, resolved) {
-			return true
-		}
+		return name, filepath.ToSlash(relative), true
 	}
-	return false
+	return "", "", false
 }
 
 // below reports whether path lies strictly below root. Both are clean.

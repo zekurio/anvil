@@ -161,8 +161,8 @@ export function createDraft(initial: Doc, savedDoc: Doc | null, history?: Pick<D
       );
     },
 
-    /** Moves several nodes in one step, e.g. after an automatic layout. */
-    moveNodes(positions: Map<string, { x: number; y: number }>): void {
+    /** Moves several nodes in one step: an automatic layout, or a drag of the selection. */
+    moveNodes(positions: ReadonlyMap<string, { x: number; y: number }>, options?: CommitOptions): void {
       let changed = false;
       const nodes = doc.nodes.map((node) => {
         const to = positions.get(node.id);
@@ -170,7 +170,7 @@ export function createDraft(initial: Doc, savedDoc: Doc | null, history?: Pick<D
         changed = true;
         return { ...node, x: to.x, y: to.y };
       });
-      if (changed) commit(withNodes(nodes));
+      if (changed) commit(withNodes(nodes), options);
     },
 
     setLabel(id: string, label: string): void {
@@ -221,9 +221,17 @@ export function createDraft(initial: Doc, savedDoc: Doc | null, history?: Pick<D
       return id;
     },
 
-    removeNode(id: string): void {
-      if (!plain.has(id)) return;
-      commit({ ...doc, nodes: doc.nodes.filter((node) => node.id !== id), edges: doc.edges.filter((edge) => edge.from !== id && edge.to !== id) });
+    /** Removes nodes and every edge that touches them, in one step. */
+    removeNodes(ids: Iterable<string>): void {
+      const gone = new Set([...ids].filter((id) => plain.has(id)));
+      if (gone.size === 0) return;
+      commit({ ...doc, nodes: doc.nodes.filter((node) => !gone.has(node.id)), edges: doc.edges.filter((edge) => !gone.has(edge.from) && !gone.has(edge.to)) });
+    },
+
+    /** Adds nodes that already have fresh ids, with edges among them, in one step. For a duplicated selection. */
+    insert(nodes: readonly GraphNode[], edges: readonly GraphEdge[]): void {
+      if (nodes.length === 0) return;
+      commit({ ...doc, nodes: [...doc.nodes, ...nodes], edges: [...doc.edges, ...edges] });
     },
 
     /** Draws the edge from an output port. A port has one edge, so this replaces the one it had. */

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/zekurio/anvil/pkg/audio"
@@ -27,12 +28,13 @@ const ArtifactName = "flow-resolution"
 // else is to happen to the file.
 var ErrSkipped = fmt.Errorf("the flow ended at a skip node: %w", pipeline.ErrStop)
 
-// Block evaluates job.Flow against the probe and the job metadata. On a
+// Block evaluates job.Flow against the file's library and path, the probe,
+// and the job metadata. On a
 // process outcome it sets job.Profile; on a skip outcome it returns
 // ErrSkipped. Either way job.FlowResolution says what was decided and why.
 //
 // The step is not checkpointed. Evaluating a flow costs nothing, and it is a
-// pure function of the flow, the probe, and the metadata, so running it again
+// pure function of the flow, the file's place, the probe, and the metadata, so running it again
 // on every attempt is what keeps a resumed attempt honest: the profile it
 // continues with is the one the flow gives now.
 type Block struct {
@@ -54,7 +56,12 @@ func (b Block) Run(_ context.Context, job *pipeline.JobContext) error {
 	if err := json.Unmarshal(job.Flow.Graph, &graph); err != nil {
 		return fmt.Errorf("decode flow %q: %w", job.Flow.Name, err)
 	}
-	resolution, err := flow.Evaluate(graph, flow.Facts{Probe: *job.Probe, Metadata: job.Metadata})
+	resolution, err := flow.Evaluate(graph, flow.Facts{
+		Library:      job.Library.Name,
+		RelativePath: relativePath(job.Library.Path, job.InputPath),
+		Probe:        *job.Probe,
+		Metadata:     job.Metadata,
+	})
 	if err != nil {
 		return fmt.Errorf("flow %q: %w", job.Flow.Name, err)
 	}
@@ -90,6 +97,17 @@ func (b Block) Run(_ context.Context, job *pipeline.JobContext) error {
 	job.Profile = profile
 	DisableUnsafeStreamCleanup(profile, &job.Metadata)
 	return nil
+}
+
+// relativePath is the input's slash-separated path below the library root,
+// or "" when it does not lie below it. The source's own relative path names
+// a whole package in a download folder, not the file a job encodes.
+func relativePath(root, input string) string {
+	relative, err := filepath.Rel(filepath.Clean(root), filepath.Clean(input))
+	if err != nil || relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return ""
+	}
+	return filepath.ToSlash(relative)
 }
 
 // Artifact records the resolution on every attempt, also on one the flow

@@ -89,6 +89,9 @@ function cleanPath(text: string): string {
   return absolute ? `/${joined}` : joined || ".";
 }
 
+/** config.ValidLibraryName. */
+const LIBRARY_NAME = /^[a-z0-9_-]{1,64}$/;
+
 function decodeValue(field: Field, value: unknown): { value?: OptionValue; message?: string } {
   switch (field.type) {
     case "string":
@@ -128,6 +131,13 @@ function decodeValue(field: Field, value: unknown): { value?: OptionValue; messa
     }
     case "string_list":
       return isStringList(value) ? { value: [...value] } : { message: "Must be a list of text values." };
+    case "library_list": {
+      if (!isStringList(value)) return { message: "Must be a list of library names." };
+      const bad = value.find((name) => !LIBRARY_NAME.test(name));
+      if (bad !== undefined) return { message: `"${bad}" is not a library name. A name has 1 to 64 characters out of a-z, 0-9, "-", and "_".` };
+      // A set: sorted, no repeats.
+      return { value: unique(value).sort() };
+    }
     default:
       return { message: "Must be a value this field supports." };
   }
@@ -156,7 +166,7 @@ function visible(field: Field, decoded: Options): boolean {
   return when.in.includes(decoded.values.get(when.key) ?? null);
 }
 
-function decodeOptions(type: NodeType, raw: Record<string, OptionValue> = {}): { options: Options; problems: Problem[] } {
+function decodeOptions(type: NodeType, raw: Record<string, OptionValue> = {}): { options: Options; problems: Problem[]; warnings: Problem[] } {
   const options = new Options();
   const problems: Problem[] = [];
   const flagged = new Set<string>();
@@ -180,7 +190,8 @@ function decodeOptions(type: NodeType, raw: Record<string, OptionValue> = {}): {
   for (const key of Object.keys(raw).sort()) {
     if (!options.values.has(key)) problems.push({ field: key, message: `"${key}" is not an option of this node. Remove it.` });
   }
-  return { options, problems };
+  const warnings = (WARNINGS[type.id]?.(options) ?? []).filter((warning) => !problems.some((problem) => problem.field === warning.field));
+  return { options, problems, warnings };
 }
 
 /* ---------- per-type rules (pkg/flow/conditions.go, actions.go, pkg/config/validate.go) ---------- */
@@ -271,7 +282,58 @@ function encoderArgsRule(args: string[]): string {
   return "";
 }
 
+/** The warn hooks: options that are valid but will not do what they say. */
+const WARNINGS: Record<string, (o: Options) => Problem[]> = {
+  "check.library": (o) => requireEntries(o, "libraries", "Choose at least one library, or every file takes the false branch."),
+};
+
+/** config.GlobProblem, short of doublestar's full grammar: the mock catches unbalanced brackets and braces. */
+function globProblem(glob: string): string {
+  const pattern = glob.trim();
+  if (pattern === "") return 'The glob must not be empty; write a pattern such as "**/Extras/**" or "*.mkv".';
+  let square = 0;
+  let curly = 0;
+  for (const char of pattern) {
+    if (char === "[") square++;
+    else if (char === "]") square--;
+    else if (char === "{") curly++;
+    else if (char === "}") curly--;
+    if (square < 0 || curly < 0) break;
+  }
+  return square === 0 && curly === 0 ? "" : `"${pattern}" is not a valid glob; write a pattern such as "**/Extras/**" or "*.mkv".`;
+}
+
+/** config.GlobMatches: a glob without "/" also matches the file name. */
+function globMatches(glob: string, relative: string): boolean {
+  const pattern = glob.trim();
+  const toRegex = (text: string) => {
+    let out = "";
+    for (let i = 0; i < text.length; i++) {
+      const char = text[i] as string;
+      if (char === "*" && text[i + 1] === "*") {
+        const slash = text[i + 2] === "/";
+        out += slash ? "(?:.*/)?" : ".*";
+        i += slash ? 2 : 1;
+      } else if (char === "*") out += "[^/]*";
+      else if (char === "?") out += "[^/]";
+      else if (char === "{") out += "(?:";
+      else if (char === "}") out += ")";
+      else if (char === "," ) out += "|";
+      else out += char.replace(/[.+^$()|\\]/g, "\\$&");
+    }
+    return new RegExp(`^${out}$`);
+  };
+  const regex = toRegex(pattern);
+  return regex.test(relative) || (!pattern.includes("/") && regex.test(relative.split("/").pop() ?? ""));
+}
+
 const CHECKS: Record<string, (o: Options) => Problem[]> = {
+  "check.path": (o) => {
+    const missing = requireEntries(o, "globs", "Add at least one glob.");
+    if (missing.length > 0) return missing;
+    const problem = o.list("globs").map(globProblem).find(Boolean);
+    return problem ? [{ field: "globs", message: problem }] : [];
+  },
   "check.video_codec": (o) => {
     const missing = requireEntries(o, "codecs", "Add at least one codec.");
     return missing.length > 0 ? missing : blankEntries(o, "codecs");
@@ -339,6 +401,16 @@ function publishOf(type: string, o: Options): Publish | undefined {
   return { mode: "move", destination: o.text("destination"), keep_source: o.on("keep_source"), preserve_structure: o.on("preserve_structure"), prune_empty_dirs: !o.on("keep_source") && o.on("prune_empty_dirs") };
 }
 
+/** The library names each library condition tests for: Node.Libraries, with the node each comes from. */
+export function libraryConditions(graph: Graph): { node: string; libraries: string[] }[] {
+  const type = NODE_TYPE_BY_ID.get("check.library");
+  if (!type) return [];
+  return graph.nodes.filter((node) => node.type === type.id).flatMap((node) => {
+    const { options, problems } = decodeOptions(type, node.options);
+    return problems.length > 0 ? [] : [{ node: node.id, libraries: options.list("libraries") }];
+  });
+}
+
 /** Every move output of a graph that names a folder, cleaned, in node order: flow.MoveDestinations with the node each comes from. */
 export function moveOutputs(graph: Graph): { node: string; destination: string }[] {
   const type = NODE_TYPE_BY_ID.get("output.move");
@@ -380,6 +452,8 @@ function keepSummary(o: Options): string {
 
 const SUMMARIES: Record<string, (o: Options) => string> = {
   input: () => "every queued file",
+  "check.library": (o) => `library in ${listOr(o.list("libraries"), "nothing")}`,
+  "check.path": (o) => `path matches ${listOr(o.list("globs"), "nothing")}`,
   "check.video_codec": (o) => `video.codec in ${listOr(codecFamilies(o.list("codecs")), "nothing")}`,
   "check.resolution": (o) => `${o.text("op").replaceAll("_", " ")} ${o.text("resolution")}`,
   "check.hdr": (o) => `video.hdr in ${listOr(o.list("kinds"), "nothing")}`,
@@ -475,8 +549,9 @@ function analyze(graph: Graph): Analysis {
       error(node.id, "", `${quote(node.type)} is not a node type anvil knows. Replace this node.`);
       continue;
     }
-    const { options, problems } = decodeOptions(type, node.options);
+    const { options, problems, warnings } = decodeOptions(type, node.options);
     a.options.set(node.id, options);
+    for (const warning of warnings) a.issues.push({ severity: "warning", node_id: node.id, field: warning.field, message: warning.message });
     a.targets.set(
       node.id,
       type.outputs.map(() => ""),
@@ -617,8 +692,18 @@ function unique(values: string[]): string[] {
   return [...new Set(values)];
 }
 
-function decide(type: string, o: Options, file: FileFacts): { ok: boolean; reason: string } {
+/** Where a file came from: its library, and its slash-separated path below the root (flow.Facts). */
+export interface Place {
+  library: string;
+  relative: string;
+}
+
+function decide(type: string, o: Options, file: FileFacts, place: Place): { ok: boolean; reason: string } {
   switch (type) {
+    case "check.library":
+      return place.library ? { ok: o.list("libraries").includes(place.library), reason: `library is ${place.library}` } : { ok: false, reason: "library is unknown" };
+    case "check.path":
+      return place.relative ? { ok: o.list("globs").some((glob) => globMatches(glob, place.relative)), reason: `path is ${place.relative}` } : { ok: false, reason: "path is unknown" };
     case "check.video_codec": {
       const family = codecFamily(file.video_codec);
       return family ? { ok: codecFamilies(o.list("codecs")).includes(family), reason: `video codec is ${family}` } : { ok: false, reason: "video codec is unknown" };
@@ -791,7 +876,7 @@ interface Walk {
 }
 
 /** Walks a graph for one file. The graph must have no error issues. */
-function walk(graph: Graph, file: FileFacts): Walk {
+function walk(graph: Graph, file: FileFacts, place: Place): Walk {
   const a = analyze(graph);
   const path: string[] = [];
   const decisions: string[] = [];
@@ -807,7 +892,7 @@ function walk(graph: Graph, file: FileFacts): Walk {
     path.push(id);
     let port = 0;
     if (type.kind === "condition") {
-      const { ok, reason } = decide(type.id, o, file);
+      const { ok, reason } = decide(type.id, o, file, place);
       if (!ok) port = 1;
       decisions.push(`${node.label || type.label} → ${ok} (${reason})`);
     }
@@ -831,14 +916,14 @@ function walk(graph: Graph, file: FileFacts): Walk {
   return { outcome, path, decisions, plan };
 }
 
-export function testGraph(graph: Graph, file: FileFacts): FlowTest {
-  const { outcome, path, decisions, plan } = walk(graph, file);
+export function testGraph(graph: Graph, file: FileFacts, place: Place): FlowTest {
+  const { outcome, path, decisions, plan } = walk(graph, file, place);
   const skip = outcome === "skip";
   return { check: checkGraph(graph), outcome, path, decisions, file, plan: skip ? ["File: skip, leave it untouched"] : planLines(plan), command: skip ? [] : command(plan, file) };
 }
 
 /** How a graph publishes one file, or undefined when the file is skipped. */
-export function publishPolicy(graph: Graph, file: FileFacts): Publish | undefined {
-  const { outcome, plan } = walk(graph, file);
+export function publishPolicy(graph: Graph, file: FileFacts, place: Place): Publish | undefined {
+  const { outcome, plan } = walk(graph, file, place);
   return outcome === "process" ? (plan.publish ?? REPLACE) : undefined;
 }

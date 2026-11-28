@@ -148,7 +148,8 @@ export function pathTo(id: string, edges: readonly GraphEdge[]): Set<string> {
 /** Space kept between two nodes, so ports and their labels stay readable. */
 const CLEARANCE = 32;
 
-function isFree(x: number, y: number, nodes: readonly GraphNode[]): boolean {
+/** Whether a node at (x, y) keeps clear of every node in `nodes`. */
+export function isFree(x: number, y: number, nodes: readonly GraphNode[]): boolean {
   return nodes.every((node) => Math.abs(node.x - x) >= NODE_WIDTH + CLEARANCE || Math.abs(node.y - y) >= NODE_HEIGHT + CLEARANCE);
 }
 
