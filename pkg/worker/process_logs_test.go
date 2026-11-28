@@ -23,7 +23,7 @@ func TestProcessLogsLiveAndClosed(t *testing.T) {
 	for _, failed := range []bool{false, true} {
 		t.Run(map[bool]string{false: "success", true: "cancel"}[failed], func(t *testing.T) {
 			events := &artifactStore{}
-			recorder := &processLogRecorder{root: t.TempDir(), jobID: 1, attempt: 1, attemptID: 1, events: events}
+			recorder := &processLogRecorder{tempDir: t.TempDir(), jobID: 1, attempt: 1, attemptID: 1, events: events}
 			ctx := process.WithStep(context.Background(), "encode")
 			command := process.Command{Name: "ffmpeg"}
 			logger, err := recorder.StartProcess(ctx, command)
@@ -74,7 +74,7 @@ func TestProcessLogOpenFailure(t *testing.T) {
 	if err := os.WriteFile(root, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	recorder := &processLogRecorder{root: root}
+	recorder := &processLogRecorder{tempDir: root}
 	if _, err := recorder.StartProcess(context.Background(), process.Command{Name: "ffmpeg"}); err == nil {
 		t.Fatal("expected open error")
 	}

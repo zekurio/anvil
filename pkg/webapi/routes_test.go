@@ -20,6 +20,7 @@ import (
 	"github.com/zekurio/anvil/pkg/ffmpeg"
 	"github.com/zekurio/anvil/pkg/flow"
 	"github.com/zekurio/anvil/pkg/flowstep"
+	"github.com/zekurio/anvil/pkg/staging"
 	"github.com/zekurio/anvil/pkg/store"
 )
 
@@ -158,6 +159,32 @@ func TestEveryRoute(t *testing.T) {
 	if detail.Job.ID != filmJob || detail.Status != FileStatusQueued || detail.Attempts == nil || detail.Flow != nil {
 		t.Fatalf("job detail = %+v", detail)
 	}
+
+	// A step's log is read from the attempt's directory, and only from there.
+	logs := fmt.Sprintf("/api/v1/jobs/%d/attempts/1/logs/", filmJob)
+	if none := want[StepLog](t, f.get(logs+"encode"), http.StatusOK); none.Runs != 0 || none.Run != 0 || none.Stderr.Text != "" {
+		t.Fatalf("log of a step that never ran = %+v", none)
+	}
+	logDir := staging.ProcessLogDir(f.config().Daemon.TempDir, detail.Job.Slug, 1)
+	if err := os.MkdirAll(logDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for run, text := range []string{"first run\n", "second run\n"} {
+		_, stderr := staging.ProcessLogPaths(logDir, staging.ProcessLogBase("encode", "ffmpeg", run+1))
+		if err := os.WriteFile(stderr, []byte(text), 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if latest := want[StepLog](t, f.get(logs+"encode"), http.StatusOK); latest.Step != "encode" || latest.Runs != 2 || latest.Run != 2 || latest.Stderr.Text != "second run\n" || latest.Stdout.Text != "" {
+		t.Fatalf("latest log = %+v", latest)
+	}
+	if first := want[StepLog](t, f.get(logs+"encode?run=1"), http.StatusOK); first.Run != 1 || first.Stderr.Text != "first run\n" {
+		t.Fatalf("first log = %+v", first)
+	}
+	wantError(t, f.get(logs+"encode?run=3"), http.StatusNotFound, CodeNotFound)
+	wantError(t, f.get(logs+"encode?run=0"), http.StatusBadRequest, CodeInvalid)
+	wantError(t, f.get("/api/v1/jobs/99999/attempts/1/logs/encode"), http.StatusNotFound, CodeNotFound)
+	wantError(t, f.get(fmt.Sprintf("/api/v1/jobs/%d/attempts/x/logs/encode", filmJob)), http.StatusNotFound, CodeNotFound)
 
 	paused := library.LibraryWrite
 	paused.Paused = true

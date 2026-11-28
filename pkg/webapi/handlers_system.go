@@ -139,6 +139,7 @@ func (s *Server) progressOf(id int64, library, path, flowName string, updatedAt 
 	}
 	progress.Step = reported.Step
 	progress.Percent, progress.FPS, progress.Speed, progress.ETASeconds = reported.Percent, reported.FPS, reported.Speed, reported.ETASeconds
+	progress.Detail = reported.Detail
 	progress.UpdatedAt = reported.UpdatedAt.UTC()
 	return progress
 }

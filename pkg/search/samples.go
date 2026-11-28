@@ -74,6 +74,7 @@ func prepareSamples(ctx context.Context, runner process.Runner, plan domain.Enco
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		process.ReportProgress(ctx, process.StepProgress{Detail: fmt.Sprintf("cutting sample %d of %d", i+1, len(windows))})
 		path := filepath.Join(dir, fmt.Sprintf("reference-%d.mkv", i))
 		if _, err := runner.Run(ctx, process.Command{Name: bin.ffmpegName(), Args: copySampleArgs(plan, window, path)}); err != nil {
 			return nil, fmt.Errorf("extract search sample %d at %.3fs: %w", i+1, window.offset, err)
@@ -102,6 +103,8 @@ func measureCandidate(ctx context.Context, runner process.Runner, plan domain.En
 		if err := ctx.Err(); err != nil {
 			return candidate, err
 		}
+		// How many qualities the search will try is not known until it ends, so there is no total.
+		process.ReportProgress(ctx, process.StepProgress{Detail: fmt.Sprintf("quality %d, sample %d of %d", crf, i+1, len(samples))})
 		encoded := filepath.Join(dir, fmt.Sprintf("candidate-%d-%d.mkv", crf, i))
 		samplePlan := plan
 		samplePlan.InputPath, samplePlan.OutputPath, samplePlan.CRF = ref.path, encoded, crf

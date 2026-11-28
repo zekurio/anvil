@@ -13,6 +13,7 @@ import (
 	"github.com/zekurio/anvil/pkg/controlapi"
 	"github.com/zekurio/anvil/pkg/domain"
 	"github.com/zekurio/anvil/pkg/flow"
+	"github.com/zekurio/anvil/pkg/staging"
 	"github.com/zekurio/anvil/pkg/store"
 )
 
@@ -136,6 +137,50 @@ func (s *Server) getJob(_ http.ResponseWriter, r *http.Request) (int, any, error
 		detail.File = &facts
 	}
 	return ok(detail)
+}
+
+// maxLogTailBytes bounds how much of one log stream a response carries.
+const maxLogTailBytes = 128 << 10
+
+// getStepLog reads the end of what one ffmpeg run of a step wrote. The
+// directory comes from the job and the attempt number; the step and the run
+// only choose among the log files already in it.
+func (s *Server) getStepLog(_ http.ResponseWriter, r *http.Request) (int, any, error) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return fail(notFoundf("There is no job %q.", r.PathValue("id")))
+	}
+	attempt, err := strconv.Atoi(r.PathValue("number"))
+	if err != nil || attempt <= 0 {
+		return fail(notFoundf("Job %d has no attempt %q.", id, r.PathValue("number")))
+	}
+	run := 0
+	if value := r.URL.Query().Get("run"); value != "" {
+		if run, err = strconv.Atoi(value); err != nil || run <= 0 {
+			return fail(invalidf("run", "run must be a whole number from 1, not %q.", value))
+		}
+	}
+	item, err := s.Jobs.JobItem(r.Context(), domain.JobID(id))
+	if err != nil {
+		return fail(err)
+	}
+	label := item.Job.Slug
+	if label == "" {
+		label = fmt.Sprintf("job-%d", id)
+	}
+	step := r.PathValue("step")
+	log, err := staging.ReadStepLog(staging.ProcessLogDir(s.Config().Daemon.TempDir, label, attempt), step, "ffmpeg", run, maxLogTailBytes)
+	if errors.Is(err, staging.ErrNoProcessLog) {
+		return fail(notFoundf("The %s step has no log of run %d.", step, run))
+	}
+	if err != nil {
+		return fail(err)
+	}
+	return ok(StepLog{
+		Step: step, Runs: log.Runs, Run: log.Run,
+		Stdout: LogTail{SizeBytes: log.Stdout.SizeBytes, Text: log.Stdout.Text, Truncated: log.Stdout.Truncated},
+		Stderr: LogTail{SizeBytes: log.Stderr.SizeBytes, Text: log.Stderr.Text, Truncated: log.Stderr.Truncated},
+	})
 }
 
 // jobFlow reports how the flow resolved on the latest attempt that evaluated

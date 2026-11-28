@@ -16,5 +16,8 @@ type JobProgress struct {
 	Speed float64
 	// ETASeconds estimates the time left in the current step, or -1.
 	ETASeconds float64
-	UpdatedAt  time.Time
+	// Detail says what a step that runs many commands is on, such as
+	// "window 3 of 24"; empty when the step did not say.
+	Detail    string
+	UpdatedAt time.Time
 }

@@ -93,3 +93,24 @@ func streamProcessOutput(ctx context.Context, command Command, stream string, ou
 	}
 	return logger.LogProcessOutput(ctx, command, stream, output)
 }
+
+// StepProgress is how far a step that runs many commands has come.
+type StepProgress struct {
+	// Done of Total units of work are finished. A step that cannot know how
+	// many it will need leaves Total at 0.
+	Done, Total int
+	// Detail names the unit being worked on, for the operator.
+	Detail string
+}
+
+// StepProgressLogger is a Logger that also takes step progress.
+type StepProgressLogger interface {
+	LogStepProgress(context.Context, StepProgress)
+}
+
+// ReportProgress hands progress to the logger of ctx, when it takes any.
+func ReportProgress(ctx context.Context, progress StepProgress) {
+	if logger, ok := ctx.Value(loggerKey{}).(StepProgressLogger); ok {
+		logger.LogStepProgress(ctx, progress)
+	}
+}

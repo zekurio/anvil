@@ -155,7 +155,7 @@ function LoadedSheet(props: { detail: JobDetail; catalog: NodeCatalog; onClose: 
       </Show>
       <SheetSection title={`Attempts (${formatCount(props.detail.attempts.length)})`} collapsible>
         <Show when={props.detail.attempts.length > 0} fallback={<p class="av-note">{props.detail.status === "queued" ? `No attempts yet. It starts when a worker is free${job().state === "pending" ? " and the library is not paused" : ""}.` : "No attempts. The job ended before it started."}</p>}>
-          <JobAttemptsSection attempts={props.detail.attempts} />
+          <JobAttemptsSection jobId={job().id} attempts={props.detail.attempts} />
         </Show>
       </SheetSection>
     </SideSheet>

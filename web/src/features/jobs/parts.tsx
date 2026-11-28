@@ -27,7 +27,7 @@ export function StepProgress(props: { progress: LiveProgress; label: string }) {
       fallback={
         <div class="av-step-open">
           <Spinner size={14} label="Running" />
-          <span>This step reports no percentage</span>
+          <span>{formatProgressDetail(props.progress) || "This step reports no percentage"}</span>
         </div>
       }
     >

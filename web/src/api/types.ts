@@ -388,6 +388,25 @@ export interface ProcessOutputDetail {
   error: string;
 }
 
+/** The end of what one ffmpeg run of a step wrote. While the step runs, the latest run is the one still writing. */
+export interface StepLog {
+  step: string;
+  /** How many runs of the step have a log; 0 when there is none, and then `run` is 0 and both streams are empty. */
+  runs: number;
+  /** The one shown, counted from 1. */
+  run: number;
+  stdout: LogTail;
+  stderr: LogTail;
+}
+
+/** The end of one log file. */
+export interface LogTail {
+  size_bytes: number;
+  text: string;
+  /** `text` starts after the beginning of the file. */
+  truncated: boolean;
+}
+
 export interface PipelineContextDetail {
   version: number;
   crop_evaluated?: boolean;
@@ -485,6 +504,8 @@ export interface Progress {
   speed: number;
   /** Estimated time left in the current step, or -1. */
   eta_seconds: number;
+  /** What a step that runs many commands is on, such as "window 3 of 24"; empty when the step did not say. */
+  detail: string;
   updated_at: string;
 }
 

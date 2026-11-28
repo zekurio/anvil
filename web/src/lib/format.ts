@@ -72,9 +72,9 @@ export function formatDuration(seconds: number): string {
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
 }
 
-/** The figures next to a progress bar: "84 fps · 1.9x · ETA 6:12". Unknown figures are left out. */
-export function formatProgressDetail(progress: Pick<Progress, "fps" | "speed" | "eta_seconds">): string {
-  return joinDot(progress.fps > 0 && formatFps(progress.fps), progress.speed > 0 && formatSpeed(progress.speed), progress.eta_seconds >= 0 && `ETA ${formatDuration(progress.eta_seconds)}`);
+/** The figures next to a progress bar: "window 3 of 24 · 84 fps · 1.9x · ETA 6:12". Unknown figures are left out. */
+export function formatProgressDetail(progress: Pick<Progress, "fps" | "speed" | "eta_seconds" | "detail">): string {
+  return joinDot(progress.detail, progress.fps > 0 && formatFps(progress.fps), progress.speed > 0 && formatSpeed(progress.speed), progress.eta_seconds >= 0 && `ETA ${formatDuration(progress.eta_seconds)}`);
 }
 
 /** Before and after sizes: "14.7 GB → 6.1 GB". */

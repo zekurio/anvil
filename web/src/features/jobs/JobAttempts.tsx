@@ -2,9 +2,10 @@ import { createMemo, createSignal, For, Show } from "solid-js";
 
 import type { AttemptDetail, AttemptEventDetail, AttemptState, ProcessOutputDetail } from "../../api";
 import { formatBytes, formatDateTime, formatDuration, joinDot } from "../../lib/format";
-import { CommandPreview, Icon, StatusBadge, type IconName, type JobStatus } from "../../ui";
+import { Button, CommandPreview, Icon, StatusBadge, type IconName, type JobStatus } from "../../ui";
 import { stepLabel } from "./labels";
 import { Copyable } from "./parts";
+import { StepLogDialog, type StepLogTarget } from "./StepLog";
 
 const ATTEMPT_BADGE: Record<AttemptState, { status: JobStatus; label: string }> = {
   running: { status: "running", label: "Running" },
@@ -96,16 +97,23 @@ const OUTCOME: Record<StepOutcome, { icon: IconName; word: string; spin?: boolea
 };
 
 /** Every attempt of a job, newest first. The newest starts open. */
-export function JobAttemptsSection(props: { attempts: AttemptDetail[] }) {
+export function JobAttemptsSection(props: { jobId: number; attempts: AttemptDetail[] }) {
   const ordered = createMemo(() => [...props.attempts].sort((a, b) => b.number - a.number));
+  const [log, setLog] = createSignal<StepLogTarget | null>(null);
   return (
     <div class="av-attempts">
-      <For each={ordered()} keyed={(attempt) => attempt.id}>{(attempt, index) => <Attempt attempt={attempt()} startOpen={index() === 0} />}</For>
+      <For each={ordered()} keyed={(attempt) => attempt.id}>
+        {(attempt, index) => <Attempt attempt={attempt()} startOpen={index() === 0} onLog={(step, live, run) => setLog({ jobId: props.jobId, attempt: attempt().number, step, live, run })} />}
+      </For>
+      <StepLogDialog target={log()} onClose={() => setLog(null)} />
     </div>
   );
 }
 
-function Attempt(props: { attempt: AttemptDetail; startOpen: boolean }) {
+/** Opens the log of a step: of one run, or of the latest. */
+type OpenLog = (step: string, live: boolean, run?: number) => void;
+
+function Attempt(props: { attempt: AttemptDetail; startOpen: boolean; onLog: OpenLog }) {
   const [open, setOpen] = createSignal(() => props.startOpen);
   const badge = () => ATTEMPT_BADGE[props.attempt.state] ?? { status: "queued" as const, label: props.attempt.state };
   const took = () => seconds(props.attempt.started_at, props.attempt.finished_at);
@@ -126,7 +134,7 @@ function Attempt(props: { attempt: AttemptDetail; startOpen: boolean }) {
           </Show>
           <ol class="av-timeline">
             <For each={steps()} keyed={(step) => step.id} fallback={<li class="av-note">This attempt recorded no events.</li>}>
-              {(step) => <Step step={step()} />}
+              {(step) => <Step step={step()} onLog={props.onLog} />}
             </For>
           </ol>
         </div>
@@ -135,11 +143,16 @@ function Attempt(props: { attempt: AttemptDetail; startOpen: boolean }) {
   );
 }
 
-function Step(props: { step: TimelineStep }) {
+function Step(props: { step: TimelineStep; onLog: OpenLog }) {
   const outcome = () => OUTCOME[props.step.outcome];
   const took = () => seconds(props.step.startedAt, props.step.endedAt);
   // An artifact recorded outside a step is named by what it is; a step by what it does.
   const title = () => ARTIFACT_LABELS[props.step.name] ?? stepLabel(props.step.name);
+  const records = () => props.step.artifacts.filter((event) => !event.process_output);
+  const commands = () => props.step.artifacts.flatMap((event) => event.process_output ?? []);
+  const running = () => props.step.outcome === "running";
+  // A record between steps holds a command of some step, but not which of its runs.
+  const inStep = () => props.step.outcome !== "note";
   return (
     <li class={["av-tl", `av-tl-${props.step.outcome}`]}>
       <Icon class="av-tl-icon" name={outcome().icon} size={14} spin={outcome().spin} label={outcome().word} />
@@ -151,27 +164,31 @@ function Step(props: { step: TimelineStep }) {
         <Show when={props.step.message}>
           <div class={["av-tl-message", { "av-tl-error": props.step.outcome === "failed" }]}>{props.step.message}</div>
         </Show>
-        <For each={props.step.artifacts} keyed={(event) => event.id}>{(event) => <Artifact event={event()} standalone={props.step.outcome === "note"} />}</For>
+        <For each={records()} keyed={(event) => event.id}>{(event) => <Artifact event={event()} standalone={props.step.outcome === "note"} />}</For>
+        <Show when={commands().length > 0}>
+          <Commands commands={commands()} onLog={inStep() ? (run) => props.onLog(props.step.name, false, run) : undefined} />
+        </Show>
+        {/* The command a running step is on has no record yet; its log is already being written. */}
+        <Show when={running()}>
+          <div>
+            <Button size="sm" icon="square-terminal" onClick={() => props.onLog(props.step.name, true)}>
+              Live output
+            </Button>
+          </div>
+        </Show>
       </div>
     </li>
   );
 }
 
+/** A record of a step that is not a command: one line, or nothing where the step's own line already says it. */
 function Artifact(props: { event: AttemptEventDetail; standalone: boolean }) {
   return (
     <div class="av-artifact">
-      <Show
-        when={props.event.process_output}
-        fallback={
-          // Inside a standalone record the line above already carries the message.
-          <Show when={!props.standalone}>
-            <div class="av-artifact-line">
-              <span class="av-artifact-name">{ARTIFACT_LABELS[props.event.name] ?? props.event.name}</span> {props.event.message}
-            </div>
-          </Show>
-        }
-      >
-        {(output) => <ProcessOutput output={output()} />}
+      <Show when={!props.standalone}>
+        <div class="av-artifact-line">
+          <span class="av-artifact-name">{ARTIFACT_LABELS[props.event.name] ?? props.event.name}</span> {props.event.message}
+        </div>
       </Show>
       <Show when={props.event.payload_error}>
         <div class="av-tl-message av-tl-error">The recorded payload could not be read: {props.event.payload_error}</div>
@@ -180,22 +197,71 @@ function Artifact(props: { event: AttemptEventDetail; standalone: boolean }) {
   );
 }
 
-/** One external command: what ran, how it ended, and where its output was written. The API returns log paths, not the logs. */
-function ProcessOutput(props: { output: ProcessOutputDetail }) {
-  const args = () => props.output.command.slice(1);
+const failed = (output: ProcessOutputDetail) => output.exit_code !== 0;
+
+/**
+ * The external commands of one step. A search runs dozens, so they fold into
+ * one line; a command that failed stays in view whether the list is open or not.
+ */
+function Commands(props: { commands: ProcessOutputDetail[]; onLog?: (run: number) => void }) {
+  const [open, setOpen] = createSignal(false);
+  const failures = () => props.commands.filter(failed).length;
+  const single = () => props.commands.length === 1;
   return (
-    <>
-      <CommandPreview prefix={props.output.command[0]} args={args()} label={`Command of the ${props.output.step} step`} />
-      <div class={["av-artifact-line", { "av-tl-error": props.output.exit_code !== 0 }]}>{joinDot(`exit code ${props.output.exit_code}`, formatDuration(props.output.duration_ms / 1000), props.output.error)}</div>
-      <LogPath name="stdout" path={props.output.stdout_path} bytes={props.output.stdout_bytes} />
-      <LogPath name="stderr" path={props.output.stderr_path} bytes={props.output.stderr_bytes} />
-    </>
+    <div class="av-commands">
+      <Show when={!single()}>
+        <button type="button" class="av-command-head" aria-expanded={open() ? "true" : "false"} onClick={() => setOpen(!open())}>
+          <Icon name={open() ? "chevron-down" : "chevron-right"} size={14} />
+          <span>{props.commands.length} commands</span>
+          <Show when={failures() > 0}>
+            <span class="av-tl-error">{failures()} failed</span>
+          </Show>
+        </button>
+      </Show>
+      <For each={props.commands} keyed={false}>
+        {(output, index) => (
+          <Show when={single() || open() || failed(output())}>
+            <Command output={output()} number={single() ? undefined : index + 1} onLog={props.onLog && (() => props.onLog?.(index + 1))} />
+          </Show>
+        )}
+      </For>
+    </div>
+  );
+}
+
+/** One external command: how it ended, and on request what ran and where its output was written. The API returns log paths, not the logs. */
+function Command(props: { output: ProcessOutputDetail; number?: number; onLog?: () => void }) {
+  const [open, setOpen] = createSignal(() => failed(props.output));
+  return (
+    <div class="av-command">
+      <button type="button" class="av-command-head" aria-expanded={open() ? "true" : "false"} onClick={() => setOpen(!open())}>
+        <Icon name={open() ? "chevron-down" : "chevron-right"} size={14} />
+        <span class="av-command-name">{joinDot(props.output.command[0], props.number !== undefined && `${props.number}`)}</span>
+        <span class={["av-command-end", { "av-tl-error": failed(props.output) }]}>{joinDot(failed(props.output) && `exit code ${props.output.exit_code}`, formatDuration(props.output.duration_ms / 1000))}</span>
+      </button>
+      <Show when={open()}>
+        <Show when={props.output.error}>
+          <div class="av-tl-message av-tl-error">{props.output.error}</div>
+        </Show>
+        <CommandPreview prefix={props.output.command[0]} args={props.output.command.slice(1)} label={`Command of the ${props.output.step} step`} />
+        {/* ffmpeg writes its ordinary log to stderr, so the files are named for what they hold. */}
+        <LogPath name="Output" path={props.output.stdout_path} bytes={props.output.stdout_bytes} />
+        <LogPath name="Log" path={props.output.stderr_path} bytes={props.output.stderr_bytes} />
+        <Show when={props.onLog}>
+          <div>
+            <Button size="sm" icon="square-terminal" onClick={() => props.onLog?.()}>
+              View output
+            </Button>
+          </div>
+        </Show>
+      </Show>
+    </div>
   );
 }
 
 function LogPath(props: { name: string; path: string; bytes: number }) {
   return (
-    <Show when={props.path}>
+    <Show when={props.path && props.bytes > 0}>
       <div class="av-logpath">
         <span class="av-artifact-name">
           {props.name} {formatBytes(props.bytes)}

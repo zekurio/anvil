@@ -48,7 +48,7 @@ func TestProgressFromRealEncode(t *testing.T) {
 		t.Fatal(err)
 	}
 	tracker := &ProgressTracker{}
-	recorder := &processLogRecorder{root: filepath.Join(root, "logs"), jobID: 9, attempt: 1, tracker: tracker}
+	recorder := &processLogRecorder{tempDir: filepath.Join(root, "logs"), jobID: 9, attempt: 1, tracker: tracker}
 	duration := time.Duration(source.DurationSeconds * float64(time.Second))
 	encodeCtx := process.WithLogger(process.WithMediaDuration(process.WithStep(ctx, "encode"), duration), recorder)
 	if _, err := (ffmpeg.Encoder{}).Encode(encodeCtx, plan); err != nil {
@@ -241,7 +241,7 @@ func TestRecorderTracksLiveProgress(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tracker := &ProgressTracker{}
-			recorder := &processLogRecorder{root: t.TempDir(), jobID: 7, attempt: 1, tracker: tracker, now: func() time.Time { return now }}
+			recorder := &processLogRecorder{tempDir: t.TempDir(), jobID: 7, attempt: 1, tracker: tracker, now: func() time.Time { return now }}
 			ctx := process.WithMediaDuration(process.WithStep(context.Background(), tt.step), tt.duration)
 			logger, err := recorder.StartProcess(ctx, command)
 			if err != nil {
@@ -294,5 +294,41 @@ func TestRecorderMovesProgressToTheNextStep(t *testing.T) {
 	}
 	if got, _ := tracker.Snapshot(7); got.FPS != 12 {
 		t.Fatalf("a second process in the same step reset its progress: %+v", got)
+	}
+}
+
+func TestStepProgressStaysThroughItsCommands(t *testing.T) {
+	tracker := &ProgressTracker{}
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	recorder := &processLogRecorder{tempDir: t.TempDir(), jobID: 7, attempt: 1, tracker: tracker, now: func() time.Time { return now }}
+	ctx := process.WithLogger(process.WithStep(context.Background(), "crop-detect"), recorder)
+	process.ReportProgress(ctx, process.StepProgress{Done: 0, Total: 4, Detail: "window 1 of 4"})
+	if got, _ := tracker.Snapshot(7); got.Step != "crop-detect" || got.Percent != 0 || got.ETASeconds != -1 || got.Detail != "window 1 of 4" {
+		t.Fatalf("first report = %+v", got)
+	}
+	now = now.Add(10 * time.Second)
+	process.ReportProgress(ctx, process.StepProgress{Done: 1, Total: 4, Detail: "window 2 of 4"})
+	command := process.Command{Name: "ffmpeg"}
+	logger, err := recorder.StartProcess(ctx, command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := logger.(*processLogSession)
+	// The command's own position describes one window, not the step.
+	if err := session.LogProcessOutput(ctx, command, "stderr", []byte("frame=  100 fps= 50 q=-0.0 size=N/A time=00:00:04.00 bitrate=N/A speed=2x\n")); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := tracker.Snapshot(7)
+	if got.Percent != 25 || got.ETASeconds != 30 || got.Detail != "window 2 of 4" || got.FPS != 50 {
+		t.Fatalf("progress during a command = %+v", got)
+	}
+	if err := session.LogProcess(ctx, command, process.Result{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	// A step without a total says what it is on and nothing more.
+	search := process.WithStep(ctx, "crf-search")
+	process.ReportProgress(search, process.StepProgress{Detail: "quality 30, sample 1 of 6"})
+	if got, _ := tracker.Snapshot(7); got.Step != "crf-search" || got.Percent != -1 || got.ETASeconds != -1 || got.Detail != "quality 30, sample 1 of 6" {
+		t.Fatalf("search report = %+v", got)
 	}
 }

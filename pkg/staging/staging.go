@@ -25,12 +25,6 @@ func Root(tempDir string) string {
 	return filepath.Join(tempDir, "staging")
 }
 
-// ProcessLogRoot reports where per-attempt process logs live inside a daemon
-// temp dir: one directory per job, named by the job's slug.
-func ProcessLogRoot(tempDir string) string {
-	return filepath.Join(tempDir, "process-logs")
-}
-
 // Job names a job whose scratch RemoveJobScratch removes.
 type Job struct {
 	ID   int64

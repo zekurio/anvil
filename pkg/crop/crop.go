@@ -88,7 +88,8 @@ func (d FFmpegDetector) Detect(ctx context.Context, path string) (domain.CropRes
 		samples []domain.CropSample
 	)
 	offsets := d.seekOffsets()
-	for _, offset := range offsets {
+	for index, offset := range offsets {
+		process.ReportProgress(ctx, process.StepProgress{Done: index, Total: len(offsets), Detail: fmt.Sprintf("window %d of %d", index+1, len(offsets))})
 		result, err := runner.Run(ctx, process.Command{Name: binary, Args: d.args(path, offset), RequireFullStdout: true, RequireFullStderr: true})
 		command = result.Command
 		sampleOutput := combinedOutput(result)

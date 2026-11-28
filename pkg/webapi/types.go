@@ -143,8 +143,33 @@ type Progress struct {
 	// Speed is relative to realtime (1.9 means 1.9x); 0 when unknown.
 	Speed float64 `json:"speed"`
 	// ETASeconds is the estimated time left in the current step, or -1.
-	ETASeconds float64   `json:"eta_seconds"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	ETASeconds float64 `json:"eta_seconds"`
+	// Detail says what a step that runs many commands is on, such as
+	// "window 3 of 24"; empty when the step did not say.
+	Detail    string    `json:"detail"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// StepLog is the end of what one ffmpeg run of a step wrote, from
+// GET /api/v1/jobs/{id}/attempts/{number}/logs/{step}. While the step runs,
+// the latest run is the one still writing.
+type StepLog struct {
+	Step string `json:"step"`
+	// Runs is how many runs of the step have a log; 0 when there is none,
+	// and then Run is 0 and both streams are empty.
+	Runs int `json:"runs"`
+	// Run is the one shown, counted from 1.
+	Run    int     `json:"run"`
+	Stdout LogTail `json:"stdout"`
+	Stderr LogTail `json:"stderr"`
+}
+
+// LogTail is the end of one log file.
+type LogTail struct {
+	SizeBytes int64  `json:"size_bytes"`
+	Text      string `json:"text"`
+	// Truncated says Text starts after the beginning of the file.
+	Truncated bool `json:"truncated"`
 }
 
 // Settings is what the daemon runs with. The keys of DaemonValues can be

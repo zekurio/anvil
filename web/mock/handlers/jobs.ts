@@ -1,7 +1,7 @@
 // Queue routes: list, detail, cancel and retry.
 
-import type { JobActionRequest, JobActionResult, JobList, JobState, JobStatusFilter } from "../../src/api/types.ts";
-import { advance, db, findLibrary } from "../db.ts";
+import type { JobActionRequest, JobActionResult, JobList, JobState, JobStatusFilter, StepLog } from "../../src/api/types.ts";
+import { advance, db, findLibrary, progressOf } from "../db.ts";
 import type { MockFile } from "../fixtures/files.ts";
 import { intParam, invalid, notFound, objectBody, type Context, type Router } from "../http.ts";
 import { jobDetail, jobView, stateOf } from "../jobs.ts";
@@ -74,6 +74,32 @@ export function jobRoutes(router: Router): void {
     const file = jobs().find((f) => f.job_id === Number(ctx.params.id));
     if (!file) throw notFound(`Job ${ctx.params.id}`);
     return jobDetail(file);
+  });
+
+  // The real daemon reads the log files; the mock writes a few plausible lines per run.
+  router.on("GET", "/jobs/:id/attempts/:number/logs/:step", (ctx): StepLog => {
+    const file = jobs().find((f) => f.job_id === Number(ctx.params.id));
+    if (!file) throw notFound(`Job ${ctx.params.id}`);
+    const step = ctx.params.step ?? "";
+    const attempt = jobDetail(file).attempts.find((candidate) => candidate.number === Number(ctx.params.number));
+    const finished = attempt?.events.filter((event) => event.process_output?.step === step) ?? [];
+    const writing = attempt?.state === "running" && progressOf(file)?.step === step;
+    // The mock records the command of the step a job is on as soon as the step starts.
+    const runs = Math.max(finished.length, writing ? 1 : 0);
+    const empty = { size_bytes: 0, text: "", truncated: false };
+    if (runs === 0) return { step, runs: 0, run: 0, stdout: empty, stderr: empty };
+    const asked = ctx.query.get("run");
+    const run = asked === null ? runs : Number(asked);
+    if (!Number.isInteger(run) || run < 1) throw invalid(`run must be a whole number from 1, not "${asked}".`, "run");
+    if (run > runs) throw notFound(`Run ${run} of the ${step} step`);
+    const live = writing && run === runs;
+    const frames = live ? Math.floor((Date.now() / 1000) % 600) * 24 : 14_400;
+    const lines = ["Input #0, matroska,webm, from 'input.mkv':", "  Stream #0:0: Video: h264 (High), yuv420p(tv, bt709), 1920x1080, 23.98 fps", "Stream mapping:", "  Stream #0:0 -> #0:0 (h264 (native) -> av1 (libsvtav1))"];
+    for (let frame = 240; frame <= frames; frame += 240) lines.push(`frame=${String(frame).padStart(6)} fps= 42 q=30.0 size=N/A time=${new Date((frame / 24) * 1000).toISOString().slice(11, 22)} bitrate=N/A speed=1.75x`);
+    if (!live) lines.push(finished[run - 1]?.process_output?.exit_code ? "Conversion failed!" : "video:18211KiB audio:0KiB subtitle:0KiB other streams:0KiB global headers:0KiB muxing overhead: 0.412%");
+    const stderr = lines.join("\n") + "\n";
+    const stdout = live || step !== "encode" ? "" : `frame=${frames}\nfps=42.0\nout_time=00:10:00.000000\nspeed=1.75x\nprogress=end\n`;
+    return { step, runs, run, stdout: { size_bytes: stdout.length, text: stdout, truncated: false }, stderr: { size_bytes: stderr.length, text: stderr, truncated: false } };
   });
 
   // Skip reasons are the Skip constants of pkg/webapi/types.go.

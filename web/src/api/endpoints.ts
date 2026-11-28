@@ -20,6 +20,7 @@ import type {
   JobActionRequest,
   JobActionResult,
   JobDetail,
+  StepLog,
   JobList,
   JobQuery,
   Library,
@@ -77,6 +78,8 @@ export const api = {
   jobs: {
     list: (query: JobQuery = {}) => request<JobList>("GET", "/jobs", { query }),
     get: (id: number) => request<JobDetail>("GET", `/jobs/${id}`),
+    /** The log of one run of a step, or of the latest run when `run` is left out. */
+    log: (id: number, attempt: number, step: string, run?: number) => request<StepLog>("GET", `/jobs/${id}/attempts/${attempt}/logs/${seg(step)}`, { query: run === undefined ? {} : { run } }),
     cancel: (selection: JobActionRequest) => request<JobActionResult>("POST", "/jobs/cancel", { body: selection }),
     retry: (selection: JobActionRequest) => request<JobActionResult>("POST", "/jobs/retry", { body: selection }),
   },

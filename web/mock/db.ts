@@ -187,6 +187,7 @@ export function progressOf(file: MockFile, at = Date.now()): Progress | undefine
       fps: timed ? Number((speed * 23.976).toFixed(1)) : 0,
       speed,
       eta_seconds: timed ? Math.round(seconds - elapsed) : -1,
+      detail: step === "crf-search" ? `quality ${30 - (Math.floor(elapsed / 4) % 5) * 2}, sample ${(Math.floor(elapsed) % 4) + 1} of 4` : "",
       updated_at: new Date(at).toISOString(),
     };
   }

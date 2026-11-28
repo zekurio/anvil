@@ -13,8 +13,8 @@ export interface DialogProps {
   onClose: () => void;
   title: string;
   description?: string;
-  /** 400, 480 (default) or 640px wide. */
-  size?: "sm" | "md" | "lg";
+  /** 400, 480 (default), 640 or 960px wide. */
+  size?: "sm" | "md" | "lg" | "xl";
   /** false while the dialog holds unsaved input: Escape and outside presses then do nothing. */
   dismissible?: boolean;
   /** Buttons, primary last. */
@@ -39,7 +39,7 @@ export function Dialog(props: DialogProps) {
       }}
     >
       <DialogBackdrop class="av-scrim" />
-      <DialogContent ref={(el) => (content = el)} initialFocus={initialFocus} class={["av-dialog", { "av-dialog-sm": props.size === "sm", "av-dialog-lg": props.size === "lg" }]}>
+      <DialogContent ref={(el) => (content = el)} initialFocus={initialFocus} class={["av-dialog", { "av-dialog-sm": props.size === "sm", "av-dialog-lg": props.size === "lg", "av-dialog-xl": props.size === "xl" }]}>
         <header class="av-dialog-head">
           <div class="av-dialog-titles">
             <DialogTitle class="av-dialog-title">{props.title}</DialogTitle>

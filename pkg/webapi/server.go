@@ -211,6 +211,7 @@ func (s *Server) Handler() http.Handler {
 
 	route("GET /api/v1/jobs", s.listJobs)
 	route("GET /api/v1/jobs/{id}", s.getJob)
+	route("GET /api/v1/jobs/{id}/attempts/{number}/logs/{step}", s.getStepLog)
 	route("POST /api/v1/jobs/cancel", s.cancelJobs)
 	route("POST /api/v1/jobs/retry", s.retryJobs)
 

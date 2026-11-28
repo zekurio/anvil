@@ -176,7 +176,7 @@ func (r Runner) Run(ctx context.Context, assignment scheduler.Assignment) error 
 		pipelineRunner.StepPersistence = contextPersistence
 	}
 	pipelineCtx := process.WithLogger(ctx, &processLogRecorder{
-		root:      staging.ProcessLogRoot(r.tempDir(cfg)),
+		tempDir:   r.tempDir(cfg),
 		jobID:     assignment.Job.ID,
 		jobSlug:   assignment.Job.Slug,
 		attemptID: attempt.ID,

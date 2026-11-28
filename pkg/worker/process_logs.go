@@ -17,6 +17,7 @@ import (
 
 	"github.com/zekurio/anvil/pkg/domain"
 	"github.com/zekurio/anvil/pkg/process"
+	"github.com/zekurio/anvil/pkg/staging"
 )
 
 type processLogStore interface {
@@ -24,7 +25,7 @@ type processLogStore interface {
 }
 
 type processLogRecorder struct {
-	root      string
+	tempDir   string
 	jobID     domain.JobID
 	jobSlug   string
 	attemptID domain.AttemptID
@@ -33,7 +34,13 @@ type processLogRecorder struct {
 	tracker   *ProgressTracker
 	now       func() time.Time
 	mu        sync.Mutex
-	names     map[string]int
+	runs      map[string]int
+	// The latest report of a step that runs many commands; see LogStepProgress.
+	stepName    string
+	stepStarted time.Time
+	stepPercent float64
+	stepETA     float64
+	stepDetail  string
 }
 
 type processProgress struct {
@@ -71,24 +78,23 @@ func (r *processLogRecorder) StartProcess(ctx context.Context, command process.C
 	default:
 		return nil, nil
 	}
-	root := strings.TrimSpace(r.root)
-	if root == "" {
+	if strings.TrimSpace(r.tempDir) == "" {
 		return nil, nil
 	}
 	step := process.Step(ctx)
 	if step == "" {
 		step = "process"
 	}
-	dir := filepath.Join(root, r.jobLabel(), fmt.Sprintf("attempt-%d", r.attempt))
+	dir := staging.ProcessLogDir(r.tempDir, r.jobLabel(), r.attempt)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, fmt.Errorf("create process log dir: %w", err)
 	}
-	baseName := r.uniqueLogBaseName(sanitizeLogName(step) + "-" + sanitizeLogName(filepath.Base(command.Name)))
-	stdout, err := os.OpenFile(filepath.Join(dir, baseName+".stdout.log"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
+	stdoutPath, stderrPath := staging.ProcessLogPaths(dir, staging.ProcessLogBase(step, filepath.Base(command.Name), r.nextRun(step)))
+	stdout, err := os.OpenFile(stdoutPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
 	if err != nil {
 		return nil, fmt.Errorf("open process stdout log: %w", err)
 	}
-	stderr, err := os.OpenFile(filepath.Join(dir, baseName+".stderr.log"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
+	stderr, err := os.OpenFile(stderrPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("open process stderr log: %w", err), stdout.Close())
 	}
@@ -111,6 +117,32 @@ func (r *processLogRecorder) enterStep(ctx context.Context) {
 		percent = 0
 	}
 	r.tracker.Update(domain.JobProgress{JobID: r.jobID, Step: step, Percent: percent, ETASeconds: -1, UpdatedAt: r.timestamp()})
+}
+
+// LogStepProgress records how far a step that runs many commands has come.
+// The figures stay with the step: the progress lines of its commands, which
+// describe one command each, carry them along instead of replacing them.
+func (r *processLogRecorder) LogStepProgress(ctx context.Context, reported process.StepProgress) {
+	step := process.Step(ctx)
+	if step == "" {
+		return
+	}
+	now := r.timestamp()
+	r.mu.Lock()
+	if r.stepName != step {
+		r.stepName, r.stepStarted = step, now
+	}
+	r.stepPercent, r.stepETA, r.stepDetail = -1, -1, reported.Detail
+	if reported.Total > 0 {
+		done := min(max(reported.Done, 0), reported.Total)
+		r.stepPercent = 100 * float64(done) / float64(reported.Total)
+		if done > 0 {
+			r.stepETA = now.Sub(r.stepStarted).Seconds() * float64(reported.Total-done) / float64(done)
+		}
+	}
+	progress := domain.JobProgress{JobID: r.jobID, Step: step, Percent: r.stepPercent, ETASeconds: r.stepETA, Detail: r.stepDetail, UpdatedAt: now}
+	r.mu.Unlock()
+	r.tracker.Update(progress)
 }
 
 // LogProcess keeps the context logger contract. OSRunner uses a per-run session.
@@ -230,7 +262,9 @@ func (r *processLogRecorder) consumeProgress(ctx context.Context, progress *proc
 		if line == "" {
 			continue
 		}
-		if key, value, ok := strings.Cut(line, "="); ok && !strings.Contains(key, " ") {
+		// A -progress line is one key and its value. A stats line also starts
+		// with "frame=", but goes on with more pairs.
+		if key, value, ok := strings.Cut(line, "="); ok && !strings.Contains(key, " ") && !strings.Contains(value, "=") {
 			switch key {
 			case "frame", "fps", "out_time", "out_time_us", "out_time_ms", "speed":
 				progress.values[key] = value
@@ -314,6 +348,13 @@ func (r *processLogRecorder) logProgress(ctx context.Context, frame, fps, outTim
 	if positionKnown {
 		progress.Percent, progress.ETASeconds = progressEstimate(position, process.MediaDuration(ctx), progress.Speed)
 	}
+	if process.MediaDuration(ctx) <= 0 {
+		r.mu.Lock()
+		if r.stepName == progress.Step {
+			progress.Percent, progress.ETASeconds, progress.Detail = r.stepPercent, r.stepETA, r.stepDetail
+		}
+		r.mu.Unlock()
+	}
 	r.tracker.Update(progress)
 }
 
@@ -389,17 +430,15 @@ func (r *processLogRecorder) jobLabel() string {
 	return fmt.Sprintf("job-%d", r.jobID)
 }
 
-func (r *processLogRecorder) uniqueLogBaseName(baseName string) string {
+// nextRun numbers the logged runs of a step from 1.
+func (r *processLogRecorder) nextRun(step string) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.names == nil {
-		r.names = make(map[string]int)
+	if r.runs == nil {
+		r.runs = make(map[string]int)
 	}
-	r.names[baseName]++
-	if r.names[baseName] == 1 {
-		return baseName
-	}
-	return fmt.Sprintf("%s-%d", baseName, r.names[baseName])
+	r.runs[step]++
+	return r.runs[step]
 }
 
 func (r *processLogRecorder) timestamp() time.Time {
@@ -407,31 +446,4 @@ func (r *processLogRecorder) timestamp() time.Time {
 		return r.now().UTC()
 	}
 	return time.Now().UTC()
-}
-
-func sanitizeLogName(value string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return "process"
-	}
-	var b strings.Builder
-	for _, r := range value {
-		switch {
-		case r >= 'a' && r <= 'z':
-			b.WriteRune(r)
-		case r >= 'A' && r <= 'Z':
-			b.WriteRune(r + ('a' - 'A'))
-		case r >= '0' && r <= '9':
-			b.WriteRune(r)
-		case r == '-' || r == '_' || r == '.':
-			b.WriteRune(r)
-		default:
-			b.WriteRune('-')
-		}
-	}
-	cleaned := strings.Trim(b.String(), "-")
-	if cleaned == "" {
-		return "process"
-	}
-	return cleaned
 }

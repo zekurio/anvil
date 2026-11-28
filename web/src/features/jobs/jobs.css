@@ -60,4 +60,17 @@
 .av-artifact-line { font: var(--text-mono-small); color: var(--text-muted); overflow-wrap: anywhere; }
 .av-artifact-line.av-tl-error { color: var(--danger); }
 .av-artifact-name { font: var(--text-label); color: var(--text-muted); }
+.av-commands, .av-command { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
+.av-command-head { display: flex; align-items: center; gap: var(--space-2); width: 100%; padding: var(--space-1) 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--text-muted); font: var(--text-mono-small); text-align: left; cursor: pointer; }
+.av-command-head:hover { color: var(--text); }
+.av-command-head:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.av-command { padding-left: var(--space-4); }
+.av-commands > .av-command:only-child { padding-left: 0; }
+.av-command-end { margin-left: auto; white-space: nowrap; }
 .av-logpath { display: flex; flex-direction: column; min-width: 0; }
+
+/* log of one step */
+.av-log-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); }
+.av-log-runs { display: flex; align-items: center; gap: var(--space-1); }
+.av-log-run { margin-right: var(--space-2); font: var(--text-mono-small); color: var(--text-muted); }
+.av-log { height: min(60dvh, 560px); max-height: none; white-space: pre; overflow-wrap: normal; }

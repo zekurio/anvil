@@ -25,6 +25,8 @@ export const keys = {
   jobs: ["jobs"],
   jobList: (query: JobQuery = {}) => ["jobs", "list", query],
   job: (id: number) => ["jobs", "detail", id],
+  /** `run` 0 is the latest run. */
+  jobLog: (id: number, attempt: number, step: string, run: number) => ["jobs", "detail", id, "log", attempt, step, run],
 
   arrs: ["arrs"],
 } as const;
