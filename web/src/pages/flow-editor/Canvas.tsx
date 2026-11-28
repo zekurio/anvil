@@ -374,150 +374,152 @@ export function EditorCanvas(props: { editor: Editor }) {
   });
 
   return (
-    <div
-      ref={(el) => (root = el)}
-      class={["av-canvas", "av-canvas-live", { "av-canvas-panning": panning(), "av-canvas-connecting": !!connecting() }]}
-      style={grid()}
-      onPointerDown={canvasDown}
-      onPointerMove={canvasMove}
-      onPointerUp={canvasUp}
-      onPointerCancel={canvasUp}
-      onContextMenu={contextMenu}
-    >
-      <div class="av-canvas-layer" style={{ transform: `translate(${offset().x}px, ${offset().y}px) scale(${editor.view().k})`, visibility: editor.placed() ? "visible" : "hidden" }}>
-        {/* Nodes first in the document, so Tab reaches them before the edges; z-index puts them on top. */}
-        <For each={draft.order()}>
-          {(id) => {
-            const node = () => draft.node(id) as GraphNode;
-            const type = createMemo(() => editor.typeOf(node()));
-            const invalid = createMemo(() => editor.check.invalid(id));
-            // An invalid node names its problem where its summary would be.
-            const summary = createMemo(() => {
-              const problem = invalid() ? editor.check.issuesOf(id).find((issue) => issue.severity === "error") : undefined;
-              if (!problem) return editor.check.summary(id, type());
-              const field = problem.field && type()?.sections.flatMap((section) => section.fields).find((candidate) => candidate.key === problem.field);
-              return field ? `${field.label}: ${problem.message}` : problem.message;
-            });
-            return (
-              <FlowNode
-                nodeId={id}
-                kind={editor.kindOf(node())}
-                title={editor.titleOf(node())}
-                summary={summary()}
-                outputs={type()?.outputs ?? []}
-                invalid={invalid()}
-                status={editor.marks()?.nodes.has(id) ? "done" : undefined}
-                dimmed={!!editor.marks() && !editor.marks()?.nodes.has(id)}
-                selected={editor.selectedIds().has(id) || boxed().has(id)}
-                x={node().x}
-                y={node().y}
-                connectedIn={linked().in.has(id)}
-                connectedOutputs={(type()?.outputs ?? []).map((_, port) => linked().out.has(`${id}:${port}`))}
-                dragging={dragging().has(id)}
-                dropTarget={connecting()?.targets.has(id)}
-                onPointerDown={(event) => nodeDown(id, event)}
-                onKeyDown={(event) => {
-                  if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
-                  event.preventDefault();
-                  editor.select({ kind: "node", id });
-                }}
-                onOutputPointerDown={(port, event) => portDown(id, port, event)}
-                outputLabel={(port) => portName(node(), port)}
-              />
-            );
-          }}
-        </For>
-
-        <svg class="av-canvas-edges" width="1" height="1" role="group" aria-label="Edges">
-          <For each={draft.edges()} keyed={edgeKey}>
-            {(edge) => {
-              const d = createMemo(() => {
-                const at = ends(edge());
-                return at ? edgePath(at.x1, at.y1, at.x2, at.y2) : "";
+    <>
+      <div
+        ref={(el) => (root = el)}
+        class={["av-canvas", "av-canvas-live", { "av-canvas-panning": panning(), "av-canvas-connecting": !!connecting() }]}
+        style={grid()}
+        onPointerDown={canvasDown}
+        onPointerMove={canvasMove}
+        onPointerUp={canvasUp}
+        onPointerCancel={canvasUp}
+        onContextMenu={contextMenu}
+      >
+        <div class="av-canvas-layer" style={{ transform: `translate(${offset().x}px, ${offset().y}px) scale(${editor.view().k})`, visibility: editor.placed() ? "visible" : "hidden" }}>
+          {/* Nodes first in the document, so Tab reaches them before the edges; z-index puts them on top. */}
+          <For each={draft.order()}>
+            {(id) => {
+              const node = () => draft.node(id) as GraphNode;
+              const type = createMemo(() => editor.typeOf(node()));
+              const invalid = createMemo(() => editor.check.invalid(id));
+              // An invalid node names its problem where its summary would be.
+              const summary = createMemo(() => {
+                const problem = invalid() ? editor.check.issuesOf(id).find((issue) => issue.severity === "error") : undefined;
+                if (!problem) return editor.check.summary(id, type());
+                const field = problem.field && type()?.sections.flatMap((section) => section.fields).find((candidate) => candidate.key === problem.field);
+                return field ? `${field.label}: ${problem.message}` : problem.message;
               });
-              const select = () => editor.select({ kind: "edge", from: edge().from, port: edge().port });
               return (
-                <g class={{ "av-edge-replaced": connecting()?.from === edge().from && connecting()?.port === edge().port }}>
-                  <path
-                    class="av-edge-hit"
-                    d={d()}
-                    tabindex="0"
-                    role="button"
-                    aria-pressed={isSelectedEdge(edge()) ? "true" : "false"}
-                    data-edge-from={edge().from}
-                    data-edge-port={edge().port}
-                    aria-label={`Edge from ${editor.titleOf(draft.node(edge().from))} to ${editor.titleOf(draft.node(edge().to))}`}
-                    onPointerDown={(event) => {
-                      if (event.button === 0) select();
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key !== "Enter" && event.key !== " ") return;
-                      event.preventDefault();
-                      select();
-                    }}
-                  />
-                  <path class="av-edge" d={d()} />
-                </g>
+                <FlowNode
+                  nodeId={id}
+                  kind={editor.kindOf(node())}
+                  title={editor.titleOf(node())}
+                  summary={summary()}
+                  outputs={type()?.outputs ?? []}
+                  invalid={invalid()}
+                  status={editor.marks()?.nodes.has(id) ? "done" : undefined}
+                  dimmed={!!editor.marks() && !editor.marks()?.nodes.has(id)}
+                  selected={editor.selectedIds().has(id) || boxed().has(id)}
+                  x={node().x}
+                  y={node().y}
+                  connectedIn={linked().in.has(id)}
+                  connectedOutputs={(type()?.outputs ?? []).map((_, port) => linked().out.has(`${id}:${port}`))}
+                  dragging={dragging().has(id)}
+                  dropTarget={connecting()?.targets.has(id)}
+                  onPointerDown={(event) => nodeDown(id, event)}
+                  onKeyDown={(event) => {
+                    if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
+                    event.preventDefault();
+                    editor.select({ kind: "node", id });
+                  }}
+                  onOutputPointerDown={(port, event) => portDown(id, port, event)}
+                  outputLabel={(port) => portName(node(), port)}
+                />
               );
             }}
           </For>
-          {/* Drawn again above the rest: a resting edge that shares a stretch with an active one must not paint over it. */}
-          <For each={draft.edges()} keyed={edgeKey}>
-            {(edge) => (
-              <Show when={editor.activeEdges().has(edgeKey(edge())) || isSelectedEdge(edge())}>
-                <path
-                  class={["av-edge", "av-edge-active", { "av-edge-selected": isSelectedEdge(edge()) }]}
-                  d={(() => {
-                    const at = ends(edge());
-                    return at ? edgePath(at.x1, at.y1, at.x2, at.y2) : "";
-                  })()}
-                />
-              </Show>
+
+          <svg class="av-canvas-edges" width="1" height="1" role="group" aria-label="Edges">
+            <For each={draft.edges()} keyed={edgeKey}>
+              {(edge) => {
+                const d = createMemo(() => {
+                  const at = ends(edge());
+                  return at ? edgePath(at.x1, at.y1, at.x2, at.y2) : "";
+                });
+                const select = () => editor.select({ kind: "edge", from: edge().from, port: edge().port });
+                return (
+                  <g class={{ "av-edge-replaced": connecting()?.from === edge().from && connecting()?.port === edge().port }}>
+                    <path
+                      class="av-edge-hit"
+                      d={d()}
+                      tabindex="0"
+                      role="button"
+                      aria-pressed={isSelectedEdge(edge()) ? "true" : "false"}
+                      data-edge-from={edge().from}
+                      data-edge-port={edge().port}
+                      aria-label={`Edge from ${editor.titleOf(draft.node(edge().from))} to ${editor.titleOf(draft.node(edge().to))}`}
+                      onPointerDown={(event) => {
+                        if (event.button === 0) select();
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key !== "Enter" && event.key !== " ") return;
+                        event.preventDefault();
+                        select();
+                      }}
+                    />
+                    <path class="av-edge" d={d()} />
+                  </g>
+                );
+              }}
+            </For>
+            {/* Drawn again above the rest: a resting edge that shares a stretch with an active one must not paint over it. */}
+            <For each={draft.edges()} keyed={edgeKey}>
+              {(edge) => (
+                <Show when={editor.activeEdges().has(edgeKey(edge())) || isSelectedEdge(edge())}>
+                  <path
+                    class={["av-edge", "av-edge-active", { "av-edge-selected": isSelectedEdge(edge()) }]}
+                    d={(() => {
+                      const at = ends(edge());
+                      return at ? edgePath(at.x1, at.y1, at.x2, at.y2) : "";
+                    })()}
+                  />
+                </Show>
+              )}
+            </For>
+            <Show when={preview()}>{(d) => <path class="av-edge av-edge-preview" d={d()} />}</Show>
+          </svg>
+
+          <Show when={marquee()}>
+            {(box) => (
+              <div
+                class="av-canvas-marquee"
+                style={{ left: `${box().x1}px`, top: `${box().y1}px`, width: `${box().x2 - box().x1}px`, height: `${box().y2 - box().y1}px`, "border-width": `${1 / editor.view().k}px` }}
+              />
             )}
-          </For>
-          <Show when={preview()}>{(d) => <path class="av-edge av-edge-preview" d={d()} />}</Show>
-        </svg>
+          </Show>
 
-        <Show when={marquee()}>
-          {(box) => (
-            <div
-              class="av-canvas-marquee"
-              style={{ left: `${box().x1}px`, top: `${box().y1}px`, width: `${box().x2 - box().x1}px`, height: `${box().y2 - box().y1}px`, "border-width": `${1 / editor.view().k}px` }}
-            />
-          )}
-        </Show>
+          <Show when={removeHandle()}>
+            {(handle) => (
+              <button
+                type="button"
+                class="av-edge-remove"
+                aria-label="Delete edge"
+                title="Delete edge"
+                style={{ left: `${handle().x}px`, top: `${handle().y}px`, transform: `translate(-50%, -50%) scale(${1 / editor.view().k})` }}
+                onClick={() => draft.disconnect(handle().edge.from, handle().edge.port)}
+              >
+                <Icon name="x" size={12} />
+              </button>
+            )}
+          </Show>
+        </div>
 
-        <Show when={removeHandle()}>
-          {(handle) => (
-            <button
-              type="button"
-              class="av-edge-remove"
-              aria-label="Delete edge"
-              title="Delete edge"
-              style={{ left: `${handle().x}px`, top: `${handle().y}px`, transform: `translate(-50%, -50%) scale(${1 / editor.view().k})` }}
-              onClick={() => draft.disconnect(handle().edge.from, handle().edge.port)}
-            >
-              <Icon name="x" size={12} />
-            </button>
-          )}
-        </Show>
+        <div class="av-canvas-tools" role="toolbar" aria-label="Canvas">
+          <Button size="sm" variant="ghost" icon="zoom-out" label="Zoom out" onClick={() => editor.zoomStep(-1)} />
+          <span class="av-canvas-zoom">{Math.round(editor.view().k * 100)}%</span>
+          <Button size="sm" variant="ghost" icon="zoom-in" label="Zoom in" onClick={() => editor.zoomStep(1)} />
+          <Button size="sm" variant="ghost" icon="maximize" label="Fit to view" onClick={() => editor.fit()} />
+          <span class="av-canvas-sep" />
+          <Button size="sm" variant="ghost" icon="undo-2" label="Undo" disabled={!draft.canUndo()} onClick={() => draft.undo()} />
+          <Button size="sm" variant="ghost" icon="redo-2" label="Redo" disabled={!draft.canRedo()} onClick={() => draft.redo()} />
+          <span class="av-canvas-sep" />
+          <Button size="sm" variant="ghost" onClick={() => editor.tidyUp()}>
+            Tidy up
+          </Button>
+        </div>
       </div>
-
-      <div class="av-canvas-tools" role="toolbar" aria-label="Canvas">
-        <Button size="sm" variant="ghost" icon="zoom-out" label="Zoom out" onClick={() => editor.zoomStep(-1)} />
-        <span class="av-canvas-zoom">{Math.round(editor.view().k * 100)}%</span>
-        <Button size="sm" variant="ghost" icon="zoom-in" label="Zoom in" onClick={() => editor.zoomStep(1)} />
-        <Button size="sm" variant="ghost" icon="maximize" label="Fit to view" onClick={() => editor.fit()} />
-        <span class="av-canvas-sep" />
-        <Button size="sm" variant="ghost" icon="undo-2" label="Undo" disabled={!draft.canUndo()} onClick={() => draft.undo()} />
-        <Button size="sm" variant="ghost" icon="redo-2" label="Redo" disabled={!draft.canRedo()} onClick={() => draft.redo()} />
-        <span class="av-canvas-sep" />
-        <Button size="sm" variant="ghost" onClick={() => editor.tidyUp()}>
-          Tidy up
-        </Button>
-      </div>
-
+      {/* Outside the canvas: the menu renders in place, and a press on an item must not reach the canvas, which would take it for the start of a pan. */}
       <ContextMenu controller={menu} label="Canvas actions" />
-    </div>
+    </>
   );
 }

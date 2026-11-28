@@ -73,7 +73,9 @@ export const createContextMenu = (): ContextMenuController => createMenuControll
 /**
  * Actions at the pointer, for a right-click on something that is not a
  * button: a node on the canvas. Mounted once; each open brings its own
- * entries, so one menu serves everything the area holds.
+ * entries, so one menu serves everything the area holds. It renders in
+ * place, so mount it outside any element whose pointer handlers would take
+ * a press on an item for their own gesture.
  */
 export function ContextMenu(props: { controller: ContextMenuController; label: string }) {
   return (
