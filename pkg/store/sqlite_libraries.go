@@ -161,7 +161,8 @@ WHERE name = ?
 	return updated, nil
 }
 
-// DeletedJob is a job that went away with its library, as it stood in the
+// DeletedJob is a job that went away, with its library or because a requeue
+// superseded it, as it stood in the
 // transaction that deleted it. Once the rows are gone this is the only record
 // of what the job left on disk: its scratch under the temp dir, and possibly
 // a part file beside a destination.
@@ -292,9 +293,9 @@ SELECT count(*) FROM jobs j WHERE j.library_name = ? AND `+publishInFlightCondit
 		return nil, &busy
 	}
 
-	deleted, err := deletedJobsTx(ctx, tx, name)
+	deleted, err := deletedJobsTx(ctx, tx, `j.library_name = ?`, name)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("jobs of library %q: %w", name, err)
 	}
 
 	// Jobs go first by name: a job row always carries its library, also when
@@ -317,11 +318,12 @@ SELECT count(*) FROM jobs j WHERE j.library_name = ? AND `+publishInFlightCondit
 	return deleted, nil
 }
 
-// deletedJobsTx reads every job of a library as DeleteLibrary returns it.
-func deletedJobsTx(ctx context.Context, tx *sql.Tx, library string) ([]DeletedJob, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id, COALESCE(slug, ''), state, attempt_count FROM jobs WHERE library_name = ? ORDER BY id`, library)
+// deletedJobsTx reads the jobs (alias j) that meet condition, as the
+// transaction that is about to delete them returns them.
+func deletedJobsTx(ctx context.Context, tx *sql.Tx, condition string, args ...any) ([]DeletedJob, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT j.id, COALESCE(j.slug, ''), j.state, j.attempt_count FROM jobs j WHERE `+condition+` ORDER BY j.id`, args...)
 	if err != nil {
-		return nil, fmt.Errorf("list jobs of library %q: %w", library, err)
+		return nil, fmt.Errorf("list jobs to delete: %w", err)
 	}
 	var deleted []DeletedJob
 	var staged []int
@@ -330,7 +332,7 @@ func deletedJobsTx(ctx context.Context, tx *sql.Tx, library string) ([]DeletedJo
 		var state domain.JobState
 		var attempts int
 		if err := rows.Scan(&job.ID, &job.Slug, &state, &attempts); err != nil {
-			return nil, errors.Join(fmt.Errorf("scan job of library %q: %w", library, err), rows.Close())
+			return nil, errors.Join(fmt.Errorf("scan job to delete: %w", err), rows.Close())
 		}
 		if attempts > 0 && state != domain.JobStateComplete {
 			staged = append(staged, len(deleted))
@@ -338,12 +340,12 @@ func deletedJobsTx(ctx context.Context, tx *sql.Tx, library string) ([]DeletedJo
 		deleted = append(deleted, job)
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return nil, fmt.Errorf("list jobs of library %q: %w", library, err)
+		return nil, fmt.Errorf("list jobs to delete: %w", err)
 	}
 	for _, index := range staged {
 		job, err := stagedJobTx(ctx, tx, deleted[index].ID)
 		if err != nil {
-			return nil, fmt.Errorf("read what job %d of library %q staged: %w", deleted[index].ID, library, err)
+			return nil, fmt.Errorf("read what job %d staged: %w", deleted[index].ID, err)
 		}
 		deleted[index].Staged = &job
 	}

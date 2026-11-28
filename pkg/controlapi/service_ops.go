@@ -359,7 +359,8 @@ func (s Service) forcePlannedOccurrence(ctx context.Context, library config.Libr
 	if err != nil {
 		return control.ForceOccurrenceResponse{}, fmt.Errorf("force occurrence for library %q path %q: %w", library.Name, relativePath, err)
 	}
-	slog.Info("control forced an occurrence", "library", library.Name, "path", relativePath, "job", result.Job.Label())
+	s.RemoveParts(ctx, result.Superseded)
+	slog.Info("control forced an occurrence", "library", library.Name, "path", relativePath, "job", result.Job.Label(), "superseded_jobs", len(result.Superseded))
 	return control.ForceOccurrenceResponse{
 		APIVersion: control.Version, ServerTime: s.now(),
 		Library: library.Name, Path: relativePath,

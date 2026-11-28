@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -527,5 +528,70 @@ SELECT jobs.id FROM jobs JOIN media_sources ON media_sources.id = jobs.source_id
 		if fourth := scan(nil); fourth.EnqueuedJobs != 0 {
 			t.Errorf("repeated scan = %+v, want nothing queued", fourth)
 		}
+	}
+}
+
+func TestForceDeletesTheEndedJobsItSupersedes(t *testing.T) {
+	ctx := context.Background()
+	s := scanStore(t)
+	force := func(path string) ForceOccurrenceResult {
+		t.Helper()
+		result, err := s.ForceOccurrence(ctx, ForceOccurrenceInput{LibraryName: "test", LibraryCreatedAt: storedLibrary(t, s, "test").CreatedAt, SourceKind: domain.SourceKindFile, SourceRelativePath: path, AssetRelativePath: path, SourceFingerprint: domain.FileFingerprint{SizeBytes: 2}, AssetFingerprint: domain.FileFingerprint{SizeBytes: 2}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	end := func(id domain.JobID, state domain.JobState) {
+		t.Helper()
+		if _, err := s.db.ExecContext(ctx, `UPDATE jobs SET state = ?, attempt_count = 1 WHERE id = ?`, string(state), int64(id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	jobs := func() []int64 {
+		t.Helper()
+		rows, err := s.db.QueryContext(ctx, `SELECT id FROM jobs ORDER BY id`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []int64
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			ids = append(ids, id)
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			t.Fatal(err)
+		}
+		return ids
+	}
+
+	done := force("a").Job.ID
+	end(done, domain.JobStateComplete)
+	failed := force("a")
+	if len(failed.Superseded) != 0 {
+		t.Fatalf("a completed job is history, not superseded: %+v", failed.Superseded)
+	}
+	end(failed.Job.ID, domain.JobStateFailed)
+	other := force("b").Job.ID
+	end(other, domain.JobStateFailed)
+
+	again := force("a")
+	if len(again.Superseded) != 1 || again.Superseded[0].ID != failed.Job.ID || again.Superseded[0].Staged == nil {
+		t.Fatalf("superseded = %+v", again.Superseded)
+	}
+	if got, want := jobs(), []int64{int64(done), int64(other), int64(again.Job.ID)}; !slices.Equal(got, want) {
+		t.Fatalf("jobs = %v, want %v", got, want)
+	}
+
+	// A journal that is not committed owns files only its job can resolve.
+	end(again.Job.ID, domain.JobStateFailed)
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO publish_operations (job_id, stage, operation_json, created_at, updated_at) VALUES (?, ?, '{}', '', '')`, int64(again.Job.ID), string(replacepkg.PublishStageConflict)); err != nil {
+		t.Fatal(err)
+	}
+	if kept := force("a"); len(kept.Superseded) != 0 || !slices.Contains(jobs(), int64(again.Job.ID)) {
+		t.Fatalf("a job with an unresolved journal was deleted: %+v", kept.Superseded)
 	}
 }
