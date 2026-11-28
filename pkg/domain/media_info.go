@@ -208,10 +208,14 @@ type EncodePlan struct {
 	MetadataMode             MetadataMode
 	TrackTitleMode           TrackTitleMode
 	TrackTitles              []TrackTitle
-	AttachmentMode           MetadataMode
-	ChapterMode              MetadataMode
-	FFmpegArgs               []string
-	Color                    VideoColor
+	// TrackLanguages restores the language of each written stream when
+	// MetadataMode strips: ffmpeg drops stream tags along with the
+	// container's, and a track without a language cannot be chosen by one.
+	TrackLanguages []TrackLanguage
+	AttachmentMode MetadataMode
+	ChapterMode    MetadataMode
+	FFmpegArgs     []string
+	Color          VideoColor
 
 	// QualityMode is fixed when CRF comes straight from the profile; the
 	// search range, samples, metric, and savings floor are then unused.
@@ -225,6 +229,14 @@ type TrackTitle struct {
 	Type  string
 	Index int
 	Title string
+}
+
+// TrackLanguage is the language tag of one output stream. Type is ffmpeg's
+// stream type letter and Index counts within that type.
+type TrackLanguage struct {
+	Type     string
+	Index    int
+	Language string
 }
 
 type ValidationResult struct {

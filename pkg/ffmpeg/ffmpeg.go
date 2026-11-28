@@ -137,6 +137,7 @@ func BuildPlanFromRequest(request BuildPlanRequest) (domain.EncodePlan, error) {
 	}
 	applySubtitleSelection(&plan, request.Subtitles)
 	plan.TrackTitles = standardizedTrackTitles(plan, request.Probe)
+	plan.TrackLanguages = strippedTrackLanguages(plan, request.Probe)
 	return plan, nil
 }
 
@@ -218,7 +219,12 @@ func Args(plan domain.EncodePlan) []string {
 	args = append(args, audioArgs(plan)...)
 	args = append(args, subtitleArgs()...)
 	if plan.MetadataMode == domain.MetadataModeStrip {
+		// This also drops every stream's tags. The language is not clutter:
+		// players and the next flow run select tracks by it.
 		args = append(args, "-map_metadata", "-1")
+		for _, track := range plan.TrackLanguages {
+			args = append(args, "-metadata:s:"+track.Type+":"+strconv.Itoa(track.Index), "language="+track.Language)
+		}
 	}
 	args = append(args, trackTitleArgs(plan)...)
 	args = append(args, anvilMetadataArgs()...)
@@ -582,6 +588,28 @@ func standardizedTrackTitles(plan domain.EncodePlan, probe *domain.ProbeResult) 
 		titles = appendTrackTitle(titles, "s", outputIndex, subtitleTrackTitle(stream))
 	}
 	return titles
+}
+
+// strippedTrackLanguages lists the language of every stream the plan writes,
+// for a plan that strips metadata. A stream without one is left out.
+func strippedTrackLanguages(plan domain.EncodePlan, probe *domain.ProbeResult) []domain.TrackLanguage {
+	if plan.MetadataMode != domain.MetadataModeStrip || probe == nil {
+		return nil
+	}
+	var languages []domain.TrackLanguage
+	add := func(typ string, streams []domain.MediaStream) {
+		for index, stream := range streams {
+			if language := strings.TrimSpace(stream.Language); language != "" {
+				languages = append(languages, domain.TrackLanguage{Type: typ, Index: index, Language: language})
+			}
+		}
+	}
+	if video, ok := domain.PrimaryVideoStream(probe.Streams); ok {
+		add("v", []domain.MediaStream{video})
+	}
+	add("a", selectedAudioStreams(plan, probe.Streams))
+	add("s", selectedSubtitleStreams(plan, probe.Streams))
+	return languages
 }
 
 func appendTrackTitle(titles []domain.TrackTitle, typ string, index int, title string) []domain.TrackTitle {

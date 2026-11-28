@@ -231,3 +231,33 @@ func containsPair(args []string, option, value string) bool {
 	}
 	return false
 }
+
+func TestStrippingMetadataKeepsTrackLanguages(t *testing.T) {
+	request := audioPlanRequest(domain.TrackTitleModeStrip)
+	request.Profile.Metadata.Mode = domain.MetadataModeStrip
+	request.Probe.Streams = append(request.Probe.Streams,
+		domain.MediaStream{Index: 3, Type: "audio", Codec: "aac", Channels: 2},
+		domain.MediaStream{Index: 4, Type: "subtitle", Codec: "subrip", Language: "ger"},
+	)
+	// The first audio stream is not kept, so the output indexes move up.
+	request.Audio.StreamIndexes = []int{2, 3}
+	request.Audio.Tracks = request.Audio.Tracks[1:]
+	plan, err := BuildPlanFromRequest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := Args(plan)
+	if !containsPair(args, "-map_metadata", "-1") || !containsPair(args, "-metadata:s:a:0", "language=deu") || !containsPair(args, "-metadata:s:s:0", "language=ger") {
+		t.Fatalf("args = %q", args)
+	}
+	for _, arg := range args {
+		if arg == "-metadata:s:a:1" || arg == "language=eng" {
+			t.Fatalf("a stream without a language, or one that is not written, got one: %q", args)
+		}
+	}
+
+	request.Profile.Metadata.Mode = domain.MetadataModePreserve
+	if plan, err = BuildPlanFromRequest(request); err != nil || len(plan.TrackLanguages) != 0 {
+		t.Fatalf("preserved metadata needs no languages restored: %+v, %v", plan.TrackLanguages, err)
+	}
+}
