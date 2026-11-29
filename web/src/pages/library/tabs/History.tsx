@@ -5,7 +5,7 @@ import { ErrorCell, SizeCell, TimeCell } from "../../../features/jobs/cells";
 import { JobSheet } from "../../../features/jobs/JobSheet";
 import { savedLabel } from "../../../features/jobs/labels";
 import { JobBadge } from "../../../features/jobs/parts";
-import { Pager } from "../../../features/layout/Pager";
+import { Pager, PageSync } from "../../../features/layout/Pager";
 import { loadPage } from "../../../features/layout/paging";
 import { formatDuration } from "../../../lib/format";
 import { useAppData } from "../../../shell/data";
@@ -52,6 +52,7 @@ export function HistoryTab(props: { name: string }) {
         <Errored fallback={(error, reset) => <ErrorState title="The history could not be loaded" error={error()} onRetry={reset} />}>
           <Loading fallback={<LoadingRows label="Loading history" />}>
             <div class="av-tablearea" aria-busy={isPending(() => list()) ? "true" : undefined}>
+              <PageSync requested={list().requested} page={list().page} onPage={setPage} />
               <DataTable
                 label={`Finished jobs of ${props.name}`}
                 columns={columns}

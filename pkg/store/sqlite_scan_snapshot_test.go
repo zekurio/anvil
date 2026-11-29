@@ -589,7 +589,13 @@ func TestForceDeletesTheEndedJobsItSupersedes(t *testing.T) {
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO publish_operations (job_id, stage, operation_json, created_at, updated_at) VALUES (?, ?, '{}', '', '')`, int64(again.Job.ID), string(replacepkg.PublishStageConflict)); err != nil {
 		t.Fatal(err)
 	}
-	if kept := force("a"); len(kept.Superseded) != 0 || !slices.Contains(jobs(), int64(again.Job.ID)) {
-		t.Fatalf("a job with an unresolved journal was deleted: %+v", kept.Superseded)
+	// Requeueing the path is refused outright: the new occurrence would retire
+	// the one the journal's recovery still works on.
+	_, err := s.ForceOccurrence(ctx, ForceOccurrenceInput{LibraryName: "test", LibraryCreatedAt: storedLibrary(t, s, "test").CreatedAt, SourceKind: domain.SourceKindFile, SourceRelativePath: "a", AssetRelativePath: "a", SourceFingerprint: domain.FileFingerprint{SizeBytes: 2}, AssetFingerprint: domain.FileFingerprint{SizeBytes: 2}})
+	if !errors.Is(err, ErrActiveWork) {
+		t.Fatalf("force with an unresolved journal = %v, want ErrActiveWork", err)
+	}
+	if !slices.Contains(jobs(), int64(again.Job.ID)) {
+		t.Fatal("a job with an unresolved journal was deleted")
 	}
 }

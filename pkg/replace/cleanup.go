@@ -47,23 +47,27 @@ func PlanResidueCleanup(root string, sourcePath string, ignorableGlobs []string)
 		return ResidueCleanupPlan{}, err
 	}
 	plan := ResidueCleanupPlan{Root: root, Start: start}
+	// A file directly in the library root leaves no package behind: its
+	// siblings are other files of the library and its subdirectories other
+	// packages, none of them residue of this one.
+	if start == root {
+		return plan, nil
+	}
 	sourceName := filepath.Base(filepath.Clean(sourcePath))
 	if err := discoverResidueCleanup(&plan, root, start, sourceName, false, ignorableGlobs); err != nil {
 		return ResidueCleanupPlan{}, err
 	}
-	if start != root {
-		identity, err := cleanupDirectoryIdentity(root, start)
+	identity, err := cleanupDirectoryIdentity(root, start)
+	if err != nil {
+		return ResidueCleanupPlan{}, fmt.Errorf("identify cleanup start %q: %w", start, err)
+	}
+	plan.Directories = append(plan.Directories, CleanupEntry{Path: start, Identity: identity})
+	for dir := filepath.Dir(start); dir != root; dir = filepath.Dir(dir) {
+		identity, err := cleanupDirectoryIdentity(root, dir)
 		if err != nil {
-			return ResidueCleanupPlan{}, fmt.Errorf("identify cleanup start %q: %w", start, err)
+			return ResidueCleanupPlan{}, fmt.Errorf("identify cleanup ancestor %q: %w", dir, err)
 		}
-		plan.Directories = append(plan.Directories, CleanupEntry{Path: start, Identity: identity})
-		for dir := filepath.Dir(start); dir != root; dir = filepath.Dir(dir) {
-			identity, err := cleanupDirectoryIdentity(root, dir)
-			if err != nil {
-				return ResidueCleanupPlan{}, fmt.Errorf("identify cleanup ancestor %q: %w", dir, err)
-			}
-			plan.Directories = append(plan.Directories, CleanupEntry{Path: dir, Identity: identity})
-		}
+		plan.Directories = append(plan.Directories, CleanupEntry{Path: dir, Identity: identity})
 	}
 	if len(plan.Blockers) > 0 {
 		plan.Entries = nil

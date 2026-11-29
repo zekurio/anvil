@@ -7,7 +7,7 @@ import { JobBulkBar } from "../../../features/jobs/JobBulkBar";
 import { JobSheet } from "../../../features/jobs/JobSheet";
 import { cancelable } from "../../../features/jobs/labels";
 import { JobBadge } from "../../../features/jobs/parts";
-import { Pager } from "../../../features/layout/Pager";
+import { Pager, PageSync } from "../../../features/layout/Pager";
 import { loadPage } from "../../../features/layout/paging";
 import { createSelection } from "../../../features/layout/selection";
 import { isScanning, scanLibrary } from "../../../features/libraries/library";
@@ -43,6 +43,9 @@ const EMPTY: Record<Exclude<Filter, "all">, string> = {
 
 const fileName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
+/** One row per package asset: a source can hold several files, each with its own job. */
+const fileKey = (file: LibraryFile) => `${file.source_id}:${file.asset_id}`;
+
 /** A probe-derived cell: mono text, or a dash until a job has probed the file. */
 const probed = (value: string) => value || <span class="av-cell-muted">—</span>;
 
@@ -75,17 +78,18 @@ export function FilesTab(props: { name: string; library: Library | undefined }) 
     () => loadPage(page(), PAGE_SIZE, (offset) => api.libraries.files(name(), { ...query(), offset })),
     { deferred: true, poll: POLL_LIST },
   );
-  const selection = createSelection(
-    () => list().files,
-    (file: LibraryFile) => file.source_id,
-  );
+  const selection = createSelection(() => list().files, fileKey);
   const now = () => Date.parse(status().server_time);
   // The status poll (2 s) is fresher than the file list (5 s).
   const progressOf = (file: LibraryFile) => status().running.find((live) => live.job_id === file.job_id) ?? file.progress;
   // The open file as the current page has it; its snapshot once it has left the page.
   const openFile = () => {
     const snapshot = opened();
-    return snapshot ? (list().files.find((file) => file.source_id === snapshot.source_id) ?? snapshot) : undefined;
+    return snapshot ? (list().files.find((file) => file.path === snapshot.path) ?? snapshot) : undefined;
+  };
+  const activeKey = () => {
+    const file = opened();
+    return file ? fileKey(file) : undefined;
   };
 
   // A changed filter or order starts at the first page.
@@ -116,36 +120,37 @@ export function FilesTab(props: { name: string; library: Library | undefined }) 
   return (
     <div class="av-workspace">
       <div class="av-tablearea av-table-wide">
-        <Show
-          when={selection.count() > 0}
-          fallback={
-            <div class="av-toolbar">
-              <div class="av-toolbar-search">
-                <Input size="sm" icon="search" placeholder="Filter by name or path" aria-label="Filter files by name or path" value={search.text()} onInput={(event) => refine(() => search.set(event.currentTarget.value))} />
-              </div>
-              <Segmented size="sm" label="Status" value={filter()} options={FILTERS} onChange={(value) => refine(() => setFilter(value as Filter))} />
-            </div>
-          }
-        >
-          <Loading>
-            <JobBulkBar count={selection.count()} noun="file" jobs={bulkJobs()} requeue={{ library: name(), paths: requeueable().map((file) => file.path), done: requeueable().filter((file) => file.status === "done").length }} onClear={selection.clear} />
-          </Loading>
-        </Show>
         <Errored fallback={(error, reset) => <ErrorState title="The files could not be loaded" error={error()} onRetry={reset} />}>
+          <Show
+            when={selection.count() > 0}
+            fallback={
+              <div class="av-toolbar">
+                <div class="av-toolbar-search">
+                  <Input size="sm" icon="search" placeholder="Filter by name or path" aria-label="Filter files by name or path" value={search.text()} onInput={(event) => refine(() => search.set(event.currentTarget.value))} />
+                </div>
+                <Segmented size="sm" label="Status" value={filter()} options={FILTERS} onChange={(value) => refine(() => setFilter(value as Filter))} />
+              </div>
+            }
+          >
+            <Loading>
+              <JobBulkBar count={selection.count()} noun="file" jobs={bulkJobs()} requeue={{ library: name(), paths: requeueable().map((file) => file.path), done: requeueable().filter((file) => file.status === "done").length }} onClear={selection.clear} />
+            </Loading>
+          </Show>
           <Loading fallback={<LoadingRows label="Loading files" />}>
             <div class="av-tablearea" aria-busy={isPending(() => list()) ? "true" : undefined}>
+              <PageSync requested={list().requested} page={list().page} onPage={setPage} />
               <DataTable
                 label={`Files of ${name()}`}
                 columns={columns}
                 rows={list().files}
-                rowId={(file) => file.source_id}
+                rowId={fileKey}
                 selected={selection.pageIds()}
                 onSelect={selection.select}
                 sortKey={sort().key}
                 sortDir={sort().dir}
                 onSort={onSort}
                 onRowClick={setOpened}
-                activeId={opened()?.source_id}
+                activeId={activeKey()}
                 empty={
                   <Switch
                     fallback={
@@ -200,6 +205,7 @@ function FileSheet(props: { library: string; file: LibraryFile; onClose: () => v
           title={fileName(props.file.path)}
           subtitle="No job"
           icon="file-video"
+          size="wide"
           onClose={props.onClose}
           footer={
             <>

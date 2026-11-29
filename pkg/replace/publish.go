@@ -326,8 +326,13 @@ func (m Manager) prepareReplacement(ctx context.Context, op *PublishOperation) (
 	targetExists := pathExists(op.DestinationPath)
 	backupExists := pathExists(op.BackupPath)
 
+	// On a case-insensitive filesystem Movie.mkv and Movie.MKV are one file:
+	// the target that exists is the source itself, which is replaced in place
+	// like a target of the same name.
+	inPlace := op.DestinationPath == op.CleanupSourcePath || sameFilePath(op.DestinationPath, op.CleanupSourcePath)
+
 	if targetExists && backupExists {
-		if op.DestinationPath == op.CleanupSourcePath && op.CleanupIdentity != nil {
+		if inPlace && op.CleanupIdentity != nil {
 			targetOriginalErr := verifyRecordedIdentity(op.DestinationPath, *op.CleanupIdentity)
 			backupOriginalErr := verifyRecordedIdentity(op.BackupPath, *op.CleanupIdentity)
 			if targetOriginalErr == nil && backupOriginalErr == nil {
@@ -342,7 +347,7 @@ func (m Manager) prepareReplacement(ctx context.Context, op *PublishOperation) (
 		}
 		return true, nil
 	}
-	if targetExists && op.DestinationPath != op.CleanupSourcePath {
+	if targetExists && !inPlace {
 		return false, m.conflict(ctx, op, "replacement target already exists")
 	}
 	if backupExists {
@@ -592,6 +597,13 @@ func (m Manager) destinationMatches(ctx context.Context, op PublishOperation) (b
 	if err != nil {
 		return false, "", fmt.Errorf("identify existing destination: %w", err)
 	}
+	// Only a regular file can be the published artifact: a symlink, even one
+	// to the artifact, is not adopted (the digest below would follow it).
+	if info, err := os.Lstat(op.DestinationPath); err != nil {
+		return false, "", fmt.Errorf("identify existing destination: %w", err)
+	} else if !info.Mode().IsRegular() {
+		return false, "", nil
+	}
 	if destinationIdentity.SizeBytes != op.ArtifactIdentity.SizeBytes {
 		return false, "", nil
 	}
@@ -714,9 +726,11 @@ func samePublishIntent(existing, intended PublishOperation) bool {
 }
 
 // StatFileIdentity records the durable filesystem identity used by publish
-// recovery and artifact-protection checks.
+// recovery and artifact-protection checks. It does not follow a symlink: a
+// destination that is a link to the artifact is a different file, and taken
+// for the published artifact it would dangle once the artifact is removed.
 func StatFileIdentity(path string) (FileIdentity, error) {
-	info, err := os.Stat(path)
+	info, err := os.Lstat(path)
 	if err != nil {
 		return FileIdentity{}, err
 	}
@@ -741,6 +755,23 @@ func SameFileIdentity(left, right FileIdentity) bool {
 	return SameFileObject(left, right) && left.SizeBytes == right.SizeBytes
 }
 
+// sameFilePath reports whether two different paths name one existing file, as
+// two spellings of a name do on a case-insensitive filesystem.
+func sameFilePath(left, right string) bool {
+	if strings.TrimSpace(left) == "" || strings.TrimSpace(right) == "" {
+		return false
+	}
+	leftIdentity, err := StatFileIdentity(left)
+	if err != nil {
+		return false
+	}
+	rightIdentity, err := StatFileIdentity(right)
+	if err != nil {
+		return false
+	}
+	return SameFileIdentity(leftIdentity, rightIdentity)
+}
+
 func verifyRecordedIdentity(path string, expected FileIdentity) error {
 	actual, err := StatFileIdentity(path)
 	if err != nil {
@@ -759,6 +790,10 @@ func pathExists(path string) bool {
 	_, err := os.Lstat(path)
 	return err == nil
 }
+
+// linkCopy gives a finished copy its published name. Tests replace it to
+// stand in for a mount that refuses hardlinks.
+var linkCopy = os.Link
 
 func copyFileExclusive(src, dst string) (err error) {
 	info, err := os.Stat(src)
@@ -794,11 +829,24 @@ func copyFileExclusive(src, dst string) (err error) {
 	if closeErr != nil {
 		return fmt.Errorf("close temporary destination for %q: %w", dst, closeErr)
 	}
-	if err := os.Link(tmpPath, dst); err != nil {
+	if err := linkCopy(tmpPath, dst); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return os.ErrExist
 		}
-		return fmt.Errorf("publish temporary destination %q: %w", dst, err)
+		if !errors.Is(err, syscall.EPERM) && !errors.Is(err, syscall.ENOTSUP) {
+			return fmt.Errorf("publish temporary destination %q: %w", dst, err)
+		}
+		// The mount refuses hardlinks altogether, which is likely why the
+		// copy runs at all. A rename replaces an existing destination, so it
+		// only goes ahead once nothing is there.
+		if _, statErr := os.Lstat(dst); statErr == nil {
+			return os.ErrExist
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			return fmt.Errorf("check destination %q before rename: %w", dst, statErr)
+		}
+		if err := os.Rename(tmpPath, dst); err != nil {
+			return fmt.Errorf("publish temporary destination %q: %w", dst, err)
+		}
 	}
 	return syncDir(filepath.Dir(dst))
 }

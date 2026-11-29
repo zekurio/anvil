@@ -98,7 +98,13 @@ func ReadStepLog(dir, step, program string, run int, limit int64) (StepLog, erro
 	}
 	log := StepLog{Runs: len(found), Run: run}
 	if len(found) == 0 {
-		return log, nil
+		// Asking for the latest of no runs is an empty answer; asking for
+		// one that does not exist is the same refusal as for a run past the
+		// last one.
+		if run > 0 {
+			return StepLog{}, ErrNoProcessLog
+		}
+		return StepLog{}, nil
 	}
 	if run == 0 {
 		log.Run = latest

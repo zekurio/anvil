@@ -1,6 +1,7 @@
 package webapi
 
 import (
+	"context"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -8,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zekurio/anvil/pkg/domain"
+	"github.com/zekurio/anvil/pkg/ffmpeg"
 	"github.com/zekurio/anvil/pkg/flow"
 )
 
@@ -150,4 +153,124 @@ func after(command []string, flag string) string {
 		return ""
 	}
 	return command[index+1]
+}
+
+// A dry run refuses an encoder this host cannot run the way the flow step
+// does: no command a job would never reach, and the plan says why.
+func TestFlowDryRunReportsAnUnavailableEncoder(t *testing.T) {
+	f := newFixture(t, "", nil)
+	film := f.writeMedia("film.mkv")
+	f.mediaLibrary("movies", f.defaultFlow().ID)
+	f.server.EncoderCapabilities = func() ffmpeg.EncoderCapabilities {
+		return ffmpeg.EncoderCapabilities{State: ffmpeg.EncoderProbeReady, Encoders: []ffmpeg.EncoderCapability{{
+			Name: "libsvtav1", Codec: "av1", Available: true, BitDepths: []ffmpeg.BitDepthCapability{
+				{BitDepth: 8, Reason: "8-bit is broken here"}, {BitDepth: 10, Reason: "10-bit is broken here"},
+			},
+		}}}
+	}
+	result := want[FlowTest](t, f.send(http.MethodPost, "/api/v1/flows/test", FlowTestRequest{Graph: skipHEVC(), Path: film}), http.StatusOK)
+	plan := strings.Join(result.Plan, "\n")
+	if len(result.Command) != 0 || !strings.Contains(plan, "Encode: a job would fail here: encoder libsvtav1 is unavailable on this host") {
+		t.Fatalf("dry run = %+v, want no command and the encoder named", result)
+	}
+
+	// A file whose video is copied never reaches the encoder.
+	f.codec = "hevc"
+	copied := want[FlowTest](t, f.send(http.MethodPost, "/api/v1/flows/test", FlowTestRequest{Graph: skipHEVC(), Path: film}), http.StatusOK)
+	if copied.Outcome != flow.OutcomeSkip {
+		t.Fatalf("dry run of a skip = %+v", copied)
+	}
+}
+
+// Without a video stream the quality search has nothing to sample: a dry run
+// says the job would fail instead of showing a command with a {crf}.
+func TestFlowDryRunOfAFileWithoutVideo(t *testing.T) {
+	f := newFixture(t, "", nil)
+	album := f.writeMedia("album.mka")
+	f.mediaLibrary("music", f.defaultFlow().ID)
+	f.streams = []domain.MediaStream{
+		{Index: 0, Type: "audio", Codec: "flac", Channels: 2, Language: "eng"},
+		{Index: 1, Type: "video", Codec: "mjpeg", Disposition: map[string]bool{"attached_pic": true}},
+	}
+	searched := want[FlowTest](t, f.send(http.MethodPost, "/api/v1/flows/test", FlowTestRequest{Graph: flow.Default(), Path: album}), http.StatusOK)
+	if len(searched.Command) != 0 || !strings.Contains(strings.Join(searched.Plan, "\n"), "a job would fail here: search input has no video stream") {
+		t.Fatalf("dry run = %+v, want the search failure", searched)
+	}
+	if after(searched.Command, "-crf") == crfPlaceholder {
+		t.Fatalf("command = %q", searched.Command)
+	}
+}
+
+// A link to another file of the same library is tested under the name the
+// operator gave, as a scan knows it, and the library is the one that held
+// the file when the request came in, whatever a concurrent edit does.
+func TestFlowDryRunUsesTheNamedPathAndLibrary(t *testing.T) {
+	f := newFixture(t, "", nil)
+	film := f.writeMedia("film.mkv")
+	f.mediaLibrary("movies", f.defaultFlow().ID)
+	link := filepath.Join(f.media, "renamed.mp4")
+	if err := os.Symlink(film, link); err != nil {
+		t.Fatal(err)
+	}
+	graph := flow.Graph{
+		Nodes: []flow.Node{
+			{ID: "in", Type: "input"},
+			{ID: "library", Type: "check.library", Options: map[string]any{"libraries": []string{"movies"}}},
+			{ID: "path", Type: "check.path", Options: map[string]any{"globs": []string{"*.mp4"}}},
+			{ID: "publish", Type: "output.replace"},
+			{ID: "skip", Type: "output.skip"},
+		},
+		Edges: []flow.Edge{
+			{From: "in", To: "library"},
+			{From: "library", To: "path"},
+			{From: "library", Port: 1, To: "skip"},
+			{From: "path", To: "publish"},
+			{From: "path", Port: 1, To: "skip"},
+		},
+	}
+	// The library goes away while the file is probed.
+	f.probing = func() {
+		f.probing = nil
+		if _, err := f.state.DeleteLibrary(context.Background(), "movies", func() []domain.JobID { return nil }); err != nil {
+			t.Error(err)
+		}
+		if err := f.refresh(context.Background()); err != nil {
+			t.Error(err)
+		}
+	}
+	result := want[FlowTest](t, f.send(http.MethodPost, "/api/v1/flows/test", FlowTestRequest{Graph: graph, Path: link}), http.StatusOK)
+	if result.Outcome != flow.OutcomeProcess || !slices.Equal(result.Path, []string{"in", "library", "path", "publish"}) ||
+		!strings.Contains(result.Decisions[1], "renamed.mp4") {
+		t.Fatalf("dry run = %+v, want the link's own name inside movies", result)
+	}
+	if result.File.Path != link {
+		t.Fatalf("file path = %q, want %q", result.File.Path, link)
+	}
+}
+
+// Subtitles that are all removed need no original language, so a flow whose
+// audio names languages outright looks nothing up and says nothing about it.
+func TestFlowDryRunNotesTheOriginalLanguageOnlyWhenItMatters(t *testing.T) {
+	f := newFixture(t, "", nil)
+	film := f.writeMedia("film.mkv")
+	f.mediaLibrary("movies", f.defaultFlow().ID)
+	graph := flow.Graph{
+		Nodes: []flow.Node{
+			{ID: "in", Type: "input"},
+			{ID: "audio", Type: "audio.keep", Options: map[string]any{"languages": []string{"eng"}}},
+			{ID: "subs", Type: "subtitles.keep", Options: map[string]any{"languages": []string{"orig"}}},
+			{ID: "none", Type: "subtitles.remove_all"},
+			{ID: "publish", Type: "output.replace"},
+		},
+		Edges: []flow.Edge{
+			{From: "in", To: "audio"},
+			{From: "audio", To: "subs"},
+			{From: "subs", To: "none"},
+			{From: "none", To: "publish"},
+		},
+	}
+	result := want[FlowTest](t, f.send(http.MethodPost, "/api/v1/flows/test", FlowTestRequest{Graph: graph, Path: film}), http.StatusOK)
+	if result.Outcome != flow.OutcomeProcess || strings.Contains(strings.Join(result.Plan, "\n"), "Original language") {
+		t.Fatalf("dry run = %+v, want no original-language note", result)
+	}
 }

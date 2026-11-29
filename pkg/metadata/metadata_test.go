@@ -105,3 +105,27 @@ func TestRedirectIsRefused(t *testing.T) {
 		t.Fatal("the request followed the redirect")
 	}
 }
+
+// A title Radarr does not know leaves the original language unknown. That
+// says why rules needing it cannot run, and nothing more: explicit language
+// rules stay in force.
+func TestNoMatchLeavesCleanupEnabled(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body := `{}`
+		if r.URL.Path == "/api/v3/movie" {
+			body = `[]`
+		}
+		if _, err := fmt.Fprint(w, body); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+
+	metadata, err := Resolver{}.ResolveJobMetadata(context.Background(), radarr(server.URL), domain.MediaSource{RelativePath: "Film.mkv"}, domain.MediaAsset{}, "/media/movies/Film.mkv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if metadata.StreamCleanupDisabled || metadata.OriginalLanguage != "" || !strings.Contains(metadata.StreamCleanupDisabledReason, "did not match") {
+		t.Fatalf("metadata = %+v", metadata)
+	}
+}

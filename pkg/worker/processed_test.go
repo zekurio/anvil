@@ -72,12 +72,21 @@ func TestPublishedInputIsSkippedNamingItsJob(t *testing.T) {
 	f.queue("film.mkv")
 	first := f.queuedJob("film.mkv")
 	now := time.Now().UTC()
+	// The store journals a publish only for a job a worker holds. The lease
+	// is given back once the journal stands, as a crashed attempt would leave
+	// it to recovery.
+	if _, err := f.state.LeaseNextJob(ctx, "w0", now.Add(time.Hour), now); err != nil {
+		t.Fatal(err)
+	}
 	if err := f.state.CreatePublishOperation(ctx, replacepkg.PublishOperation{
 		JobID: first.ID, Kind: "replacement", Mode: "replace", Stage: replacepkg.PublishStageCommitted,
 		ArtifactPath: "/media/movies/film.mkv.job-1.anvil-part", DestinationPath: "/media/movies/film.mkv",
 		ArtifactIdentity: replacepkg.FileIdentity{SizeBytes: f.sample.SizeBytes, Device: 1, Inode: 2},
 		ContentSample:    "encoded", CreatedAt: now, UpdatedAt: now,
 	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.state.ReleaseLeasedJob(ctx, first.ID, "w0", now); err != nil {
 		t.Fatal(err)
 	}
 	if job, _, err := f.attempt("h264"); err != nil || job.State != domain.JobStateComplete {

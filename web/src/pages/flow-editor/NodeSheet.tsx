@@ -86,7 +86,14 @@ function NodeOptions(props: { editor: Editor; id: string; focus: FieldFocus | nu
   /** What the control shows: the stored value even when it is not valid, so it can be corrected; a missing key shows the resolved default. */
   const stored = (field: ResolvedField): OptionValue => {
     const own = node().options?.[field.key];
-    return own === undefined ? field.default : own;
+    const value = own === undefined ? field.default : own;
+    if (field.type !== "enum" || typeof value !== "string") return value;
+    const choices = field.choices ?? [];
+    if (choices.some((choice) => choice.value === value)) return value;
+    // An empty value, or a numeric one written with leading zeros, still means a choice: show that one.
+    const normalized = value === "" ? "" : value.replace(/^0+(?=\d)/, "");
+    if (normalized === "") return field.default;
+    return choices.some((choice) => choice.value === normalized) ? normalized : value;
   };
 
   /** The encoder behind the selected codec and backend, when the host's report knows it. */
@@ -180,6 +187,7 @@ function NodeOptions(props: { editor: Editor; id: string; focus: FieldFocus | nu
       title={editor.titleOf(node())}
       subtitle={`${editor.kindLabel(node())} · node ${draft.order().indexOf(id) + 1} of ${draft.order().length}`}
       icon={NODE_KINDS[editor.kindOf(node())].icon}
+      modal={false}
       onClose={() => props.onClose()}
     >
       <Show when={nodeIssues().length > 0}>

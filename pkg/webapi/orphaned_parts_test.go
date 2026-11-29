@@ -72,7 +72,7 @@ func TestStaleRecoveryKeepsThePartOfAnInterruptedPublish(t *testing.T) {
 	f.expireLease()
 	f.recoverStaleJobs()
 
-	f.wantJobState(staged.job.Job.ID, domain.JobStateFailed)
+	f.wantJobState(staged.job.Job.ID, domain.JobStatePending)
 	if _, err := os.Stat(staged.job.OutputPath); err != nil {
 		t.Fatalf("part file of a job with an interrupted publish: %v", err)
 	}

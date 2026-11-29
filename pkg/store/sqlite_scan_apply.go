@@ -238,7 +238,7 @@ func (a *scanApplication) apply(ctx context.Context, groups map[string]*scanSour
 	}
 	for path, source := range a.snapshot.sources {
 		if _, seen := groups[path]; !seen && a.eligible(path) {
-			if err := retireSourceTx(ctx, a.tx, source.ID, a.now); err != nil {
+			if err := a.retireSource(ctx, source.ID); err != nil {
 				return err
 			}
 		}
@@ -268,7 +268,7 @@ func (a *scanApplication) applySource(ctx context.Context, group *scanSourceGrou
 	source, found := a.snapshot.sources[group.path]
 	replaced := found && (source.Kind != group.kind || source.Kind == domain.SourceKindFile && !fingerprintsEqual(source.Fingerprint, group.fingerprint))
 	if replaced {
-		if err := retireSourceTx(ctx, a.tx, source.ID, a.now); err != nil {
+		if err := a.retireSource(ctx, source.ID); err != nil {
 			return err
 		}
 		found = false
@@ -320,7 +320,7 @@ WHERE id = ?
 		entry, seen := group.entries[path]
 		switch {
 		case !seen:
-			if err := retireAssetTx(ctx, a.tx, asset.ID, a.now); err != nil {
+			if err := a.retireAsset(ctx, asset.ID); err != nil {
 				return err
 			}
 		case !entry.Persist && asset.Status == domain.MediaAssetActive:
@@ -339,6 +339,21 @@ WHERE id = ?
 		}
 	}
 	return nil
+}
+
+// retireSource retires a source occurrence and keeps the waiting jobs that
+// skipped for the caller to reclaim (ApplyScanResult.RetiredJobs).
+func (a *scanApplication) retireSource(ctx context.Context, id domain.MediaSourceID) error {
+	skipped, err := retireSourceTx(ctx, a.tx, id, a.now)
+	a.result.RetiredJobs = append(a.result.RetiredJobs, skipped...)
+	return err
+}
+
+// retireAsset is retireSource for one asset occurrence.
+func (a *scanApplication) retireAsset(ctx context.Context, id domain.MediaAssetID) error {
+	skipped, err := retireAssetTx(ctx, a.tx, id, a.now)
+	a.result.RetiredJobs = append(a.result.RetiredJobs, skipped...)
+	return err
 }
 
 // skipDeniedJobs takes files the rules now deny off the queue. A rule change
@@ -440,7 +455,7 @@ func (a *scanApplication) applyAsset(ctx context.Context, sourceID domain.MediaS
 	role := defaultAssetRole(entry.AssetRole)
 	asset, found := assets[path]
 	if found && !fingerprintsEqual(asset.Fingerprint, entry.AssetFingerprint) {
-		if err := retireAssetTx(ctx, a.tx, asset.ID, a.now); err != nil {
+		if err := a.retireAsset(ctx, asset.ID); err != nil {
 			return false, err
 		}
 		found = false

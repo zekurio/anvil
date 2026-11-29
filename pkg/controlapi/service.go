@@ -43,6 +43,7 @@ type Store interface {
 	GetJobPipelineContext(context.Context, domain.JobID) (domain.JobPipelineContext, bool, error)
 	RetryJobs(context.Context, store.RetryJobsInput) (store.RetryJobsResult, error)
 	RecoverStaleJobs(context.Context, int, time.Time) (store.StaleRecovery, error)
+	RecoverAllLeasedJobs(context.Context, int, time.Time) (store.StaleRecovery, error)
 	ListLibraryStats(context.Context, store.LibraryStatsFilter) ([]store.LibraryStats, error)
 	PruneMissingSourceJobs(context.Context, store.PruneMissingSourceJobsOptions) (store.PruneMissingSourceJobsResult, error)
 	ForceOccurrence(context.Context, store.ForceOccurrenceInput) (store.ForceOccurrenceResult, error)
@@ -76,6 +77,12 @@ type Service struct {
 	// reports whether one was signaled. It is optional: without it, cancel
 	// still records the terminal state but cannot stop a live process.
 	CancelRunningJob func(domain.JobID) bool
+	// CancelLease stops the worker that holds the given lease (a worker id)
+	// and reports whether one was running. Stale-lease recovery calls it for
+	// every lease it releases (scheduler.Scheduler.CancelWorker). It is
+	// optional: without it, a stuck worker only stops once it notices its
+	// lease is gone.
+	CancelLease func(workerID string) bool
 	// RunningAttempts lists the jobs of a library a worker is running an
 	// attempt for, from before the attempt starts until the worker has
 	// cleaned up after it (scheduler.Scheduler.RunningJobs). It is optional:

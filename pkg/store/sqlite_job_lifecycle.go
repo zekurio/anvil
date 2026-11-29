@@ -14,7 +14,13 @@ import (
 	replacepkg "github.com/zekurio/anvil/pkg/replace"
 )
 
-const activeOccurrenceTargetSQL = `EXISTS (
+// activeOccurrenceTargetSQL selects, inside a query over jobs, a job that may
+// still run: its occurrence is current and active, or it owns a publish
+// journal that is not committed. The second half matters when a scan retires
+// the occurrence mid-publish (the replace or move itself makes the input
+// disappear): the job must still be leased, recovered, and retried so its
+// recovery can finish the journal or move it to conflict.
+const activeOccurrenceTargetSQL = `(EXISTS (
 	SELECT 1
 	FROM media_sources AS s
 	LEFT JOIN media_assets AS a ON a.id = jobs.asset_id
@@ -23,7 +29,7 @@ const activeOccurrenceTargetSQL = `EXISTS (
 		AND (jobs.asset_id IS NULL OR (
 			a.source_id = s.id AND a.is_current = 1 AND a.status = 'active'
 		))
-)`
+) OR ` + jobOwnsUnresolvedPublishSQL + `)`
 
 const inactiveOccurrenceJobError = "input occurrence is no longer current and active"
 
@@ -332,13 +338,15 @@ WHERE id = ?
 		}
 	}
 	if input.SourceMediaRemoved {
+		// The job that removed the source is the one completing, and the
+		// occurrence has no other job that waits, so retiring skips none.
 		if source.Kind == domain.SourceKindFile {
-			if err := retireSourceTx(ctx, tx, job.SourceID, now); err != nil {
+			if _, err := retireSourceTx(ctx, tx, job.SourceID, now); err != nil {
 				return domain.Job{}, err
 			}
 		} else {
 			if job.AssetID != 0 {
-				if err := retireAssetTx(ctx, tx, job.AssetID, now); err != nil {
+				if _, err := retireAssetTx(ctx, tx, job.AssetID, now); err != nil {
 					return domain.Job{}, err
 				}
 			}
@@ -611,6 +619,22 @@ WHERE id = ?
 }
 
 func (s *SQLiteStore) TransitionJob(ctx context.Context, jobID domain.JobID, to domain.JobState, now time.Time, lastError string) (domain.Job, error) {
+	return s.transitionJob(ctx, jobID, "", to, now, lastError)
+}
+
+// TransitionLeasedJob is TransitionJob for the worker that holds the job's
+// lease. It refuses with ErrNotFound when workerID no longer holds it:
+// stale-lease recovery released the lease, an operator canceled the job, or
+// another worker leased it since. The worker then has nothing to record, and
+// must not overwrite what the store or the newer worker did.
+func (s *SQLiteStore) TransitionLeasedJob(ctx context.Context, jobID domain.JobID, workerID string, to domain.JobState, now time.Time, lastError string) (domain.Job, error) {
+	if strings.TrimSpace(workerID) == "" {
+		return domain.Job{}, errors.New("worker id is required")
+	}
+	return s.transitionJob(ctx, jobID, workerID, to, now, lastError)
+}
+
+func (s *SQLiteStore) transitionJob(ctx context.Context, jobID domain.JobID, workerID string, to domain.JobState, now time.Time, lastError string) (domain.Job, error) {
 	now = defaultNow(now)
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -622,6 +646,9 @@ func (s *SQLiteStore) TransitionJob(ctx context.Context, jobID domain.JobID, to 
 	job, err := getJobTx(ctx, tx, jobID)
 	if err != nil {
 		return domain.Job{}, err
+	}
+	if workerID != "" && job.LeaseOwner != workerID {
+		return domain.Job{}, fmt.Errorf("job %d is no longer leased to worker %q: %w", jobID, workerID, ErrNotFound)
 	}
 	if !domain.CanTransitionJob(job.State, to) {
 		return domain.Job{}, fmt.Errorf("invalid job transition %q -> %q", job.State, to)
@@ -685,10 +712,17 @@ WHERE id = ?
 	return job, nil
 }
 
-// StaleRecovery reports what RecoverStaleJobs did.
+// StaleRecovery reports what RecoverStaleJobs or RecoverAllLeasedJobs did.
 type StaleRecovery struct {
-	// Recovered counts every job whose stale lease was released.
+	// Recovered counts every job whose lease was released.
 	Recovered int64
+	// Released lists every lease that was released, whatever became of its
+	// job. The worker that held one may still be running, stuck long enough
+	// to miss its heartbeats, and the caller has to stop it
+	// (controlapi.Service.RecoverStaleJobs). It is named by its worker id,
+	// not by its job: a job put back in the queue can be leased to a new
+	// worker before the caller gets to it.
+	Released []ReleasedLease
 	// Ended lists the jobs that became terminal, failed or skipped, instead
 	// of going back to the queue. A worker that ends a job reclaims the part
 	// file it wrote on the destination filesystem; these jobs ended without
@@ -697,7 +731,36 @@ type StaleRecovery struct {
 	Ended []domain.JobID
 }
 
+// ReleasedLease names one lease recovery released.
+type ReleasedLease struct {
+	JobID    domain.JobID
+	WorkerID string
+}
+
+// RecoverStaleJobs releases every lease whose deadline has passed.
 func (s *SQLiteStore) RecoverStaleJobs(ctx context.Context, maxAttempts int, now time.Time) (StaleRecovery, error) {
+	return s.recoverLeases(ctx, maxAttempts, now, false)
+}
+
+// RecoverAllLeasedJobs releases every lease, whatever its deadline. Only a
+// daemon that holds the store's ownership lock and runs no worker yet may
+// call it: at start-up every lease is left over from a process that is gone,
+// and waiting for the deadline would only keep its jobs stuck.
+func (s *SQLiteStore) RecoverAllLeasedJobs(ctx context.Context, maxAttempts int, now time.Time) (StaleRecovery, error) {
+	return s.recoverLeases(ctx, maxAttempts, now, true)
+}
+
+// recoverLeases releases leases, all of them or only the expired ones. A job
+// goes back to the queue unless it is out of attempts or its occurrence is
+// gone. Two kinds of job always go back:
+//
+//   - one that is still leased: no attempt started under the lease, so the
+//     lease used up nothing, and a job an operator retried after its last
+//     attempt must not fail without running;
+//   - one whose publish journal is in flight: only its next attempt can
+//     finish the publish or move it to conflict, and a terminal job is never
+//     leased again.
+func (s *SQLiteStore) recoverLeases(ctx context.Context, maxAttempts int, now time.Time, all bool) (StaleRecovery, error) {
 	now = defaultNow(now)
 	if maxAttempts < 1 {
 		maxAttempts = 1
@@ -709,15 +772,26 @@ func (s *SQLiteStore) RecoverStaleJobs(ctx context.Context, maxAttempts int, now
 	}
 	defer rollback(tx)
 
-	staleWhere := `
-state IN (?, ?, ?, ?)
-	AND lease_deadline IS NOT NULL
-	AND lease_deadline < ?
-`
+	staleWhere := `jobs.state IN (?, ?, ?, ?)`
 	args := []any{
 		string(domain.JobStateLeased), string(domain.JobStateRunning),
 		string(domain.JobStateValidating), string(domain.JobStateReplacing),
-		encodeTime(now),
+	}
+	attemptError := "job lease expired during daemon recovery"
+	pendingError := "lease expired; job returned to pending"
+	if all {
+		attemptError = "daemon restarted while the attempt ran"
+		pendingError = "daemon restarted; job returned to pending"
+	} else {
+		staleWhere += `
+	AND jobs.lease_deadline IS NOT NULL
+	AND jobs.lease_deadline < ?`
+		args = append(args, encodeTime(now))
+	}
+
+	released, err := releasedLeasesTx(ctx, tx, staleWhere, args)
+	if err != nil {
+		return StaleRecovery{}, err
 	}
 
 	_, err = tx.ExecContext(ctx, `
@@ -725,18 +799,20 @@ UPDATE attempts
 SET state = ?, finished_at = ?, error = ?
 WHERE state = ?
 	AND job_id IN (
-		SELECT id FROM jobs WHERE `+staleWhere+`
+		SELECT jobs.id FROM jobs WHERE `+staleWhere+`
 	)
 `, append([]any{
 		string(domain.AttemptStateCanceled),
 		encodeTime(now),
-		"job lease expired during daemon recovery",
+		attemptError,
 		string(domain.AttemptStateRunning),
 	}, args...)...)
 	if err != nil {
 		return StaleRecovery{}, fmt.Errorf("cancel stale attempts: %w", err)
 	}
 
+	// activeOccurrenceTargetSQL counts a job with an unresolved journal as
+	// active, so none of those is skipped here.
 	skipped, err := updatedJobIDsTx(ctx, tx, `
 UPDATE jobs
 SET state = ?, lease_owner = '', lease_deadline = NULL, heartbeat_at = NULL,
@@ -759,47 +835,60 @@ UPDATE jobs
 SET state = ?, lease_owner = '', lease_deadline = NULL, heartbeat_at = NULL,
 	last_error = ?, updated_at = ?, completed_at = ?
 WHERE `+staleWhere+`
-	AND attempt_count >= ?
-	AND `+activeOccurrenceTargetSQL+`
+	AND jobs.state != ?
+	AND jobs.attempt_count >= ?
+	AND NOT `+jobPublishInFlightSQL+`
 RETURNING id
 `, append([]any{
 		string(domain.JobStateFailed),
 		"lease expired and retry limit was reached",
 		encodeTime(now),
 		encodeTime(now),
-	}, append(args, maxAttempts)...)...)
+	}, append(args, string(domain.JobStateLeased), maxAttempts)...)...)
 	if err != nil {
 		return StaleRecovery{}, fmt.Errorf("fail stale jobs: %w", err)
 	}
 
-	pending, err := tx.ExecContext(ctx, `
+	// Whatever is still stale goes back to the queue.
+	pending, err := updatedJobIDsTx(ctx, tx, `
 UPDATE jobs
 SET state = ?, lease_owner = '', lease_deadline = NULL, heartbeat_at = NULL,
 	last_error = ?, updated_at = ?, completed_at = NULL
 WHERE `+staleWhere+`
-	AND attempt_count < ?
-	AND `+activeOccurrenceTargetSQL+`
+RETURNING id
 `, append([]any{
 		string(domain.JobStatePending),
-		"lease expired; job returned to pending",
+		pendingError,
 		encodeTime(now),
-	}, append(args, maxAttempts)...)...)
+	}, args...)...)
 	if err != nil {
 		return StaleRecovery{}, fmt.Errorf("requeue stale jobs: %w", err)
-	}
-	pendingRows, err := pending.RowsAffected()
-	if err != nil {
-		return StaleRecovery{}, fmt.Errorf("pending recovery rows affected: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return StaleRecovery{}, fmt.Errorf("commit recovery transaction: %w", err)
 	}
 
-	if pendingRows > 0 {
+	if len(pending) > 0 {
 		s.notifyWork()
 	}
 	ended := append(skipped, failed...)
-	return StaleRecovery{Recovered: int64(len(ended)) + pendingRows, Ended: ended}, nil
+	return StaleRecovery{Recovered: int64(len(ended) + len(pending)), Released: released, Ended: ended}, nil
+}
+
+func releasedLeasesTx(ctx context.Context, tx *sql.Tx, where string, args []any) (released []ReleasedLease, err error) {
+	rows, err := tx.QueryContext(ctx, `SELECT jobs.id, jobs.lease_owner FROM jobs WHERE `+where+` ORDER BY jobs.id`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list stale leases: %w", err)
+	}
+	defer closeRows(rows, &err, "close stale leases")
+	for rows.Next() {
+		var lease ReleasedLease
+		if err := rows.Scan(&lease.JobID, &lease.WorkerID); err != nil {
+			return nil, fmt.Errorf("scan stale lease: %w", err)
+		}
+		released = append(released, lease)
+	}
+	return released, rows.Err()
 }
 
 // updatedJobIDsTx runs an UPDATE of jobs that ends in RETURNING id and

@@ -267,13 +267,14 @@ func (s *Server) deleteLibrary(_ http.ResponseWriter, r *http.Request) (int, any
 	case err != nil:
 		return fail(err)
 	}
-	if err := s.refresh(r.Context()); err != nil {
-		return fail(err)
-	}
-	// What the deleted jobs left on disk goes last and cannot fail the
-	// request: the library is gone either way. It also has to happen whether
-	// or not the client is still there, because once the rows are deleted
-	// nothing else knows which part files were theirs.
+	// The rows are gone once the delete commits. A failed refresh still
+	// fails the request, but only after the cleanup below: nothing else knows
+	// which part files were the deleted jobs'.
+	refreshErr := s.refresh(r.Context())
+	// What the deleted jobs left on disk cannot fail the request: the library
+	// is gone either way. It also has to happen whether or not the client is
+	// still there, because once the rows are deleted nothing else knows which
+	// part files were theirs.
 	s.Jobs.RemoveParts(context.WithoutCancel(r.Context()), deleted)
 	// Scratch under the temp dir is only disk space the staging cleanup also
 	// knows how to reclaim.
@@ -283,6 +284,9 @@ func (s *Server) deleteLibrary(_ http.ResponseWriter, r *http.Request) (int, any
 	}
 	if err := staging.RemoveJobScratch(s.Config().Daemon.TempDir, scratch); err != nil {
 		slog.Warn("scratch of a deleted library could not be removed", "library", name, "jobs", len(deleted), "error", err)
+	}
+	if refreshErr != nil {
+		return fail(refreshErr)
 	}
 	return noContent()
 }

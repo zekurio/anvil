@@ -1,6 +1,6 @@
 import { createSignal, Errored, For, Loading, Match, Show, Switch } from "solid-js";
 
-import { api, createQuery, keys, type ApiError, type Arr, type DaemonKeyName, type DaemonSettings, type DaemonSettingsWrite, type Settings } from "../../api";
+import { api, createQuery, invalidate, keys, POLL_LIST, type ApiError, type Arr, type DaemonKeyName, type DaemonSettings, type DaemonSettingsWrite, type Settings } from "../../api";
 import { FormBar, FormSection } from "../../features/layout/Form";
 import { createDraft } from "../../lib/draft";
 import { formatCount } from "../../lib/format";
@@ -51,10 +51,26 @@ function toDraft(daemon: DaemonSettings): DaemonDraft {
   return draft;
 }
 
+const LOOPBACK_V4 = /^127\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)$/;
+
 /** True when only this machine can reach the listen address. An empty host (":8484") listens on every interface. */
 function isLoopback(listen: string): boolean {
-  const host = listen.slice(0, Math.max(0, listen.lastIndexOf(":"))).replace(/^\[|\]$/g, "");
-  return host === "localhost" || host === "::1" || host.startsWith("127.");
+  let host = listen.trim().toLowerCase();
+  if (host.startsWith("[")) {
+    // An IPv6 literal, with or without a port: take what is inside the brackets.
+    const end = host.indexOf("]");
+    if (end < 0) return false;
+    host = host.slice(1, end);
+  } else {
+    // One colon separates an IPv4 or host name from its port; more is a bare IPv6 address.
+    const colon = host.indexOf(":");
+    if (colon >= 0 && colon === host.lastIndexOf(":")) host = host.slice(0, colon);
+  }
+  if (host === "localhost" || host.endsWith(".localhost") || host === "::1") return true;
+  if (LOOPBACK_V4.test(host)) return true;
+  // An IPv4 address mapped into IPv6, such as "::ffff:127.0.0.1".
+  const mapped = /^::ffff:(.+)$/.exec(host)?.[1];
+  return mapped !== undefined && LOOPBACK_V4.test(mapped);
 }
 
 /** "3 d 1 h", "42 min": how long the daemon has been up. */
@@ -70,7 +86,7 @@ function formatUptime(startedAt: string, now: string): string {
 
 /** Settings: what the daemon runs with, who may reach the web UI, Arr connections, the theme, and version facts. */
 export default function SettingsPage() {
-  const settings = createQuery(() => keys.settings, api.settings);
+  const settings = createQuery(() => keys.settings, api.settings, { poll: POLL_LIST });
   useTitle(() => "Settings");
   return (
     <>
@@ -107,6 +123,8 @@ function SettingsForm(props: { settings: Settings }) {
       success: "Saved the daemon settings.",
       failure: "The daemon settings could not be saved.",
       onError: (error: ApiError) => {
+        // A SIGHUP pins or unpins a key; the form must show that even when the write failed.
+        void invalidate(keys.settings);
         const field = DAEMON_KEYS.find((entry) => entry.key === error.field)?.key;
         if (!field) return false;
         setErrors({ [field]: error.message });

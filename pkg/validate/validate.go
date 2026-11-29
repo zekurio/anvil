@@ -24,6 +24,11 @@ var ErrValidationFailed = errors.New("validation failed")
 // quality findings it is not observational: nothing can be published.
 var ErrOutputMissing = errors.New("encode artifact missing")
 
+// ErrOutputUnusable reports an artifact that exists but cannot be what the
+// encode produced: no path, empty, or a container ffprobe cannot read.
+// Publishing it would replace the source with a broken file.
+var ErrOutputUnusable = errors.New("encode artifact unusable")
+
 type Prober interface {
 	Probe(ctx context.Context, path string) (domain.ProbeResult, error)
 }
@@ -72,7 +77,7 @@ func (v Validator) Validate(ctx context.Context, request Request) (domain.Valida
 	outputPath := strings.TrimSpace(request.OutputPath)
 	if outputPath == "" {
 		addError(&result, "output path is required")
-		return result, ErrValidationFailed
+		return result, fmt.Errorf("validate output: %w: no output path", ErrOutputUnusable)
 	}
 	info, err := os.Stat(outputPath)
 	if errors.Is(err, os.ErrNotExist) {
@@ -81,11 +86,16 @@ func (v Validator) Validate(ctx context.Context, request Request) (domain.Valida
 	}
 	if err != nil {
 		addError(&result, fmt.Sprintf("output stat failed: %v", err))
-		return result, fmt.Errorf("validate output: %w", err)
+		return result, fmt.Errorf("validate output: %w: %w", ErrOutputUnusable, err)
 	}
 	result.OutputSizeBytes = info.Size()
+	if !info.Mode().IsRegular() {
+		addError(&result, "output is not a regular file")
+		return result, fmt.Errorf("validate output %s: %w: not a regular file", outputPath, ErrOutputUnusable)
+	}
 	if info.Size() <= 0 {
 		addError(&result, "output file is empty")
+		return result, fmt.Errorf("validate output %s: %w: the file is empty", outputPath, ErrOutputUnusable)
 	}
 	result.SourceSizeBytes = sourceSize(request)
 
@@ -96,7 +106,12 @@ func (v Validator) Validate(ctx context.Context, request Request) (domain.Valida
 	outputProbe, err := prober.Probe(ctx, outputPath)
 	if err != nil {
 		addError(&result, fmt.Sprintf("output probe failed: %v", err))
-		return result, fmt.Errorf("validate output probe: %w", err)
+		// A canceled probe says nothing about the file; keep it a plain
+		// cancellation so the attempt is not blamed on the artifact.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return result, fmt.Errorf("validate output probe: %w", errors.Join(ctxErr, err))
+		}
+		return result, fmt.Errorf("validate output probe: %w: %w", ErrOutputUnusable, err)
 	}
 	result.OutputDurationSeconds = outputProbe.DurationSeconds
 
@@ -436,10 +451,16 @@ func (Block) Name() string {
 func (b Block) Run(ctx context.Context, job *pipeline.JobContext) error {
 	result, err := b.Validator.Validate(ctx, RequestFromJob(job))
 	job.Validation = &result
-	// Quality findings are observational, but an artifact that no longer
-	// exists is not a finding: nothing can be published, so the attempt must
-	// fail here instead of reporting the encode as accepted.
-	if errors.Is(err, ErrOutputMissing) {
+	// Quality findings are observational. Anything else is not a finding: an
+	// artifact that is missing, empty, or unreadable, or a canceled check,
+	// must fail the attempt here, before publish can replace the source.
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		if err != nil && !errors.Is(err, ErrValidationFailed) {
+			return err
+		}
+		return fmt.Errorf("validate: %w", ctxErr)
+	}
+	if err != nil && !errors.Is(err, ErrValidationFailed) {
 		return err
 	}
 	if err != nil {

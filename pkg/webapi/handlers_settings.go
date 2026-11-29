@@ -1,6 +1,8 @@
 package webapi
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -94,6 +96,17 @@ func (s *Server) updateDaemonSettings(_ http.ResponseWriter, r *http.Request) (i
 	if err := fieldProblem(overrides.Problems()); err != nil {
 		return fail(err)
 	}
+	// The write replaces what the UI saved, but a value saved for a key the
+	// file or an option has pinned since stays: it is unused while the key
+	// is pinned, and applies again once it is not.
+	stored, err := s.Store.DaemonSettings(r.Context())
+	if err != nil {
+		return fail(err)
+	}
+	overrides, err = keepPinned(cfg, overrides, stored)
+	if err != nil {
+		return fail(err)
+	}
 	if err := s.Store.SetDaemonSettings(r.Context(), overrides); err != nil {
 		return fail(err)
 	}
@@ -101,6 +114,43 @@ func (s *Server) updateDaemonSettings(_ http.ResponseWriter, r *http.Request) (i
 		return fail(err)
 	}
 	return ok(s.settingsOf(s.Config()))
+}
+
+// keepPinned copies the stored value of every key cfg pins into overrides,
+// which holds no pinned key. It goes through the JSON the store keeps, whose
+// names are the keys.
+func keepPinned(cfg config.Config, overrides, stored config.DaemonOverrides) (config.DaemonOverrides, error) {
+	var next, previous map[string]json.RawMessage
+	if err := remarshal(overrides, &next); err != nil {
+		return config.DaemonOverrides{}, err
+	}
+	if err := remarshal(stored, &previous); err != nil {
+		return config.DaemonOverrides{}, err
+	}
+	for _, key := range config.DaemonKeys() {
+		switch cfg.DaemonSource(key.Key) {
+		case config.SourceFile, config.SourceFlag:
+			if value, saved := previous[key.Key]; saved {
+				next[key.Key] = value
+			}
+		}
+	}
+	var merged config.DaemonOverrides
+	if err := remarshal(next, &merged); err != nil {
+		return config.DaemonOverrides{}, err
+	}
+	return merged, nil
+}
+
+func remarshal(from, to any) error {
+	data, err := json.Marshal(from)
+	if err != nil {
+		return fmt.Errorf("encode daemon settings: %w", err)
+	}
+	if err := json.Unmarshal(data, to); err != nil {
+		return fmt.Errorf("decode daemon settings: %w", err)
+	}
+	return nil
 }
 
 // daemonOverrides converts a request body into the values the store keeps.

@@ -108,6 +108,11 @@ func (d DaemonConfig) validate(p *problems) {
 	}
 	if strings.TrimSpace(d.TempDir) == "" {
 		p.addf("daemon.temp_dir is required")
+	} else if !filepath.IsAbs(d.TempDir) {
+		// Staging cleanup joins this path with per-job scratch directories and
+		// refuses to remove anything outside it, which only an absolute path
+		// makes meaningful.
+		p.addf("daemon.temp_dir must be an absolute path")
 	}
 	// Resolution leaves store_path empty only when it found no home directory
 	// for the default, and a temporary directory is no substitute.
@@ -205,7 +210,12 @@ func (crop CropConfig) Problems() []Problem {
 	if crop.FrameCount < 1 || crop.FrameCount > MaxCropFrameCount {
 		found = append(found, problemf("frame_count", fmt.Sprintf("must be between 1 and %d", MaxCropFrameCount), "crop.frame_count must be between 1 and %d", MaxCropFrameCount))
 	}
-	if len(crop.SeekOffsets) > MaxCropWindows {
+	// Crop selection compares at least two windows; with fewer there is
+	// nothing to compare, so one offset is as useless as one sample.
+	switch {
+	case len(crop.SeekOffsets) == 1:
+		found = append(found, problemf("seek_offsets", fmt.Sprintf("must be empty or hold between 2 and %d offsets", MaxCropWindows), "crop.seek_offsets must be empty or hold between 2 and %d offsets", MaxCropWindows))
+	case len(crop.SeekOffsets) > MaxCropWindows:
 		found = append(found, problemf("seek_offsets", fmt.Sprintf("must not hold more than %d offsets", MaxCropWindows), "crop.seek_offsets must not hold more than %d offsets", MaxCropWindows))
 	}
 	// An empty list selects spread sampling, so only explicit offsets are checked.

@@ -540,7 +540,7 @@ export const NODE_TYPES: NodeType[] = [
     kind: "subtitles",
     group: "Subtitles",
     label: "Remove all subtitles",
-    description: "Removes every subtitle track, overriding Keep subtitles.",
+    description: "Removes every subtitle track. A later Keep subtitles node overrides it.",
     outputs: [""],
     sections: [],
   },

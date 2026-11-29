@@ -215,9 +215,9 @@ INSERT INTO media_sources (
 		t.Fatalf("media source id: %v", err)
 	}
 	result, err = store.db.ExecContext(ctx, `
-INSERT INTO jobs (slug, source_id, library_name, state, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?)
-`, "test-job", sourceID, "media", domain.JobStatePending, now, now)
+INSERT INTO jobs (slug, source_id, library_name, state, lease_owner, lease_deadline, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+`, "test-job", sourceID, "media", domain.JobStateRunning, "w1", encodeTime(time.Now().Add(time.Hour)), now, now)
 	if err != nil {
 		t.Fatalf("insert job: %v", err)
 	}

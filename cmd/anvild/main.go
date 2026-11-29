@@ -298,7 +298,11 @@ func runDaemon(ctx context.Context, cfg config.Config, opts options) error {
 	// Recovery goes through the job service even this early, so a job it ends
 	// has its part file reclaimed like one the recovery loop ends later. It
 	// needs nothing of the service but the store and the attempt limit.
-	recovered, err := controlapi.Service{Store: state, Config: func() config.Config { return cfg }}.RecoverStaleJobs(serviceCtx)
+	//
+	// Every lease is released, not only the expired ones: the ownership lock
+	// says no other daemon uses the store, and no worker runs yet, so each
+	// lease belongs to a process that is gone.
+	recovered, err := controlapi.Service{Store: state, Config: func() config.Config { return cfg }}.RecoverAllLeasedJobs(serviceCtx)
 	if err != nil {
 		return err
 	}
@@ -350,6 +354,13 @@ func runDaemon(ctx context.Context, cfg config.Config, opts options) error {
 			}
 			return planner.CancelJob(jobID)
 		},
+		cancelLease: func(workerID string) bool {
+			planner := plannerRef.Load()
+			if planner == nil {
+				return false
+			}
+			return planner.CancelWorker(workerID, scheduler.ErrLeaseRecovered)
+		},
 		runningJobs: func(library domain.LibraryName) []domain.JobID {
 			planner := plannerRef.Load()
 			if planner == nil {
@@ -375,11 +386,11 @@ func runDaemon(ctx context.Context, cfg config.Config, opts options) error {
 
 	control := startControlService(serviceCtx, &wg, listener, jobs)
 	startReloadLoop(serviceCtx, &wg, opts, runtimeCfg, webServer, reloadSignals)
-	runInitialScan(serviceCtx, runtimeCfg.Get(), state, completion, jobs)
+	initialStableAt := runInitialScan(serviceCtx, runtimeCfg.Get(), state, completion, jobs)
 	startRecoveryLoop(serviceCtx, &wg, runtimeCfg.Get, jobs)
 	planner := startSchedulerLoop(serviceCtx, workerCtx, &wg, runtimeCfg, state, progress, schedulerReconfigured)
 	plannerRef.Store(planner)
-	startScannerLoop(serviceCtx, &wg, runtimeCfg.Get, state, completion, jobs, planner.ActiveCount, monitorReconfigured, watcherReconfigured)
+	startScannerLoop(serviceCtx, &wg, runtimeCfg.Get, state, completion, jobs, planner.ActiveCount, initialStableAt, monitorReconfigured, watcherReconfigured)
 
 	request := awaitShutdown(shutdown, control, stopServices)
 	shutdownCfg := runtimeCfg.Get()
@@ -505,16 +516,18 @@ func logConfiguredWork(cfg config.Config) {
 	slog.Info("scanner, scheduler, worker, and built-in media pipeline are enabled")
 }
 
-// runInitialScan scans every library once. The part files of jobs it skips
-// because the rules now deny their files are reclaimed through jobs.
-func runInitialScan(ctx context.Context, cfg config.Config, state *store.SQLiteStore, completion *scanner.CompletionTracker, jobs controlapi.Service) {
+// runInitialScan scans every library once, reclaims part files of jobs it
+// skipped, and returns per-library stability deadlines so the monitor can
+// rescan unstable files on time instead of waiting a full scan_interval.
+func runInitialScan(ctx context.Context, cfg config.Config, state *store.SQLiteStore, completion *scanner.CompletionTracker, jobs controlapi.Service) map[string]time.Time {
 	result, err := scanner.Scanner{Store: state, Completion: completion}.Scan(ctx, cfg)
-	jobs.ReclaimEndedJobs(ctx, result.DeniedJobs)
+	jobs.ReclaimEndedJobs(ctx, result.ReclaimJobs())
 	if err != nil {
 		slog.Error("initial scan failed", "error", err)
-		return
+		return result.LibraryNextStableAt
 	}
 	logScanComplete("initial scan complete", "", "", result)
+	return result.LibraryNextStableAt
 }
 
 func logScanComplete(message string, library string, reason string, result scanner.ScanResult) {
@@ -624,14 +637,15 @@ func parseLogLevel(logLevel string) (slog.Level, string, error) {
 	}
 }
 
-func startScannerLoop(ctx context.Context, wg *sync.WaitGroup, cfgProvider func() config.Config, state *store.SQLiteStore, completion *scanner.CompletionTracker, jobs controlapi.Service, activeWorkers func() int, monitorReconfigured, watcherReconfigured <-chan struct{}) {
+func startScannerLoop(ctx context.Context, wg *sync.WaitGroup, cfgProvider func() config.Config, state *store.SQLiteStore, completion *scanner.CompletionTracker, jobs controlapi.Service, activeWorkers func() int, initialStableAt map[string]time.Time, monitorReconfigured, watcherReconfigured <-chan struct{}) {
 	monitor := &scanner.Monitor{
-		Scanner:        scanner.Scanner{Store: state, Completion: completion},
-		ConfigProvider: cfgProvider,
-		EventSource:    &scanner.FilesystemEventSource{Completion: completion, Reconfigured: watcherReconfigured},
-		Reconfigured:   monitorReconfigured,
+		Scanner:         scanner.Scanner{Store: state, Completion: completion},
+		ConfigProvider:  cfgProvider,
+		EventSource:     &scanner.FilesystemEventSource{Completion: completion, Reconfigured: watcherReconfigured},
+		Reconfigured:    monitorReconfigured,
+		InitialStableAt: initialStableAt,
 		OnScan: func(library config.LibraryConfig, reason string, result scanner.ScanResult, err error) {
-			jobs.ReclaimEndedJobs(ctx, result.DeniedJobs)
+			jobs.ReclaimEndedJobs(ctx, result.ReclaimJobs())
 			if err != nil {
 				slog.Error("scan failed", "library", library.Name, "reason", reason, "error", err)
 				return

@@ -495,8 +495,8 @@ func videoCropNode() nodeDef {
 		},
 		check: func(o options) []optionProblem {
 			var problems []optionProblem
-			policy, bad := cropPolicy(o)
-			if bad != "" {
+			policy, bad, hasBad := cropPolicy(o)
+			if hasBad {
 				problems = append(problems, optionProblem{
 					Field:   "seek_offsets",
 					Message: fmt.Sprintf("Entries must be durations such as 5m or 1h10m. %q is not one.", bad),
@@ -506,7 +506,7 @@ func videoCropNode() nodeDef {
 			for _, offset := range policy.SeekOffsets {
 				offsets = append(offsets, config.Duration{Duration: offset})
 			}
-			return append(problems, ruleProblems(config.CropConfig{
+			rules := ruleProblems(config.CropConfig{
 				SeekOffsets:        offsets,
 				Samples:            policy.Samples,
 				FrameCount:         policy.FrameCount,
@@ -517,21 +517,30 @@ func videoCropNode() nodeDef {
 				MinWidth:           policy.MinWidth,
 				MinHeight:          policy.MinHeight,
 				RequiredAlignment:  policy.RequiredAlignment,
-			}.Problems())...)
+			}.Problems())
+			// The rules would judge the offsets that are left once the bad
+			// entries are taken out, which is not the list the operator wrote.
+			for _, problem := range rules {
+				if !hasBad || problem.Field != "seek_offsets" {
+					problems = append(problems, problem)
+				}
+			}
+			return problems
 		},
 		summary: func(o options) string {
 			return fmt.Sprintf("keep at least %s%%%slimit %d",
 				formatNumber(o.number("min_retained_area_percent")), dot, o.whole("limit"))
 		},
 		apply: func(o options, profile *domain.Profile) {
-			profile.Crop, _ = cropPolicy(o)
+			profile.Crop, _, _ = cropPolicy(o)
 		},
 	}
 }
 
 // cropPolicy reads a video.crop node. bad is the first seek offset that is
-// not a duration; such entries are left out of the policy.
-func cropPolicy(o options) (policy domain.CropPolicy, bad string) {
+// not a duration, and hasBad says there is one: a blank entry is bad too,
+// and "" alone cannot say so. Such entries are left out of the policy.
+func cropPolicy(o options) (policy domain.CropPolicy, bad string, hasBad bool) {
 	policy = domain.CropPolicy{
 		Samples:                o.whole("samples"),
 		FrameCount:             o.whole("frame_count"),
@@ -546,14 +555,14 @@ func cropPolicy(o options) (policy domain.CropPolicy, bad string) {
 	for _, entry := range o.list("seek_offsets") {
 		offset, err := time.ParseDuration(strings.TrimSpace(entry))
 		if err != nil {
-			if bad == "" {
-				bad = entry
+			if !hasBad {
+				bad, hasBad = entry, true
 			}
 			continue
 		}
 		policy.SeekOffsets = append(policy.SeekOffsets, offset)
 	}
-	return policy, bad
+	return policy, bad, hasBad
 }
 
 func languagesField() Field {
@@ -822,6 +831,9 @@ func subtitlesKeepNode() nodeDef {
 		},
 		summary: keepSummary,
 		apply: func(o options, profile *domain.Profile) {
+			// A keep after a remove-all is the later node, and the last node
+			// on the path wins.
+			profile.Subtitles.RemoveAll = false
 			profile.Subtitles.LanguagesToKeep = cloneList(o.list("languages"))
 			profile.Subtitles.KeepForced = o.on("keep_forced")
 			profile.Subtitles.KeepSDH = o.on("keep_sdh")
@@ -857,7 +869,7 @@ func subtitlesRemoveAllNode() nodeDef {
 			Kind:        KindSubtitles,
 			Group:       groupSubtitles,
 			Label:       "Remove all subtitles",
-			Description: "Removes every subtitle track, overriding Keep subtitles.",
+			Description: "Removes every subtitle track. A later Keep subtitles node overrides it.",
 			Outputs:     []string{""},
 			Sections:    []Section{},
 		},

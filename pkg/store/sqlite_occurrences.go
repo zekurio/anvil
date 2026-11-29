@@ -42,7 +42,9 @@ func (s *SQLiteStore) ForceOccurrence(ctx context.Context, input ForceOccurrence
 		return ForceOccurrenceResult{}, err
 	}
 	if input.SourceKind == domain.SourceKindFile && found {
-		if err := retireSourceTx(ctx, tx, source.ID, now); err != nil {
+		// activeWorkForOccurrencePathTx refused any job that waits, so
+		// retiring skips none.
+		if _, err := retireSourceTx(ctx, tx, source.ID, now); err != nil {
 			return ForceOccurrenceResult{}, err
 		}
 		found = false
@@ -62,7 +64,7 @@ func (s *SQLiteStore) ForceOccurrence(ctx context.Context, input ForceOccurrence
 			return ForceOccurrenceResult{}, err
 		}
 		if assetFound {
-			if err := retireAssetTx(ctx, tx, asset.ID, now); err != nil {
+			if _, err := retireAssetTx(ctx, tx, asset.ID, now); err != nil {
 				return ForceOccurrenceResult{}, err
 			}
 		}
@@ -211,27 +213,35 @@ INSERT INTO media_assets (
 	return getMediaAssetTx(ctx, tx, domain.MediaAssetID(id))
 }
 
-func retireSourceTx(ctx context.Context, tx *sql.Tx, sourceID domain.MediaSourceID, now time.Time) error {
-	if err := skipPendingOccurrenceJobsTx(ctx, tx, `source_id = ?`, []any{int64(sourceID)}, now); err != nil {
-		return err
+// retireSourceTx retires a source occurrence and its assets. It returns the
+// waiting jobs it skipped: one that already ran an attempt can have left a
+// part file that no attempt will reclaim now, so the caller has to
+// (controlapi.Service.ReclaimEndedJobs).
+func retireSourceTx(ctx context.Context, tx *sql.Tx, sourceID domain.MediaSourceID, now time.Time) ([]domain.JobID, error) {
+	skipped, err := skipPendingOccurrenceJobsTx(ctx, tx, `j.source_id = ?`, []any{int64(sourceID)}, now)
+	if err != nil {
+		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE media_assets SET is_current = 0, status = ?, updated_at = ? WHERE source_id = ? AND is_current = 1`, string(domain.MediaAssetMissing), encodeTime(now), int64(sourceID)); err != nil {
-		return fmt.Errorf("retire source assets: %w", err)
+		return nil, fmt.Errorf("retire source assets: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE media_sources SET is_current = 0, status = ?, updated_at = ? WHERE id = ?`, string(domain.MediaSourceMissing), encodeTime(now), int64(sourceID)); err != nil {
-		return fmt.Errorf("retire source occurrence: %w", err)
+		return nil, fmt.Errorf("retire source occurrence: %w", err)
 	}
-	return nil
+	return skipped, nil
 }
 
-func retireAssetTx(ctx context.Context, tx *sql.Tx, assetID domain.MediaAssetID, now time.Time) error {
-	if err := skipPendingOccurrenceJobsTx(ctx, tx, `asset_id = ?`, []any{int64(assetID)}, now); err != nil {
-		return err
+// retireAssetTx retires an asset occurrence and returns the waiting jobs it
+// skipped, as retireSourceTx does.
+func retireAssetTx(ctx context.Context, tx *sql.Tx, assetID domain.MediaAssetID, now time.Time) ([]domain.JobID, error) {
+	skipped, err := skipPendingOccurrenceJobsTx(ctx, tx, `j.asset_id = ?`, []any{int64(assetID)}, now)
+	if err != nil {
+		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE media_assets SET is_current = 0, status = ?, updated_at = ? WHERE id = ?`, string(domain.MediaAssetMissing), encodeTime(now), int64(assetID)); err != nil {
-		return fmt.Errorf("retire asset occurrence: %w", err)
+		return nil, fmt.Errorf("retire asset occurrence: %w", err)
 	}
-	return nil
+	return skipped, nil
 }
 
 // retiredOccurrenceJobError is recorded on a job whose file a scan no longer
@@ -240,18 +250,25 @@ func retireAssetTx(ctx context.Context, tx *sql.Tx, assetID domain.MediaAssetID,
 // cannot tell the two apart.
 const retiredOccurrenceJobError = "the file is no longer in the library: it was removed or renamed, or a rule now denies its folder"
 
-func skipPendingOccurrenceJobsTx(ctx context.Context, tx *sql.Tx, predicate string, predicateArgs []any, now time.Time) error {
+// skipPendingOccurrenceJobsTx skips the waiting jobs of a retired occurrence
+// and returns their ids. A job that owns an unresolved publish journal is
+// left waiting: its own recovery has to resolve the journal, and a replace or
+// move in flight is exactly what makes its input disappear.
+func skipPendingOccurrenceJobsTx(ctx context.Context, tx *sql.Tx, predicate string, predicateArgs []any, now time.Time) ([]domain.JobID, error) {
 	args := []any{string(domain.JobStateSkipped), retiredOccurrenceJobError, encodeTime(now), encodeTime(now)}
 	args = append(args, predicateArgs...)
-	args = append(args, string(domain.JobStatePending), string(domain.JobStateRetrying))
-	if _, err := tx.ExecContext(ctx, `
-UPDATE jobs SET state = ?, lease_owner = '', lease_deadline = NULL, heartbeat_at = NULL,
+	args = append(args, string(domain.JobStatePending), string(domain.JobStateRetrying), committedPublishStage())
+	skipped, err := updatedJobIDsTx(ctx, tx, `
+UPDATE jobs AS j SET state = ?, lease_owner = '', lease_deadline = NULL, heartbeat_at = NULL,
 	last_error = ?, updated_at = ?, completed_at = COALESCE(completed_at, ?)
-WHERE `+predicate+` AND state IN (?, ?)
-`, args...); err != nil {
-		return fmt.Errorf("skip job for retired occurrence: %w", err)
+WHERE `+predicate+` AND j.state IN (?, ?)
+	AND `+noUnresolvedPublishCondition+`
+RETURNING id
+`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("skip job for retired occurrence: %w", err)
 	}
-	return nil
+	return skipped, nil
 }
 
 func updateSourceFingerprintTx(ctx context.Context, tx *sql.Tx, sourceID domain.MediaSourceID, fingerprint domain.FileFingerprint, now time.Time) error {
@@ -333,6 +350,10 @@ func getMediaAssetTx(ctx context.Context, tx *sql.Tx, id domain.MediaAssetID) (d
 	return scanMediaAsset(tx.QueryRowContext(ctx, `SELECT `+mediaAssetColumns+` FROM media_assets WHERE id = ?`, int64(id)))
 }
 
+// activeWorkForOccurrencePathTx reports whether a job of the path still
+// works: it is not terminal, or it owns a publish journal that is not
+// committed. A requeue retires the occurrence such a job belongs to, and the
+// files its journal names are for its own recovery to resolve.
 func activeWorkForOccurrencePathTx(ctx context.Context, tx *sql.Tx, libraryName domain.LibraryName, sourcePath, assetPath string) (bool, error) {
 	var count int
 	err := tx.QueryRowContext(ctx, `
@@ -342,10 +363,11 @@ JOIN media_sources s ON s.id = j.source_id
 LEFT JOIN media_assets a ON a.id = j.asset_id
 WHERE j.library_name = ? AND s.relative_path = ?
 	AND (? = '' OR a.relative_path = ?)
-	AND j.state IN (?, ?, ?, ?, ?, ?)
+	AND (j.state IN (?, ?, ?, ?, ?, ?) OR `+unresolvedPublishCondition+`)
 `, string(libraryName), sourcePath, assetPath, assetPath,
 		string(domain.JobStatePending), string(domain.JobStateLeased), string(domain.JobStateRunning),
-		string(domain.JobStateValidating), string(domain.JobStateReplacing), string(domain.JobStateRetrying)).Scan(&count)
+		string(domain.JobStateValidating), string(domain.JobStateReplacing), string(domain.JobStateRetrying),
+		committedPublishStage()).Scan(&count)
 	if err != nil {
 		return false, fmt.Errorf("check active occurrence work: %w", err)
 	}

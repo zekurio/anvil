@@ -130,6 +130,38 @@ func TestSelect(t *testing.T) {
 			wantReasons: []domain.StreamDecisionReason{language, domain.StreamKeptLanguageMatch, domain.StreamKeptLanguageMatch, language},
 		},
 		{
+			// An "orig" among the audio languages records why the original
+			// language is missing. It must not disable an explicit filter here.
+			name:        "explicit languages ignore a missing original language",
+			probe:       probe,
+			profile:     domain.SubtitleProfile{LanguagesToKeep: []string{"deu"}},
+			metadata:    domain.JobMetadata{StreamCleanupDisabledReason: "original language metadata is unavailable"},
+			wantRule:    domain.StreamSelectionRuleLanguageFilter,
+			wantKept:    []int{4, 5},
+			wantReasons: []domain.StreamDecisionReason{language, domain.StreamKeptLanguageMatch, domain.StreamKeptLanguageMatch, language},
+		},
+		{
+			name:     "original token without an original language disables cleanup",
+			probe:    probe,
+			profile:  domain.SubtitleProfile{LanguagesToKeep: []string{"orig"}},
+			metadata: domain.JobMetadata{StreamCleanupDisabledReason: "sonarr metadata did not match input path or release title"},
+			wantRule: domain.StreamSelectionRuleCleanupDisabled,
+			wantKept: []int{3, 4, 5, 6},
+			wantReasons: []domain.StreamDecisionReason{
+				domain.StreamKeptCleanupDisabled, domain.StreamKeptCleanupDisabled, domain.StreamKeptCleanupDisabled, domain.StreamKeptCleanupDisabled,
+			},
+		},
+		{
+			name:     "unknown as original without an original language disables cleanup",
+			probe:    probe,
+			profile:  domain.SubtitleProfile{LanguagesToKeep: []string{"deu"}, UnknownAsOriginal: true},
+			wantRule: domain.StreamSelectionRuleCleanupDisabled,
+			wantKept: []int{3, 4, 5, 6},
+			wantReasons: []domain.StreamDecisionReason{
+				domain.StreamKeptCleanupDisabled, domain.StreamKeptCleanupDisabled, domain.StreamKeptCleanupDisabled, domain.StreamKeptCleanupDisabled,
+			},
+		},
+		{
 			name:        "fail-job fallback reports its decision with the error",
 			probe:       probe,
 			profile:     domain.SubtitleProfile{LanguagesToKeep: []string{"fra"}, Fallback: domain.StreamFallbackFailJob},
@@ -171,5 +203,17 @@ func TestSelectWithoutSubtitleStreams(t *testing.T) {
 	selection, err := (Selector{}).Select(probe, domain.SubtitleProfile{RemoveAll: true, DropBitmap: true}, domain.JobMetadata{})
 	if err != nil || selection.Decision.Rule != domain.StreamSelectionRuleNoStreams || len(selection.StreamIndexes) != 0 {
 		t.Fatalf("selection = %+v, %v", selection, err)
+	}
+}
+
+func TestCleanupDisabledReportsTheRecordedReason(t *testing.T) {
+	probe := &domain.ProbeResult{Streams: []domain.MediaStream{{Index: 1, Type: "subtitle", Codec: "subrip", Language: "eng"}}}
+	metadata := domain.JobMetadata{StreamCleanupDisabledReason: "sonarr metadata did not match input path or release title"}
+	selection, err := (Selector{}).Select(probe, domain.SubtitleProfile{LanguagesToKeep: []string{"orig"}}, metadata)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selection.Decision.CleanupDisabledReason != metadata.StreamCleanupDisabledReason {
+		t.Fatalf("reason = %q", selection.Decision.CleanupDisabledReason)
 	}
 }

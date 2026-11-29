@@ -2,6 +2,8 @@
 export type Paged<T> = T & {
   /** The zero-based page the rows belong to. It is lower than the page asked for when the list shrank under it. */
   page: number;
+  /** The page the answer was asked for; `page` differs when the list shrank under it. */
+  requested: number;
 };
 
 /**
@@ -14,6 +16,6 @@ export type Paged<T> = T & {
 export async function loadPage<T extends { total: number }>(page: number, pageSize: number, load: (offset: number) => Promise<T>): Promise<Paged<T>> {
   const answer = await load(page * pageSize);
   const last = Math.max(0, Math.ceil(answer.total / pageSize) - 1);
-  if (page <= last) return { ...answer, page };
-  return { ...(await load(last * pageSize)), page: last };
+  if (page <= last) return { ...answer, page, requested: page };
+  return { ...(await load(last * pageSize)), page: last, requested: page };
 }

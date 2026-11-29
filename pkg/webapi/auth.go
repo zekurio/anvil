@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"strings"
 	"sync"
 	"time"
 )
@@ -192,7 +191,7 @@ func sessionCookieFor(r *http.Request, base, value string) *http.Cookie {
 		Path:     base + "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
-		Secure:   r.TLS != nil || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https"),
+		Secure:   requestScheme(r) == "https",
 		MaxAge:   int(sessionLifetime / time.Second),
 	}
 	if value == "" {

@@ -124,6 +124,35 @@ func sameProblem(a, b Problem) bool {
 	return a.Field == b.Field && a.Rule == b.Rule
 }
 
+// Crop selection compares windows, so one explicit offset cannot select
+// anything; like one sample, it is rejected instead of silently widening.
+func TestCropRejectsSingleSeekOffset(t *testing.T) {
+	crop := Default().Legacy.Profiles[DefaultProfileName].Crop
+	crop.SeekOffsets = []Duration{{Duration: time.Second}}
+	want := []Problem{{Field: "seek_offsets", Rule: "must be empty or hold between 2 and 100 offsets"}}
+	if got := crop.Problems(); !slices.EqualFunc(got, want, sameProblem) {
+		t.Fatalf("crop Problems() = %+v, want %+v", got, want)
+	}
+	crop.SeekOffsets = []Duration{{Duration: 0}, {Duration: time.Minute}}
+	if got := crop.Problems(); len(got) != 0 {
+		t.Fatalf("crop Problems() with two offsets = %+v", got)
+	}
+}
+
+// Staging cleanup removes only paths it can place under an absolute temp_dir.
+func TestValidateRequiresAbsoluteTempDir(t *testing.T) {
+	cfg := Default()
+	cfg.Daemon.TempDir = "relative/tmp"
+	err := cfg.Validate()
+	if err == nil || !strings.Contains(err.Error(), "daemon.temp_dir must be an absolute path") {
+		t.Fatalf("Validate() with a relative temp_dir = %v", err)
+	}
+	cfg.Daemon.TempDir = "/var/cache/anvil"
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate() with an absolute temp_dir = %v", err)
+	}
+}
+
 func TestEncoderProblemsUseEffectiveSettings(t *testing.T) {
 	base := Default().Legacy.Profiles[DefaultProfileName].Video
 	base.Preset = "6"

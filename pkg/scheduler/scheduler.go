@@ -30,6 +30,12 @@ type ConfigProvider func() config.Config
 // operator cancel apart from daemon shutdown.
 var ErrJobCanceled = errors.New("job canceled by operator")
 
+// ErrLeaseRecovered is the cancellation cause attached to a dispatched
+// worker's context when stale-lease recovery released its lease. The job is
+// no longer the worker's: recovery already recorded its outcome, and another
+// worker may hold it now.
+var ErrLeaseRecovered = errors.New("job lease was recovered")
+
 type Assignment struct {
 	Job       domain.Job
 	WorkerID  string
@@ -90,8 +96,17 @@ func (s *Scheduler) Run(ctx context.Context) error {
 		workAvailable = source.WorkAvailable()
 	}
 	for {
+		// A failed pass, a busy store during a backup or a scan, is not the
+		// end of scheduling: the next tick or wake-up tries again. Only the
+		// end of ctx, or of the context workers run under, stops the loop.
 		if _, err := s.ScheduleAvailable(ctx); err != nil {
-			return err
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
+			if workerErr := s.workerContextError(ctx); workerErr != nil {
+				return workerErr
+			}
+			slog.Error("scheduling pass failed; retrying on the next tick", "error", err)
 		}
 		timer := time.NewTimer(s.interval())
 		select {
@@ -225,6 +240,22 @@ func (s *Scheduler) CancelJob(jobID domain.JobID) bool {
 		slog.Info("worker cancellation requested", "job", label, "workers", len(cancels))
 	}
 	return len(cancels) > 0
+}
+
+// CancelWorker signals the worker with the given id, with cause as the
+// cancellation cause, and reports whether it was running. Unlike CancelJob it
+// leaves every other worker of the same job alone: a lease recovery stops the
+// worker that lost the lease, not one that leased the job again since.
+func (s *Scheduler) CancelWorker(workerID string, cause error) bool {
+	s.mu.Lock()
+	assignment, ok := s.active[workerID]
+	s.mu.Unlock()
+	if !ok || assignment.cancel == nil {
+		return false
+	}
+	assignment.cancel(cause)
+	slog.Info("worker cancellation requested", "job", assignment.label, "worker", workerID, "reason", cause)
+	return true
 }
 
 func (s *Scheduler) Wait() {

@@ -214,6 +214,7 @@ func (s *Server) jobFlow(r *http.Request, id int64, resolved *control.JobFlowDet
 		var graph flow.Graph
 		if json.Unmarshal(attempt.ResolvedFlow, &snapshot) == nil && json.Unmarshal(snapshot.Graph, &graph) == nil {
 			result.Graph = normalizeGraph(graph)
+			result.Summaries = flow.Summaries(graph)
 		}
 	}
 	return result, nil
@@ -276,29 +277,56 @@ func (s *Server) cancelJobs(_ http.ResponseWriter, r *http.Request) (int, any, e
 	}
 	result := JobActionResult{Skipped: []JobActionSkip{}}
 	cancel := control.JobCancelRequest{Reason: cancelReason}
-	if len(request.IDs) > 0 {
-		// The job service refuses the whole request when one named job is
-		// gone. A selection made in a browser goes stale all the time, so the
-		// jobs that still exist are canceled and the others reported.
-		for _, id := range request.IDs {
+	// The job service refuses the whole request when one named job is gone.
+	// A selection made in a browser goes stale all the time, so the jobs that
+	// still exist are canceled and the others reported. missing moves the
+	// named jobs that are gone from cancel.IDs into the result.
+	missing := func() (int, error) {
+		kept, gone := cancel.IDs[:0], 0
+		for _, id := range cancel.IDs {
 			if _, err := s.Store.GetJob(r.Context(), domain.JobID(id)); errors.Is(err, store.ErrNotFound) {
 				result.Matched++
 				result.Skipped = append(result.Skipped, cancelSkip(id, string(store.CancelSkipMissing), ""))
+				gone++
 				continue
 			} else if err != nil {
-				return fail(err)
+				return 0, err
 			}
-			cancel.IDs = append(cancel.IDs, id)
+			kept = append(kept, id)
 		}
-		if len(cancel.IDs) == 0 {
-			return ok(result)
+		cancel.IDs = kept
+		return gone, nil
+	}
+	if len(request.IDs) > 0 {
+		cancel.IDs = slices.Clone(request.IDs)
+		if _, err := missing(); err != nil {
+			return fail(err)
 		}
 	} else {
 		cancel.Library, cancel.States = request.Library, request.States
 	}
-	canceled, err := s.Jobs.CancelJobs(r.Context(), cancel)
-	if err != nil {
-		return fail(err)
+	var canceled control.JobCancelResponse
+	for {
+		if len(request.IDs) > 0 && len(cancel.IDs) == 0 {
+			return ok(result)
+		}
+		var err error
+		canceled, err = s.Jobs.CancelJobs(r.Context(), cancel)
+		if err == nil {
+			break
+		}
+		// A named job may be deleted between the check and the cancel. The
+		// list only shrinks, so this ends.
+		if len(request.IDs) == 0 {
+			return fail(err)
+		}
+		gone, checkErr := missing()
+		if checkErr != nil {
+			return fail(errors.Join(err, checkErr))
+		}
+		if gone == 0 {
+			return fail(err)
+		}
 	}
 	result.Matched += canceled.Matched
 	result.Changed = canceled.Canceled
@@ -311,12 +339,13 @@ func (s *Server) cancelJobs(_ http.ResponseWriter, r *http.Request) (int, any, e
 }
 
 // retryableStates are the states a job can be queued again from.
-var retryableStates = []domain.JobState{domain.JobStateFailed, domain.JobStateCanceled, domain.JobStateSkipped}
+var retryableStates = []domain.JobState{domain.JobStateFailed, domain.JobStateCanceled, domain.JobStateSkipped, domain.JobStateRetrying}
 
 // retryJobs queues jobs again. Named jobs are retried one by one, so a job
 // that cannot be retried is reported and does not hold up the others. Without
 // IDs the selector picks the jobs; states default to failed, and only failed,
-// canceled, and skipped jobs can be selected.
+// canceled, skipped, and retrying jobs can be selected, the jobs a retry by
+// IDs starts again.
 func (s *Server) retryJobs(_ http.ResponseWriter, r *http.Request) (int, any, error) {
 	request, states, err := actionRequest(r)
 	if err != nil {
@@ -329,7 +358,7 @@ func (s *Server) retryJobs(_ http.ResponseWriter, r *http.Request) (int, any, er
 		}
 		for _, state := range states {
 			if !slices.Contains(retryableStates, state) {
-				return fail(invalidf("states", "Jobs that are %s cannot be retried. Only failed, canceled, and skipped jobs can.", state))
+				return fail(invalidf("states", "Jobs that are %s cannot be retried. Only failed, canceled, skipped, and retrying jobs can.", state))
 			}
 		}
 		if request.Library != "" {

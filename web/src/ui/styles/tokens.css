@@ -74,7 +74,8 @@
   --row: 32px; /* Table row and nav item height. */
   --topbar: 48px; /* Top bar height in every view. */
   --sidebar: 220px; /* App navigation and the node palette width. */
-  --sheet: 400px; /* Side sheet width for node options and file details. */
+  --sheet: 480px; /* Side sheet width for node options and flow tests. */
+  --sheet-wide: 620px; /* Wide side sheet for job details and flow maps. */
   --node-width: 240px; /* Flow node width; nodes never resize to fit text, titles truncate. */
   --grid: 16px; /* Canvas dot pitch and the snap step for node positions. */
   --font-sans: "IBM Plex Sans", system-ui, sans-serif;

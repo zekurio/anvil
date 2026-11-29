@@ -170,3 +170,33 @@ func TestDaemonSettingsWriteIsGuarded(t *testing.T) {
 	signedOut := newFixture(t, "open sesame", nil)
 	wantError(t, signedOut.send(http.MethodPut, "/api/v1/settings/daemon", write), http.StatusUnauthorized, CodeUnauthenticated)
 }
+
+// A value saved in the UI for a key the file pins later is kept by a save of
+// the other keys, and applies again once the file stops setting the key.
+func TestDaemonSettingsWriteKeepsTheSavedValueOfAPinnedKey(t *testing.T) {
+	f := newFixture(t, "", nil)
+	want[Settings](t, f.send(http.MethodPut, "/api/v1/settings/daemon", DaemonSettingsWrite{WorkerCount: pointer(6)}), http.StatusOK)
+	f.configure(func(cfg *config.Config) {
+		cfg.Daemon.WorkerCount = 2
+		cfg.DaemonSources = map[string]string{"worker_count": config.SourceFile}
+	})
+	settings := want[Settings](t, f.send(http.MethodPut, "/api/v1/settings/daemon", DaemonSettingsWrite{MaxAttempts: pointer(4)}), http.StatusOK)
+	if settings.Daemon.WorkerCount != 2 || settings.Daemon.MaxAttempts != 4 {
+		t.Fatalf("answer = %+v", settings.Daemon.DaemonValues)
+	}
+	saved, err := f.state.DaemonSettings(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := saved.Keys(); !slices.Equal(got, []string{"worker_count", "max_attempts"}) || *saved.WorkerCount != 6 {
+		t.Fatalf("saved keys = %v", got)
+	}
+
+	f.configure(func(cfg *config.Config) {
+		cfg.Daemon.WorkerCount = config.DefaultDaemon().WorkerCount
+		cfg.DaemonSources = nil
+	})
+	if cfg := f.config(); cfg.Daemon.WorkerCount != 6 || cfg.DaemonSource("worker_count") != config.SourceStore {
+		t.Fatalf("worker_count after unpinning = %d from %s, want the saved 6", cfg.Daemon.WorkerCount, cfg.DaemonSource("worker_count"))
+	}
+}

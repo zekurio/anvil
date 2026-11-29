@@ -1,9 +1,32 @@
-import { Show } from "solid-js";
+import { createEffect, Show } from "solid-js";
 
 import { formatCount } from "../../lib/format";
 import { Button } from "../../ui";
 
 import "./layout.css";
+
+export interface PageSyncProps {
+  /** The page the current answer was asked for. */
+  requested: number;
+  /** The page it holds; lower when the list shrank under it. */
+  page: number;
+  onPage: (page: number) => void;
+}
+
+/**
+ * Keeps the page signal on the page `loadPage` answered with. Without it a
+ * list that shrank under a later page would keep asking for that page and
+ * loadPage would walk back to the last one on every poll.
+ */
+export function PageSync(props: PageSyncProps) {
+  createEffect(
+    () => `${props.requested}:${props.page}`,
+    () => {
+      if (props.page !== props.requested) props.onPage(props.page);
+    },
+  );
+  return null;
+}
 
 export interface PagerProps {
   /** Zero-based page that is on screen: the `page` of what `loadPage` answered. */

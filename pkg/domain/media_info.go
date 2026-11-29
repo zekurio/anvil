@@ -233,9 +233,16 @@ type EncodePlan struct {
 	// container's, and a track without a language cannot be chosen by one.
 	TrackLanguages []TrackLanguage
 	AttachmentMode MetadataMode
-	ChapterMode    MetadataMode
-	FFmpegArgs     []string
-	Color          VideoColor
+	// AttachmentCount is the number of probed attachment streams copied when
+	// AttachmentMode preserves them, so MetadataMode strip can restore each
+	// attachment's filename and mimetype tags individually.
+	AttachmentCount int
+	// ClearStreamTags lists extra probed statistics tags (such as
+	// language-suffixed Matroska BPS-deu tags) to clear on re-encoded streams.
+	ClearStreamTags []StreamTag
+	ChapterMode     MetadataMode
+	FFmpegArgs      []string
+	Color           VideoColor
 
 	// QualityMode is fixed when CRF comes straight from the profile; the
 	// search range, samples, metric, and savings floor are then unused.
@@ -249,6 +256,13 @@ type TrackTitle struct {
 	Type  string
 	Index int
 	Title string
+}
+
+// StreamTag identifies one tag key on an ffmpeg output stream specifier
+// (such as "v:0" or "a:1").
+type StreamTag struct {
+	Stream string
+	Key    string
 }
 
 // TrackLanguage is the language tag of one output stream. Type is ffmpeg's

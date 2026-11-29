@@ -18,6 +18,8 @@ interface Step {
   /** Edits sharing a key within `COALESCE_MS` of each other fold into this step. */
   key?: string;
   at: number;
+  /** The redo steps this edit cleared, restored if a drag is aborted. */
+  future?: Doc[];
 }
 
 export interface CommitOptions {
@@ -98,7 +100,7 @@ export function createDraft(initial: Doc, savedDoc: Doc | null, history?: Pick<D
     const folds = options.coalesce !== undefined && future.length === 0 && last?.key === options.coalesce && (options.sticky || now - last.at < COALESCE_MS);
     if (folds && last) last.at = now;
     else {
-      past.push({ before: doc, key: options.coalesce, at: now });
+      past.push({ before: doc, key: options.coalesce, at: now, future: future.length > 0 ? [...future] : undefined });
       if (past.length > HISTORY_LIMIT) past = past.slice(-HISTORY_LIMIT);
     }
     future = [];
@@ -266,6 +268,8 @@ export function createDraft(initial: Doc, savedDoc: Doc | null, history?: Pick<D
       const last = past[past.length - 1];
       if (last?.key !== key) return;
       past.pop();
+      // The drag cleared the redo stack; a cancelled one puts it back.
+      future = last.future ? [...last.future] : [];
       sync(last.before);
     },
 

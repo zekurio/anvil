@@ -44,10 +44,19 @@ func SampleFile(path string) (sample Sample, err error) {
 	if !info.Mode().IsRegular() {
 		return Sample{}, fmt.Errorf("sample %q: not a regular file", path)
 	}
-	size := info.Size()
+	sample, err = sampleWindows(file, info.Size())
+	if err != nil {
+		return Sample{}, fmt.Errorf("sample %q: %w", path, err)
+	}
+	return sample, nil
+}
+
+// sampleWindows hashes the windows of content holding size bytes. Content
+// that ends before size is an error, not a shorter hash.
+func sampleWindows(content io.ReaderAt, size int64) (Sample, error) {
 	hash := sha256.New()
 	if err := binary.Write(hash, binary.BigEndian, size); err != nil {
-		return Sample{}, fmt.Errorf("sample %q: %w", path, err)
+		return Sample{}, err
 	}
 	// The windows never overlap, so a file of up to three windows is read
 	// once, whole.
@@ -59,8 +68,10 @@ func SampleFile(path string) (sample Sample, err error) {
 		if length <= 0 {
 			continue
 		}
-		if _, err := io.Copy(hash, io.NewSectionReader(file, offset, length)); err != nil {
-			return Sample{}, fmt.Errorf("read %q for sampling: %w", path, err)
+		// CopyN fails on a short read: a file truncated after the stat would
+		// otherwise hash fewer bytes under the size it had before.
+		if _, err := io.CopyN(hash, io.NewSectionReader(content, offset, length), length); err != nil {
+			return Sample{}, fmt.Errorf("read %d bytes at %d: %w", length, offset, err)
 		}
 		next = offset + length
 	}

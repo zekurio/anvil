@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"path"
 	"regexp"
 	"strings"
 
@@ -61,16 +62,17 @@ func (s *Server) arrResponse(ctx context.Context, stored store.Arr) (Arr, error)
 // key replaces it.
 //
 // The stored key, or key file, only follows the connection while it points
-// at the same origin. Otherwise anyone who can reach the API could move the
-// address to a host of their own and receive the real key with the next job's
-// request, so a new origin needs the key in the same write.
+// at the same origin and at or below the same path. Otherwise anyone who can
+// reach the API could move the address to a host of their own, or to another
+// service behind the same reverse proxy, and receive the real key with the
+// next job's request, so a new address needs the key in the same write.
 func arrConfig(write ArrWrite, current config.ArrConfig) (config.ArrConfig, error) {
 	arr := config.ArrConfig{
 		Name:    write.Name,
 		Type:    strings.TrimSpace(write.Type),
 		BaseURL: strings.TrimRight(strings.TrimSpace(write.BaseURL), "/"),
 	}
-	moved := current.BaseURL != "" && !sameOrigin(arr.BaseURL, current.BaseURL)
+	moved := current.BaseURL != "" && !keyFollows(arr.BaseURL, current.BaseURL)
 	if !moved {
 		arr.APIKey, arr.APIKeyFile = current.APIKey, current.APIKeyFile
 	}
@@ -87,21 +89,31 @@ func arrConfig(write ArrWrite, current config.ArrConfig) (config.ArrConfig, erro
 	return arr, fieldProblem(problems)
 }
 
-// sameOrigin reports whether two base URLs name the same scheme, host, and
-// port. The host compares case-insensitively and a missing port counts as the
-// scheme's default. A URL that does not parse matches nothing.
-func sameOrigin(a, b string) bool {
-	left, err := url.Parse(a)
-	if err != nil || left.Host == "" {
+// keyFollows reports whether the key of a connection at the base URL current
+// may follow it to next: both name the same scheme, host, and port, and
+// next's path lies at or below current's, whole segments compared. The host
+// compares case-insensitively, a missing port counts as the scheme's
+// default, and a trailing slash or a dot segment changes no path. A URL that
+// does not parse matches nothing.
+func keyFollows(next, current string) bool {
+	to, err := url.Parse(next)
+	if err != nil || to.Host == "" {
 		return false
 	}
-	right, err := url.Parse(b)
-	if err != nil || right.Host == "" {
+	from, err := url.Parse(current)
+	if err != nil || from.Host == "" {
 		return false
 	}
-	return strings.EqualFold(left.Scheme, right.Scheme) &&
-		strings.EqualFold(left.Hostname(), right.Hostname()) &&
-		originPort(left) == originPort(right)
+	if !strings.EqualFold(to.Scheme, from.Scheme) || !strings.EqualFold(to.Hostname(), from.Hostname()) || originPort(to) != originPort(from) {
+		return false
+	}
+	toPath, fromPath := originPath(to), originPath(from)
+	return fromPath == "/" || toPath == fromPath || strings.HasPrefix(toPath, fromPath+"/")
+}
+
+// originPath is the clean path of a URL, "/" for none.
+func originPath(u *url.URL) string {
+	return path.Clean("/" + u.EscapedPath())
 }
 
 func originPort(u *url.URL) string {

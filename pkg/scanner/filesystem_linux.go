@@ -21,6 +21,7 @@ import (
 
 	"github.com/zekurio/anvil/pkg/config"
 	"github.com/zekurio/anvil/pkg/domain"
+	replacepkg "github.com/zekurio/anvil/pkg/replace"
 	"golang.org/x/sys/unix"
 )
 
@@ -329,9 +330,15 @@ func (w *inotifyFilesystemWatcher) handleEvent(ctx context.Context, wd int, mask
 
 	// Mutation events are ordered after close events on the same inotify fd.
 	// Invalidate every lexical alias before any trigger from this event can be
-	// published; a later close will establish confidence again.
+	// published; a later close will establish confidence again. Paths the
+	// library ignores, Anvil's own transient files among them, are exempt: a
+	// generation bump fences pending directory completions in every library,
+	// so an encode writing an artifact must not invalidate another transfer.
 	if mask&(unix.IN_CREATE|unix.IN_MODIFY|unix.IN_MOVED_FROM|unix.IN_DELETE) != 0 {
 		for _, path := range targets {
+			if len(w.relevantLibraries(path, isDir, false)) == 0 {
+				continue
+			}
 			w.completion.Invalidate(path)
 		}
 	}
@@ -373,6 +380,12 @@ func (w *inotifyFilesystemWatcher) handleEvent(ctx context.Context, wd int, mask
 func (w *inotifyFilesystemWatcher) handleOverflow(batch filesystemTriggerBatch) {
 	slog.Warn("filesystem event queue overflow", "action", "clear completion confidence and reconcile watches")
 	w.completion.Reset()
+	// Dropped IN_IGNORED events leave stale counts that would swallow the
+	// notifications of the descriptors the kernel reuses for the watches the
+	// repair below installs.
+	w.mu.Lock()
+	clear(w.ignoredPending)
+	w.mu.Unlock()
 	w.clearPendingTriggers()
 	w.requestRepairAll()
 	for _, libraryName := range w.libraryNames() {
@@ -513,12 +526,25 @@ func configuredFilesystemLibraries(cfg config.Config) ([]string, map[domain.Libr
 }
 
 // repairDirectories watches new directory trees. A completed directory
-// transfer is marked ready only after its whole tree is watched.
+// transfer is marked ready only after its whole tree is watched. A repaired
+// directory also triggers a scan: a file can be created and closed inside it
+// while its watches are being installed, and without the trigger that close
+// would only be noticed at the next full scan interval.
 func (w *inotifyFilesystemWatcher) repairDirectories(ctx context.Context, dirty map[string]struct{}, completions map[string]directoryCompletion) {
+	batch := make(filesystemTriggerBatch)
 	for root := range dirty {
 		added, err := w.addRecursive(ctx, root)
 		if err != nil && ctx.Err() == nil {
 			slog.Warn("repair directory watches", "path", root, "error", err)
+		}
+		if added && err == nil {
+			for _, library := range w.librariesFor(root) {
+				trigger := ScanTrigger{LibraryName: library.name, Reason: "filesystem", Path: root}
+				if !library.config.GroupsPackages() {
+					trigger.Path = ""
+				}
+				queueFilesystemTrigger(batch, trigger)
+			}
 		}
 		completion, ok := completions[root]
 		if !ok || !added || err != nil {
@@ -536,6 +562,7 @@ func (w *inotifyFilesystemWatcher) repairDirectories(ctx context.Context, dirty 
 			slog.Warn("wake filesystem reader after repair", "error", err)
 		}
 	}
+	w.publishTriggers(batch)
 }
 
 // watchLibraryRoots makes sure every library root is watched. Outside a full
@@ -636,7 +663,22 @@ func (w *inotifyFilesystemWatcher) removeUnneededWatches(libraries map[domain.Li
 
 func (w *inotifyFilesystemWatcher) addRecursive(ctx context.Context, root string) (bool, error) {
 	root = filepath.Clean(root)
-	info, err := os.Stat(root)
+	// Only the library root itself may be a symlink. A symlink below it is an
+	// entry the walk visits but never descends into, so a dirty directory that
+	// happens to be a symlink stays unwatched rather than escaping the
+	// library.
+	walkRoot := root
+	if w.isLibraryRoot(root) {
+		resolved, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return false, nil
+			}
+			return false, err
+		}
+		walkRoot = filepath.Clean(resolved)
+	}
+	info, err := os.Stat(walkRoot)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return false, nil
@@ -649,7 +691,7 @@ func (w *inotifyFilesystemWatcher) addRecursive(ctx context.Context, root string
 
 	addedAny := false
 	var repairErr error
-	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+	err = filepath.WalkDir(walkRoot, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			repairErr = errors.Join(repairErr, walkErr)
 			if entry != nil && entry.IsDir() {
@@ -663,9 +705,14 @@ func (w *inotifyFilesystemWatcher) addRecursive(ctx context.Context, root string
 		if !entry.IsDir() {
 			return nil
 		}
+		watchPath, err := watchedPath(root, walkRoot, path)
+		if err != nil {
+			repairErr = errors.Join(repairErr, err)
+			return filepath.SkipDir
+		}
 		relevant := false
-		for _, library := range w.librariesFor(path) {
-			if filesystemPathRelevant(library, path, true) {
+		for _, library := range w.librariesFor(watchPath) {
+			if filesystemPathRelevant(library, watchPath, true) {
 				relevant = true
 				break
 			}
@@ -673,7 +720,7 @@ func (w *inotifyFilesystemWatcher) addRecursive(ctx context.Context, root string
 		if !relevant {
 			return filepath.SkipDir
 		}
-		if err := w.addWatch(path); err != nil {
+		if err := w.addWatch(watchPath); err != nil {
 			repairErr = errors.Join(repairErr, err)
 			return filepath.SkipDir
 		}
@@ -684,6 +731,32 @@ func (w *inotifyFilesystemWatcher) addRecursive(ctx context.Context, root string
 		return addedAny, err
 	}
 	return addedAny, repairErr
+}
+
+// watchedPath maps a directory under the resolved walk target back to the
+// configured library root, so every watch alias and the events it reports use
+// the path the operator configured.
+func watchedPath(root, walkRoot, path string) (string, error) {
+	if root == walkRoot {
+		return path, nil
+	}
+	rel, err := filepath.Rel(walkRoot, path)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(root, rel), nil
+}
+
+// isLibraryRoot reports whether path is one of the configured library roots.
+func (w *inotifyFilesystemWatcher) isLibraryRoot(path string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, library := range w.libraries {
+		if library.root == path {
+			return true
+		}
+	}
+	return false
 }
 
 func (w *inotifyFilesystemWatcher) addWatch(dir string) error {
@@ -1000,13 +1073,29 @@ func (w *inotifyFilesystemWatcher) requestReconcile() {
 	}
 }
 
+// anvilTransientPath reports whether a path is one of Anvil's own transient
+// files: an artifact being staged, a replacement backup, or a handoff work
+// file. They are never media and their writes must not disturb completion
+// tracking.
+func anvilTransientPath(path string) bool {
+	if strings.HasSuffix(path, replacepkg.PartSuffix) || strings.HasSuffix(path, ".anvil.bak") {
+		return true
+	}
+	for _, segment := range strings.Split(filepath.ToSlash(path), "/") {
+		if segment == replacepkg.HandoffWorkDir {
+			return true
+		}
+	}
+	return false
+}
+
 func filesystemPathRelevant(library filesystemLibrary, path string, isDir bool) bool {
 	rel, err := filepath.Rel(library.root, path)
 	if err != nil {
 		return true
 	}
 	rel = filepath.ToSlash(rel)
-	if strings.HasSuffix(rel, ".anvil-part") {
+	if anvilTransientPath(path) {
 		return false
 	}
 	// Both checks look at the directories above the path too, since their

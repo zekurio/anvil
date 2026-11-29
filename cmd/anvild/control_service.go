@@ -25,6 +25,7 @@ type controlServiceDeps struct {
 	startedAt     time.Time
 	activeWorkers func() int
 	cancelJob     func(domain.JobID) bool
+	cancelLease   func(workerID string) bool
 	runningJobs   func(domain.LibraryName) []domain.JobID
 	completion    *scanner.CompletionTracker
 }
@@ -39,6 +40,7 @@ func newControlService(deps controlServiceDeps) controlapi.Service {
 		Config:           deps.config,
 		ActiveWorkers:    deps.activeWorkers,
 		CancelRunningJob: deps.cancelJob,
+		CancelLease:      deps.cancelLease,
 		RunningAttempts:  deps.runningJobs,
 		StartedAt:        deps.startedAt,
 		DaemonVersion:    control.BuildVersion,

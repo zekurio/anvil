@@ -266,6 +266,42 @@ func TestSelectRules(t *testing.T) {
 			wantReason: domain.StreamKeptLanguageMatch,
 			wantKept:   []int{1},
 		},
+		{
+			// The reason another stream kind recorded applies only when these
+			// rules need the original language themselves.
+			name:       "explicit languages ignore a missing original language",
+			profile:    domain.AudioProfile{LanguagesToKeep: []string{"eng"}},
+			metadata:   domain.JobMetadata{StreamCleanupDisabledReason: "radarr metadata did not match input path or release title"},
+			wantRule:   domain.StreamSelectionRuleLanguageFilter,
+			wantReason: domain.StreamKeptLanguageMatch,
+			wantKept:   []int{1},
+		},
+		{
+			name:       "original token reports the recorded reason",
+			profile:    domain.AudioProfile{LanguagesToKeep: []string{"orig", "eng"}},
+			metadata:   domain.JobMetadata{StreamCleanupDisabledReason: "radarr metadata did not match input path or release title"},
+			wantRule:   domain.StreamSelectionRuleCleanupDisabled,
+			wantReason: domain.StreamKeptCleanupDisabled,
+			wantKept:   []int{1, 2},
+			wantReport: "radarr metadata did not match input path or release title",
+		},
+		{
+			name:       "unknown as original without an original language disables cleanup",
+			profile:    domain.AudioProfile{LanguagesToKeep: []string{"eng"}, UnknownAsOriginal: true},
+			wantRule:   domain.StreamSelectionRuleCleanupDisabled,
+			wantReason: domain.StreamKeptCleanupDisabled,
+			wantKept:   []int{1, 2},
+			wantReport: "original language is unavailable",
+		},
+		{
+			name:       "und is not an original language",
+			profile:    domain.AudioProfile{LanguagesToKeep: []string{"orig"}},
+			metadata:   domain.JobMetadata{OriginalLanguage: "und"},
+			wantRule:   domain.StreamSelectionRuleCleanupDisabled,
+			wantReason: domain.StreamKeptCleanupDisabled,
+			wantKept:   []int{1, 2},
+			wantReport: "original language is unavailable",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

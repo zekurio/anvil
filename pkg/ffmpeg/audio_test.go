@@ -261,3 +261,80 @@ func TestStrippingMetadataKeepsTrackLanguages(t *testing.T) {
 		t.Fatalf("preserved metadata needs no languages restored: %+v, %v", plan.TrackLanguages, err)
 	}
 }
+
+func TestStrippingMetadataKeepsAttachmentTags(t *testing.T) {
+	request := audioPlanRequest(domain.TrackTitleModeStrip)
+	request.Profile.Metadata.Mode = domain.MetadataModeStrip
+	// Without attachments everything goes, as it always did.
+	plan, err := BuildPlanFromRequest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if args := Args(plan); !containsPair(args, "-map_metadata", "-1") || slices.Contains(args, "0:t?") {
+		t.Fatalf("no attachments: %q", args)
+	}
+
+	// Matroska refuses an attachment without its filename and mimetype: each
+	// probed attachment restores its own tags while -map_metadata -1 drops
+	// every other container and stream tag.
+	request.Probe.Streams = append(request.Probe.Streams, domain.MediaStream{Index: 3, Type: "attachment", Codec: "ttf",
+		Tags: map[string]string{"filename": "font.ttf", "mimetype": "font/ttf"}})
+	if plan, err = BuildPlanFromRequest(request); err != nil {
+		t.Fatal(err)
+	}
+	args := Args(plan)
+	if !containsPair(args, "-map_metadata", "-1") || !containsPair(args, "-map_metadata:s:t:0", "0:s:t:0") || !containsPair(args, "-map", "0:t?") {
+		t.Fatalf("attachments: %q", args)
+	}
+
+	request.Profile.Attachments.Mode = domain.MetadataModeStrip
+	if plan, err = BuildPlanFromRequest(request); err != nil {
+		t.Fatal(err)
+	}
+	if args := Args(plan); !containsPair(args, "-map_metadata", "-1") || slices.Contains(args, "0:t?") {
+		t.Fatalf("stripped attachments: %q", args)
+	}
+}
+
+func TestStrippingMetadataKeepsPreservedTrackTitles(t *testing.T) {
+	request := audioPlanRequest(domain.TrackTitleModePreserve)
+	request.Profile.Metadata.Mode = domain.MetadataModeStrip
+	request.Probe.Streams[0].Title = "Main feature"
+	request.Probe.Streams[2].Title = "Deutsch 5.1"
+	request.Probe.Streams = append(request.Probe.Streams, domain.MediaStream{Index: 4, Type: "subtitle", Codec: "subrip", Title: "Signs"})
+	request.Audio.StreamIndexes = []int{2}
+	request.Audio.Tracks = request.Audio.Tracks[1:]
+	plan, err := BuildPlanFromRequest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := Args(plan)
+	if !containsPair(args, "-metadata:s:v:0", "title=Main feature") || !containsPair(args, "-metadata:s:a:0", "title=Deutsch 5.1") ||
+		!containsPair(args, "-metadata:s:s:0", "title=Signs") || containsPair(args, "-metadata:s", "title=") {
+		t.Fatalf("args = %q", args)
+	}
+
+	// Preserved metadata keeps the titles without help.
+	request.Profile.Metadata.Mode = domain.MetadataModePreserve
+	if plan, err = BuildPlanFromRequest(request); err != nil || len(plan.TrackTitles) != 0 {
+		t.Fatalf("titles = %+v, %v", plan.TrackTitles, err)
+	}
+}
+
+func TestReencodedStreamsLoseLanguageSuffixedStatistics(t *testing.T) {
+	plan, err := BuildPlanFromRequest(audioPlanRequest(domain.TrackTitleModeStrip))
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := Args(plan)
+	for _, stream := range []string{"-metadata:s:v", "-metadata:s:a:0"} {
+		for _, key := range []string{"BPS-eng=", "NUMBER_OF_FRAMES-eng=", "NUMBER_OF_BYTES-eng=", "_STATISTICS_TAGS-eng="} {
+			if !containsPair(args, stream, key) {
+				t.Errorf("%s keeps %s: %q", stream, key, args)
+			}
+		}
+	}
+	if containsPair(args, "-metadata:s:a:1", "BPS-eng=") {
+		t.Errorf("a copied track lost its statistics: %q", args)
+	}
+}

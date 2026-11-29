@@ -43,6 +43,14 @@ export interface SideSheetProps {
   /** Type and position: "Video · node 4 of 6". */
   subtitle?: string;
   icon?: IconName;
+  /** Wider panel for job details and flow maps. */
+  size?: "default" | "wide";
+  /**
+   * Whether the sheet takes the page behind it out of reach. The flow editor
+   * passes false: its sheet sits in the stage so the canvas and the palette
+   * keep working while a node or a test result is open.
+   */
+  modal?: boolean;
   onClose?: () => void;
   /** Sheet-level actions: destructive left, a `.av-spacer`, then the rest. */
   footer?: JSX.Element;
@@ -50,40 +58,73 @@ export interface SideSheetProps {
   children?: JSX.Element;
 }
 
+function SheetHead(props: { title: string; subtitle?: string; icon?: IconName; dialog: boolean; onClose?: () => void }) {
+  return (
+    <header class="av-sheet-head">
+      <Show when={props.icon}>{(name) => <Icon name={name()} size={16} />}</Show>
+      <div class="av-sheet-titles">
+        <Show when={props.dialog} fallback={<h2 class="av-sheet-title">{props.title}</h2>}>
+          <DialogTitle class="av-sheet-title">{props.title}</DialogTitle>
+        </Show>
+        <Show when={props.subtitle}>
+          <div class="av-sheet-sub">{props.subtitle}</div>
+        </Show>
+      </div>
+      <Show
+        when={props.dialog}
+        fallback={
+          <button type="button" class="av-btn av-btn-ghost av-btn-sm av-btn-icon av-sheet-x" aria-label="Close" title="Close" onClick={() => props.onClose?.()}>
+            <Icon name="x" size={14} />
+          </button>
+        }
+      >
+        <DialogClose class="av-btn av-btn-ghost av-btn-sm av-btn-icon av-sheet-x" aria-label="Close" title="Close">
+          <Icon name="x" size={14} />
+        </DialogClose>
+      </Show>
+    </header>
+  );
+}
+
 /**
- * The one place where details are edited. A modal panel the full height of
- * the window, on its right edge, over a scrim: the page behind is inert, Tab
- * stays inside, and Escape, a press on the scrim, or the close button closes
- * it and returns focus to where it came from.
+ * The one place where details are edited. By default a modal panel the full
+ * height of the window, on its right edge, over a scrim: the page behind is
+ * inert, Tab stays inside, and Escape, a press on the scrim, or the close
+ * button closes it and returns focus to where it came from. A non-modal
+ * sheet is docked in its stage instead and leaves the rest of the page live.
  */
 export function SideSheet(props: SideSheetProps) {
   return (
-    <DialogRoot
-      open={props.open !== false}
-      onOpenChange={(open) => {
-        if (!open) props.onClose?.();
-      }}
-    >
-      <DialogBackdrop class="av-scrim" />
-      <DialogContent class="av-sheet" initialFocus="content">
-        <header class="av-sheet-head">
-          <Show when={props.icon}>{(name) => <Icon name={name()} size={16} />}</Show>
-          <div class="av-sheet-titles">
-            <DialogTitle class="av-sheet-title">{props.title}</DialogTitle>
-            <Show when={props.subtitle}>
-              <div class="av-sheet-sub">{props.subtitle}</div>
+    <Show
+      when={props.modal !== false}
+      fallback={
+        <Show when={props.open !== false}>
+          <aside class={["av-sheet", "av-sheet-panel", { "av-sheet-wide": props.size === "wide" }]} aria-label={props.title}>
+            <SheetHead title={props.title} subtitle={props.subtitle} icon={props.icon} dialog={false} onClose={props.onClose} />
+            <div class="av-sheet-body">{props.children}</div>
+            <Show when={props.footer}>
+              <footer class="av-sheet-foot">{props.footer}</footer>
             </Show>
-          </div>
-          <DialogClose class="av-btn av-btn-ghost av-btn-sm av-btn-icon av-sheet-x" aria-label="Close" title="Close">
-            <Icon name="x" size={14} />
-          </DialogClose>
-        </header>
-        <div class="av-sheet-body">{props.children}</div>
-        <Show when={props.footer}>
-          <footer class="av-sheet-foot">{props.footer}</footer>
+          </aside>
         </Show>
-      </DialogContent>
-    </DialogRoot>
+      }
+    >
+      <DialogRoot
+        open={props.open !== false}
+        onOpenChange={(open) => {
+          if (!open) props.onClose?.();
+        }}
+      >
+        <DialogBackdrop class="av-scrim" />
+        <DialogContent class={["av-sheet", { "av-sheet-wide": props.size === "wide" }]} initialFocus="content">
+          <SheetHead title={props.title} subtitle={props.subtitle} icon={props.icon} dialog onClose={props.onClose} />
+          <div class="av-sheet-body">{props.children}</div>
+          <Show when={props.footer}>
+            <footer class="av-sheet-foot">{props.footer}</footer>
+          </Show>
+        </DialogContent>
+      </DialogRoot>
+    </Show>
   );
 }
 

@@ -267,7 +267,9 @@ export function qualityOfSelection(selection: CrfSelection): QualitySummary {
 /** The same summary from the job's checkpoint, for a job whose attempt events carry no crf-selection (a resumed search). */
 export function qualityOfContext(context: PipelineContextDetail): QualitySummary | undefined {
   if (context.search_skip_reason) return { headline: "Video copied, not encoded", note: context.search_skip_reason };
-  if (!context.search_crf) return undefined;
+  // CRF 0 is a real fixed quality, not an absent one.
+  if (context.search_crf === undefined) return undefined;
+  if (context.quality_mode === "fixed") return { headline: `Fixed CRF ${context.search_crf}` };
   const score = context.search_metric === "xpsnr" ? context.search_xpsnr : context.search_vmaf;
   return { headline: joinDot(`CRF ${context.search_crf}`, score ? `${metricLabel(context.search_metric)} ${score.toFixed(1)}` : "") };
 }
@@ -288,7 +290,7 @@ const SKIP_SENTENCES: Record<Exclude<SkipReason, "error">, SkipSentence> = {
   not_retryable: (count) => `${plural(count, "job")} cannot be retried. Only failed, skipped and canceled jobs can.`,
   input_changed: (count) => `${plural(count, "job")} ${count === 1 ? "has a changed or missing file" : "have changed or missing files"}. Queue ${count === 1 ? "it" : "them"} again from the library.`,
   active: (count) => `${plural(count, "file")} already ${count === 1 ? "has" : "have"} a queued or running job.`,
-  denied: (count) => `${plural(count, "file")} ${is(count)} denied by the library's rules.`,
+  denied: (count, noun) => `${plural(count, noun)} ${is(count)} denied by the library's rules.`,
   ignored: (count) => `${plural(count, "file")} ${is(count)} always ignored: samples, download residue or anvil's own output.`,
   unstable: (count) => `${plural(count, "file")} ${is(count)} still being written.`,
   invalid: (count) => `${plural(count, "path")} ${count === 1 ? "does" : "do"} not name a file of the library.`,

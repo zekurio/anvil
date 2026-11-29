@@ -62,5 +62,7 @@ export async function loadEditor(id: number | null): Promise<Loaded> {
   const [{ node_types: catalog }, flow] = await Promise.all([api.nodeTypes(), waiting ? waiting.flow : id === null ? null : api.flows.get(id)]);
   const doc = flow ? docOf(flow) : newDoc(catalog);
   const [defaults, check] = await Promise.all([defaultSummaries(catalog), flow ? flow.check : api.flows.check(graphOf(doc))]);
-  return { flow, catalog, doc, saved: waiting ? waiting.saved : flow ? doc : null, seed: { check, defaults }, handoff: waiting?.handoff };
+  // After a new flow's first save the answer describes the stored graph, not
+  // edits made while the request was in flight; the check must catch up.
+  return { flow, catalog, doc, saved: waiting ? waiting.saved : flow ? doc : null, seed: { check, checked: waiting?.saved ?? doc, defaults }, handoff: waiting?.handoff };
 }

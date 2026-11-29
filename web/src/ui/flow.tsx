@@ -33,8 +33,14 @@ export interface FlowNodeProps {
   y?: number;
   /** Render in normal flow (for docs) instead of absolutely on a canvas. */
   static?: boolean;
+  /** False for read-only previews: keeps tooltips, drops button semantics and hover border. */
+  interactive?: boolean;
   connectedIn?: boolean;
   connectedOut?: boolean;
+  /** Highlights the input port when an active trace enters this node. */
+  activeIn?: boolean;
+  /** Highlights the taken output port(s) and dims untaken port labels on this node. */
+  activeOutputs?: boolean[];
   onClick?: () => void;
 
   /* The rest is for the flow editor, which moves and connects nodes. */
@@ -70,15 +76,19 @@ export function FlowNode(props: FlowNodeProps) {
   const kind = () => NODE_KINDS[props.kind] ?? NODE_KINDS.command;
   const outputs = () => defaultOutputs(props.kind, props.outputs);
   const state = () => (props.invalid ? "invalid" : props.status);
+  const interactive = () => props.interactive !== false;
   const connected = (index: number) => props.connectedOutputs?.[index] ?? props.connectedOut;
+  const activeOutput = (index: number) => props.activeOutputs?.[index] === true;
+  const hasActiveOutput = () => props.activeOutputs?.some(Boolean) ?? false;
   return (
     <div
-      role="button"
-      tabindex="0"
+      role={interactive() ? "button" : undefined}
+      tabindex={interactive() ? "0" : undefined}
       class={[
         "av-node",
         {
           "av-node-static": props.static,
+          "av-node-readonly": !interactive(),
           "av-node-invalid": props.invalid,
           "av-node-running": props.status === "running",
           "av-node-dragging": props.dragging,
@@ -86,12 +96,18 @@ export function FlowNode(props: FlowNodeProps) {
           "av-node-target": props.dropTarget,
         },
       ]}
-      aria-pressed={props.selected ? "true" : "false"}
+      aria-pressed={interactive() ? (props.selected ? "true" : "false") : undefined}
+      data-selected={props.selected ? "true" : undefined}
       data-node-id={props.nodeId}
       style={props.static ? undefined : { left: `${props.x ?? 0}px`, top: `${props.y ?? 0}px` }}
-      onClick={() => props.onClick?.()}
-      onPointerDown={(event) => props.onPointerDown?.(event)}
+      onClick={() => {
+        if (interactive()) props.onClick?.();
+      }}
+      onPointerDown={(event) => {
+        if (interactive()) props.onPointerDown?.(event);
+      }}
       onKeyDown={(event) => {
+        if (!interactive()) return;
         props.onKeyDown?.(event);
         if (event.defaultPrevented || event.target !== event.currentTarget) return;
         if (event.key !== "Enter" && event.key !== " ") return;
@@ -115,14 +131,17 @@ export function FlowNode(props: FlowNodeProps) {
         <span title={props.summary}>{props.summary ?? ""}</span>
       </div>
       <Show when={props.kind !== "input"}>
-        <span class={["av-port", { "av-port-on": props.connectedIn }]} style={{ left: `${NODE_WIDTH / 2}px`, top: "0px" }} />
+        <span class={["av-port", { "av-port-on": props.connectedIn, "av-port-active": props.activeIn }]} style={{ left: `${NODE_WIDTH / 2}px`, top: "0px" }} />
       </Show>
       <For each={outputs()} keyed={false}>
         {(label, index) => (
           <>
-            <span class={["av-port", { "av-port-on": connected(index) }]} style={{ left: `${outputX(outputs().length, index)}px`, top: `${NODE_HEIGHT}px` }} />
+            <span class={["av-port", { "av-port-on": connected(index), "av-port-active": activeOutput(index) }]} style={{ left: `${outputX(outputs().length, index)}px`, top: `${NODE_HEIGHT}px` }} />
             <Show when={label()}>
-              <span class="av-port-label" style={{ left: `${outputX(outputs().length, index)}px`, top: `${NODE_HEIGHT + 2}px` }}>
+              <span
+                class={["av-port-label", { "av-port-label-active": activeOutput(index), "av-port-label-dim": hasActiveOutput() && !activeOutput(index) }]}
+                style={{ left: `${outputX(outputs().length, index)}px`, top: `${NODE_HEIGHT + 3}px` }}
+              >
                 {label()}
               </span>
             </Show>
@@ -165,13 +184,19 @@ export interface FlowCanvasProps {
   edges: FlowCanvasEdge[];
   selectedId?: string | null;
   onSelect?: (id: string) => void;
-  /** Node ids whose connecting edges draw in edge-active: the selected node's path or the running file's. */
+  /** Ordered node ids a file passed through. Consecutive steps draw in edge-active; nodes off the path dim. */
   activePath?: string[];
+  /** Exact active edges as "${from}:${port}". Overrides deriving edges from consecutive pairs of activePath. */
+  activeEdges?: ReadonlySet<string>;
+  /** False for read-only previews: keeps hover tooltips, drops focus/click interactivity. */
+  interactive?: boolean;
   zoom?: number;
   offsetX?: number;
   offsetY?: number;
   /** Fixed height in px. Without it the canvas fills its parent. */
   height?: number;
+  /** Fixed width in px, when the canvas scrolls inside a viewport. */
+  width?: number;
   /** false hides the zoom bar. */
   tools?: boolean;
   onZoomIn?: () => void;
@@ -258,48 +283,84 @@ export function edgeMidpoint(x1: number, y1: number, x2: number, y2: number): { 
  */
 export function FlowCanvas(props: FlowCanvasProps) {
   const byId = createMemo(() => new Map(props.nodes.map((node) => [node.id, node])));
-  const active = createMemo(() => new Set(props.activePath ?? []));
+  const activeNodes = createMemo(() => new Set(props.activePath ?? []));
+  const hasTrace = () => activeNodes().size > 0;
+  const activeEdgeKeys = createMemo(() => {
+    if (props.activeEdges) return props.activeEdges;
+    const keys = new Set<string>();
+    const path = props.activePath ?? [];
+    for (let i = 0; i < path.length - 1; i++) {
+      const from = path[i];
+      const to = path[i + 1];
+      const edge = props.edges.find((candidate) => candidate.from === from && candidate.to === to);
+      if (edge) keys.add(`${edge.from}:${edge.port ?? 0}`);
+    }
+    return keys;
+  });
+  const activeInputs = createMemo(() => {
+    const keys = activeEdgeKeys();
+    const targets = new Set<string>();
+    for (const edge of props.edges) {
+      if (keys.has(`${edge.from}:${edge.port ?? 0}`)) targets.add(edge.to);
+    }
+    return targets;
+  });
   const linked = createMemo(() => ({
     in: new Set(props.edges.map((edge) => edge.to)),
     out: new Set(props.edges.map((edge) => `${edge.from}:${edge.port ?? 0}`)),
   }));
-  const paths = createMemo(() =>
-    props.edges
+  const paths = createMemo(() => {
+    const keys = activeEdgeKeys();
+    return props.edges
       .flatMap((edge) => {
         const from = byId().get(edge.from);
         const to = byId().get(edge.to);
         if (!from || !to) return [];
         const count = defaultOutputs(from.kind, from.outputs).length;
-        return [{ d: edgePath(from.x + outputX(count, edge.port ?? 0), from.y + NODE_HEIGHT, to.x + NODE_WIDTH / 2, to.y), active: active().has(edge.from) && active().has(edge.to) }];
+        return [
+          {
+            d: edgePath(from.x + outputX(count, edge.port ?? 0), from.y + NODE_HEIGHT, to.x + NODE_WIDTH / 2, to.y),
+            active: keys.has(`${edge.from}:${edge.port ?? 0}`),
+          },
+        ];
       })
       // Active edges last, so a resting edge that shares a stretch never paints over them.
-      .sort((a, b) => Number(a.active) - Number(b.active)),
-  );
+      .sort((a, b) => Number(a.active) - Number(b.active));
+  });
   const zoom = () => props.zoom ?? 1;
 
   return (
-    <div class="av-canvas" style={{ height: props.height ? `${props.height}px` : "100%" }}>
+    <div class="av-canvas" style={{ height: props.height ? `${props.height}px` : "100%", ...(props.width ? { width: `${props.width}px` } : {}) }}>
       <div class="av-canvas-layer" style={{ transform: `translate(${props.offsetX ?? 0}px, ${props.offsetY ?? 0}px) scale(${zoom()})` }}>
         <svg class="av-canvas-edges" width="1" height="1" aria-hidden="true">
-          <For each={paths()} keyed={false}>{(path) => <path class={["av-edge", { "av-edge-active": path().active }]} d={path().d} />}</For>
+          <For each={paths()} keyed={false}>
+            {(path) => <path class={["av-edge", { "av-edge-active": path().active, "av-edge-dim": hasTrace() && !path().active }]} d={path().d} />}
+          </For>
         </svg>
         <For each={props.nodes} keyed={(node) => node.id}>
-          {(node) => (
-            <FlowNode
-              kind={node().kind}
-              title={node().title}
-              summary={node().summary}
-              outputs={node().outputs}
-              status={node().status}
-              invalid={node().invalid}
-              x={node().x}
-              y={node().y}
-              selected={props.selectedId === node().id}
-              connectedIn={linked().in.has(node().id)}
-              connectedOutputs={defaultOutputs(node().kind, node().outputs).map((_, port) => linked().out.has(`${node().id}:${port}`))}
-              onClick={() => props.onSelect?.(node().id)}
-            />
-          )}
+          {(node) => {
+            const outputs = () => defaultOutputs(node().kind, node().outputs);
+            return (
+              <FlowNode
+                kind={node().kind}
+                title={node().title}
+                summary={node().summary}
+                outputs={node().outputs}
+                status={node().status}
+                invalid={node().invalid}
+                interactive={props.interactive}
+                dimmed={hasTrace() && !activeNodes().has(node().id)}
+                x={node().x}
+                y={node().y}
+                selected={props.selectedId === node().id}
+                connectedIn={linked().in.has(node().id)}
+                connectedOutputs={outputs().map((_, port) => linked().out.has(`${node().id}:${port}`))}
+                activeIn={activeInputs().has(node().id)}
+                activeOutputs={hasTrace() ? outputs().map((_, port) => activeEdgeKeys().has(`${node().id}:${port}`)) : undefined}
+                onClick={() => props.onSelect?.(node().id)}
+              />
+            );
+          }}
         </For>
       </div>
       <Show when={props.tools !== false}>

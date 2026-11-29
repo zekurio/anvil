@@ -7,7 +7,7 @@
 // dragging updates the nodes that move and their edges, whatever the size of
 // the flow.
 
-import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
+import { createMemo, createSignal, flush, For, onSettled, Show } from "solid-js";
 
 import type { GraphEdge, GraphNode } from "../../api";
 import { Button, ContextMenu, createContextMenu, edgeMidpoint, edgePath, FlowNode, Icon, NODE_HEIGHT, NODE_WIDTH, outputX, type MenuEntry } from "../../ui";
@@ -183,6 +183,8 @@ export function EditorCanvas(props: { editor: Editor }) {
       el.removeEventListener("pointercancel", up);
       stopEscape();
       if (el.hasPointerCapture(down.pointerId)) el.releasePointerCapture(down.pointerId);
+      // A pointerup in the same tick as the last pointermove must still see what the move boxed.
+      flush();
       const inside = boxed();
       setMarquee(null);
       setBoxed(NO_IDS);
@@ -414,6 +416,8 @@ export function EditorCanvas(props: { editor: Editor }) {
                   y={node().y}
                   connectedIn={linked().in.has(id)}
                   connectedOutputs={(type()?.outputs ?? []).map((_, port) => linked().out.has(`${id}:${port}`))}
+                  activeIn={editor.marks()?.inputs.has(id)}
+                  activeOutputs={editor.marks() ? (type()?.outputs ?? []).map((_, port) => editor.marks()!.edges.has(`${id}:${port}`)) : undefined}
                   dragging={dragging().has(id)}
                   dropTarget={connecting()?.targets.has(id)}
                   onPointerDown={(event) => nodeDown(id, event)}
@@ -457,7 +461,7 @@ export function EditorCanvas(props: { editor: Editor }) {
                         select();
                       }}
                     />
-                    <path class="av-edge" d={d()} />
+                    <path class={["av-edge", { "av-edge-dim": !!editor.marks() && !editor.activeEdges().has(edgeKey(edge())) }]} d={d()} />
                   </g>
                 );
               }}

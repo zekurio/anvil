@@ -59,6 +59,7 @@ type Store interface {
 	LatestAttempts(context.Context, []domain.JobID) (map[domain.JobID]store.LatestAttempt, error)
 	GetJobPipelineContext(context.Context, domain.JobID) (domain.JobPipelineContext, bool, error)
 
+	DaemonSettings(context.Context) (config.DaemonOverrides, error)
 	SetDaemonSettings(context.Context, config.DaemonOverrides) error
 }
 
@@ -474,16 +475,62 @@ func crossOrigin(r *http.Request) string {
 	if err != nil || parsed.Host == "" {
 		return "Requests from other sites are refused."
 	}
+	originScheme := strings.ToLower(parsed.Scheme)
+	// An origin of the other scheme is another origin. A plain request that
+	// no proxy describes leaves the scheme unknown: a proxy that terminates
+	// TLS without saying so must keep working.
+	if scheme := requestScheme(r); scheme != "" && scheme != originScheme {
+		return fmt.Sprintf("Requests from another origin (%s) are refused.", origin)
+	}
 	// Behind a reverse proxy the browser's origin is the proxy's public name,
 	// which the proxy passes on in X-Forwarded-Host when it rewrites Host. A
 	// page on another site cannot set that header without a preflight this
-	// server never answers.
-	for _, own := range []string{r.Host, r.Header.Get("X-Forwarded-Host")} {
-		if own = strings.TrimSpace(own); own != "" && strings.EqualFold(parsed.Host, own) {
+	// server never answers. A port spelled out that is the scheme's default
+	// is the same origin as none.
+	want := originHost(parsed.Host, originScheme)
+	for _, own := range []string{r.Host, forwardedValue(r, "X-Forwarded-Host")} {
+		if own = strings.TrimSpace(own); own != "" && originHost(own, originScheme) == want {
 			return ""
 		}
 	}
 	return fmt.Sprintf("Requests from another origin (%s) are refused.", origin)
+}
+
+// forwardedValue is the first entry of a proxy header, the one the proxy
+// nearest the browser wrote. A chain of proxies appends to the list.
+func forwardedValue(r *http.Request, name string) string {
+	first, _, _ := strings.Cut(r.Header.Get(name), ",")
+	return strings.TrimSpace(first)
+}
+
+// requestScheme is the scheme the browser used: "https" over TLS, what
+// X-Forwarded-Proto says behind a proxy, and "" when nothing says.
+func requestScheme(r *http.Request) string {
+	if r.TLS != nil {
+		return "https"
+	}
+	switch proto := strings.ToLower(forwardedValue(r, "X-Forwarded-Proto")); proto {
+	case "http", "https":
+		return proto
+	}
+	return ""
+}
+
+// originHost lowercases a host and drops a port that is the scheme's
+// default.
+func originHost(host, scheme string) string {
+	host = strings.ToLower(host)
+	name, port, err := net.SplitHostPort(host)
+	if err != nil {
+		return host
+	}
+	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
+		if strings.Contains(name, ":") {
+			return "[" + name + "]"
+		}
+		return name
+	}
+	return host
 }
 
 func (s *Server) now() time.Time {

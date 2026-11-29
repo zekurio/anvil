@@ -3,6 +3,7 @@ package crop
 import (
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -135,12 +136,51 @@ func TestDetectorArgsUseConfiguredSamplingAndVideoStream(t *testing.T) {
 	}
 	got := detector.args("movie.mkv", 90*time.Second)
 	want := []string{
-		"-hide_banner", "-ss", "90", "-i", "movie.mkv", "-map", "0:3",
-		"-vf", "cropdetect=20:8:12", "-frames:v", "42",
+		"-hide_banner", "-nostats", "-ss", "90", "-i", "movie.mkv", "-map", "0:3",
+		"-vf", "cropdetect=0.080392:8:12", "-frames:v", "42",
 		"-an", "-sn", "-dn", "-f", "null", "-",
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("args = %q, want %q", got, want)
+	}
+}
+
+// cropdetect reads a limit from 1 up as a raw sample value, which at 10 bits
+// is studio black itself. The fraction scales to the source's bit depth and
+// keeps an 8-bit source on the integer's boundary.
+func TestCropdetectLimitIsAFractionOfFullScale(t *testing.T) {
+	for _, test := range []struct {
+		limit int
+		want  string
+	}{
+		{1, "0.005882"},
+		{24, "0.096078"},
+		{64, "0.252941"},
+		{254, "0.998039"},
+		{255, "0.999999"},
+	} {
+		got := cropdetectLimit(test.limit)
+		if got != test.want {
+			t.Errorf("limit %d = %s, want %s", test.limit, got, test.want)
+		}
+		value, err := strconv.ParseFloat(got, 64)
+		if err != nil || value >= 1 {
+			t.Errorf("limit %d = %s is not a fraction", test.limit, got)
+		}
+		// On an 8-bit source a sample equal to the limit is black and the
+		// next one is not.
+		if upscaled := value * 255; test.limit < 255 && (upscaled < float64(test.limit) || upscaled >= float64(test.limit+1)) {
+			t.Errorf("limit %d upscales to %f at 8 bits", test.limit, upscaled)
+		}
+	}
+}
+
+func TestParseFilterReadsReportsAfterProgressLines(t *testing.T) {
+	output := []byte("frame=  10 fps=0.0 q=-0.0 size=N/A time=00:00:00.41 bitrate=N/A speed=0.8x\r" +
+		"[Parsed_cropdetect_0 @ 0x1] x1:0 x2:1919 y1:140 y2:939 w:1920 h:800 x:0 y:140 pts:1 t:0.04 crop=1920:800:0:140\r\n" +
+		"frame=  20 fps=0.0 q=-0.0 size=N/A time=00:00:00.83 bitrate=N/A speed=0.8x\r[Parsed_cropdetect_0 @ 0x1] crop=1440:1080:240:0\n")
+	if got := ParseFilter(output); got != "crop=1920:1080:0:0" {
+		t.Fatalf("ParseFilter = %q", got)
 	}
 }
 

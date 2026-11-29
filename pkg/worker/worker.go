@@ -43,7 +43,7 @@ type Store interface {
 	SaveAttemptProfile(ctx context.Context, attemptID domain.AttemptID, resolvedProfile []byte) error
 	ListAttemptsForJob(ctx context.Context, jobID domain.JobID) ([]domain.Attempt, error)
 	FinishAttempt(ctx context.Context, attemptID domain.AttemptID, state domain.AttemptState, message string, finishedAt time.Time) (domain.Attempt, error)
-	TransitionJob(ctx context.Context, jobID domain.JobID, to domain.JobState, now time.Time, lastError string) (domain.Job, error)
+	TransitionLeasedJob(ctx context.Context, jobID domain.JobID, workerID string, to domain.JobState, now time.Time, lastError string) (domain.Job, error)
 	GetJob(ctx context.Context, id domain.JobID) (domain.Job, error)
 	CompleteJobOccurrence(ctx context.Context, input store.CompleteJobOccurrenceInput) (domain.Job, error)
 	HeartbeatJob(ctx context.Context, jobID domain.JobID, workerID string, leaseDeadline time.Time, now time.Time) (domain.Job, error)
@@ -51,6 +51,7 @@ type Store interface {
 	GetJobPipelineContext(ctx context.Context, jobID domain.JobID) (domain.JobPipelineContext, bool, error)
 	SaveJobPipelineContext(ctx context.Context, jobID domain.JobID, snapshot domain.JobPipelineContext, now time.Time) error
 	FindPublishedOutput(ctx context.Context, sample marker.Sample) (store.PublishedOutput, bool, error)
+	GetPublishOperation(ctx context.Context, jobID domain.JobID) (replacepkg.PublishOperation, bool, error)
 }
 
 type ConfigProvider func() config.Config
@@ -60,6 +61,12 @@ type MetadataResolver interface {
 }
 
 var ErrInputOccurrenceChanged = errors.New("input occurrence changed")
+
+// errLeaseLost is the cancellation cause of an attempt whose heartbeat found
+// the lease gone: stale-lease recovery released it, an operator canceled the
+// job, or its library was deleted. The attempt stops right away, so a job is
+// never run by two attempts at once.
+var errLeaseLost = errors.New("the job's lease is no longer held by this worker")
 
 type Runner struct {
 	Store             Store
@@ -117,7 +124,9 @@ func (r Runner) Run(ctx context.Context, assignment scheduler.Assignment) error 
 		return fmt.Errorf("start attempt: %w", err)
 	}
 	slog.Info("worker attempt started", "worker", assignment.WorkerID, "job", assignment.Job.Label(), "attempt", attempt.Number, "library", string(assignment.Job.LibraryName), "threads", assignment.Resources.Threads)
-	stopHeartbeat := r.startHeartbeat(ctx, assignment.Job.ID, assignment.WorkerID, cfg)
+	ctx, cancelAttempt := context.WithCancelCause(ctx)
+	defer cancelAttempt(nil)
+	stopHeartbeat := r.startHeartbeat(ctx, assignment.Job.ID, assignment.WorkerID, cfg, func() { cancelAttempt(errLeaseLost) })
 	defer stopHeartbeat()
 	defer r.Progress.Clear(assignment.Job.ID)
 
@@ -153,7 +162,11 @@ func (r Runner) Run(ctx context.Context, assignment scheduler.Assignment) error 
 	}
 	metadata, err := r.resolveMetadata(ctx, library, source, asset, inputPath)
 	if err != nil {
-		metadata.StreamCleanupDisabled = true
+		// Without the lookup there is no original language. That only
+		// matters to a selector whose profile keeps the original language,
+		// and each selector checks that for itself, so the reason is
+		// recorded without turning every kind of cleanup off.
+		metadata.OriginalLanguage = ""
 		metadata.StreamCleanupDisabledReason = err.Error()
 	}
 	// The profile is not known yet: the flow step resolves it from the probe,
@@ -204,15 +217,18 @@ func (r Runner) Run(ctx context.Context, assignment scheduler.Assignment) error 
 	if err := pipelineRunner.Run(pipelineCtx, jobContext); err != nil {
 		var processed *processedInputError
 		if errors.As(err, &processed) {
-			return r.skipProcessed(context.WithoutCancel(ctx), assignment.Job, attempt, processed.reason)
+			return r.skipProcessed(context.WithoutCancel(ctx), jobContext, processed.reason)
 		}
 		if errors.Is(err, flowstep.ErrSkipped) {
 			return r.skipByFlow(context.WithoutCancel(ctx), jobContext)
 		}
-		if !errors.Is(err, replacepkg.ErrPublishPending) {
+		if !errors.Is(err, replacepkg.ErrPublishPending) && !leaseLost(ctx) {
 			// A pending publish keeps its staging artifact so a resumed job can
-			// still publish it. The detached context only carries the cleanup
-			// telemetry, which has to outlive the cancellation that caused it.
+			// still publish it. So does an attempt that lost its lease: the
+			// part file is named after the job, and another worker may be
+			// writing it by now. The detached context only carries the
+			// cleanup telemetry, which has to outlive the cancellation that
+			// caused it.
 			r.cleanupFailedStaging(context.WithoutCancel(ctx), jobContext, cfg)
 		}
 		return r.fail(ctx, assignment.Job, attempt, cfg, err)
@@ -307,11 +323,22 @@ func (r Runner) alreadyProcessed(ctx context.Context, job *pipeline.JobContext) 
 	return "", nil
 }
 
-func (r Runner) skipProcessed(ctx context.Context, job domain.Job, attempt domain.Attempt, reason string) error {
+// skipProcessed ends an attempt whose input anvil already produced. Like
+// skipByFlow it reclaims the part files earlier attempts of the job left: a
+// skipped job has no next attempt that would overwrite them.
+func (r Runner) skipProcessed(ctx context.Context, jobContext *pipeline.JobContext, reason string) error {
+	job, attempt := jobContext.Job, jobContext.Attempt
+	r.recordCleanupFailure(ctx, jobContext, r.reclaimStagedParts(ctx, jobContext, nil, ""))
 	if _, err := r.Store.FinishAttempt(ctx, attempt.ID, domain.AttemptStateSucceeded, "", r.now()); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return r.attemptTaken(job, attempt)
+		}
 		return fmt.Errorf("finish skipped attempt: %w", err)
 	}
-	if _, err := r.Store.TransitionJob(ctx, job.ID, domain.JobStateSkipped, r.now(), reason); err != nil {
+	if _, err := r.Store.TransitionLeasedJob(ctx, job.ID, attempt.WorkerID, domain.JobStateSkipped, r.now(), reason); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return r.attemptTaken(job, attempt)
+		}
 		return fmt.Errorf("transition processed input job to skipped: %w", err)
 	}
 	slog.Info("worker skipped processed input", "worker", attempt.WorkerID, "job", job.Label(), "attempt", attempt.Number, "library", string(job.LibraryName), "reason", reason)
@@ -334,19 +361,18 @@ func (r Runner) skipProcessed(ctx context.Context, job domain.Job, attempt domai
 // flow that now skips the file says nothing about where a move it made
 // before put its part.
 func (r Runner) skipByFlow(ctx context.Context, job *pipeline.JobContext) error {
-	attempts, err := r.Store.ListAttemptsForJob(ctx, job.Job.ID)
-	errs := []error{err}
-	destinations, err := replacepkg.StagedDestinations(job.Job, job.Source, job.Asset, attempts)
-	errs = append(errs, err)
-	for _, destination := range destinations {
-		errs = append(errs, replacepkg.CleanupPartFiles(destination.Publish, destination.Path, replacepkg.PartJobLabel(job.Job.ID)))
-	}
-	r.recordCleanupFailure(ctx, job, errors.Join(errs...))
+	r.recordCleanupFailure(ctx, job, r.reclaimStagedParts(ctx, job, nil, ""))
 	reason := flowstep.SkipReason(job.FlowResolution)
 	if _, err := r.Store.FinishAttempt(ctx, job.Attempt.ID, domain.AttemptStateSucceeded, "", r.now()); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return r.attemptTaken(job.Job, job.Attempt)
+		}
 		return fmt.Errorf("finish skipped attempt: %w", err)
 	}
-	if _, err := r.Store.TransitionJob(ctx, job.Job.ID, domain.JobStateSkipped, r.now(), reason); err != nil {
+	if _, err := r.Store.TransitionLeasedJob(ctx, job.Job.ID, job.Attempt.WorkerID, domain.JobStateSkipped, r.now(), reason); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return r.attemptTaken(job.Job, job.Attempt)
+		}
 		return fmt.Errorf("transition job skipped by its flow: %w", err)
 	}
 	slog.Info("worker skipped input by flow", "worker", job.Attempt.WorkerID, "job", job.Job.Label(), "attempt", job.Attempt.Number, "library", string(job.Job.LibraryName), "reason", reason)
@@ -355,8 +381,14 @@ func (r Runner) skipByFlow(ctx context.Context, job *pipeline.JobContext) error 
 
 func (r Runner) finishSuccessful(ctx context.Context, assignment scheduler.Assignment, library domain.Library, jobContext *pipeline.JobContext) error {
 	if err := r.complete(ctx, jobContext); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return r.attemptTaken(jobContext.Job, jobContext.Attempt)
+		}
 		return err
 	}
+	// An earlier attempt may have staged at another destination, under a
+	// flow edited since. Nothing will overwrite that part file now.
+	r.recordCleanupFailure(ctx, jobContext, r.reclaimStagedParts(ctx, jobContext, nil, jobContext.FinalPath))
 	slog.Info("worker job completed", "worker", assignment.WorkerID, "job", assignment.Job.Label(), "attempt", jobContext.Attempt.Number, "library", string(library.Name), "final_path", jobContext.FinalPath)
 	return nil
 }
@@ -524,12 +556,26 @@ func jobInputSize(job *pipeline.JobContext) int64 {
 	return statFileSize(job.InputPath)
 }
 
-func jobOutputSize(job *pipeline.JobContext) int64 {
+// jobOutputSize is the size of the published file. A handed-off file may be
+// gone already, taken by an importer before the job completed; its size then
+// comes from the validation, or from the artifact the publish journal
+// recorded.
+func (r Runner) jobOutputSize(ctx context.Context, job *pipeline.JobContext) int64 {
 	path := strings.TrimSpace(job.FinalPath)
 	if path == "" {
 		path = strings.TrimSpace(job.OutputPath)
 	}
-	return statFileSize(path)
+	if size := statFileSize(path); size > 0 {
+		return size
+	}
+	if job.Validation != nil && job.Validation.OutputSizeBytes > 0 {
+		return job.Validation.OutputSizeBytes
+	}
+	op, found, err := r.Store.GetPublishOperation(ctx, job.Job.ID)
+	if err == nil && found && op.ArtifactIdentity.SizeBytes > 0 {
+		return op.ArtifactIdentity.SizeBytes
+	}
+	return 0
 }
 
 func statFileSize(path string) int64 {
@@ -544,16 +590,19 @@ func statFileSize(path string) int64 {
 }
 
 func (r Runner) complete(ctx context.Context, job *pipeline.JobContext) error {
-	now := r.now()
-	if _, err := r.Store.TransitionJob(ctx, job.Job.ID, domain.JobStateValidating, now, ""); err != nil {
+	// Every step is fenced by the lease, and the completion by the running
+	// attempt: once recovery released the lease, the job's outcome is no
+	// longer this attempt's to record (ErrNotFound).
+	worker := job.Attempt.WorkerID
+	if _, err := r.Store.TransitionLeasedJob(ctx, job.Job.ID, worker, domain.JobStateValidating, r.now(), ""); err != nil {
 		return fmt.Errorf("transition job to validating: %w", err)
 	}
-	if _, err := r.Store.TransitionJob(ctx, job.Job.ID, domain.JobStateReplacing, r.now(), ""); err != nil {
+	if _, err := r.Store.TransitionLeasedJob(ctx, job.Job.ID, worker, domain.JobStateReplacing, r.now(), ""); err != nil {
 		return fmt.Errorf("transition job to replacing: %w", err)
 	}
 	if _, err := r.Store.CompleteJobOccurrence(ctx, store.CompleteJobOccurrenceInput{
 		JobID: job.Job.ID, AttemptID: job.Attempt.ID,
-		InputSizeBytes: jobInputSize(job), OutputSizeBytes: jobOutputSize(job),
+		InputSizeBytes: jobInputSize(job), OutputSizeBytes: r.jobOutputSize(ctx, job),
 		// From the committed publish operation, never from the library: see
 		// pipeline.JobContext.SourceMediaRemoved.
 		SourceMediaRemoved:    job.SourceMediaRemoved,
@@ -608,12 +657,19 @@ func jobCancellationCause(ctx context.Context, cause error) error {
 // the cancellation so the terminal state is always persisted.
 func (r Runner) cancel(ctx context.Context, job domain.Job, attempt domain.Attempt, cause error) error {
 	message := cause.Error()
-	if _, err := r.Store.FinishAttempt(ctx, attempt.ID, domain.AttemptStateCanceled, message, r.now()); err != nil && !errors.Is(err, store.ErrNotFound) {
-		return fmt.Errorf("finish canceled attempt: %w", err)
+	// The store records an operator cancel itself, attempt and job in one
+	// transaction, so the attempt is normally no longer running here. Only a
+	// running attempt still owes the cancel.
+	if _, err := r.Store.FinishAttempt(ctx, attempt.ID, domain.AttemptStateCanceled, message, r.now()); err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			return fmt.Errorf("finish canceled attempt: %w", err)
+		}
+		slog.Warn("worker job canceled", "worker", attempt.WorkerID, "job", job.Label(), "attempt", attempt.Number, "library", string(job.LibraryName), "reason", message)
+		return r.attemptTaken(job, attempt)
 	}
-	if _, err := r.Store.TransitionJob(ctx, job.ID, domain.JobStateCanceled, r.now(), message); err != nil {
+	if _, err := r.Store.TransitionLeasedJob(ctx, job.ID, attempt.WorkerID, domain.JobStateCanceled, r.now(), message); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return jobDeleted(job, attempt)
+			return r.attemptTaken(job, attempt)
 		}
 		return fmt.Errorf("transition job to canceled: %w", err)
 	}
@@ -638,21 +694,26 @@ func (r Runner) fail(ctx context.Context, job domain.Job, attempt domain.Attempt
 	// job keeps a lease nobody owns until stale-job recovery expires it.
 	ctx = context.WithoutCancel(ctx)
 	message := cause.Error()
-	// A cancel that raced this attempt already finished it, so a missing running
-	// attempt is the store having recorded the outcome first, not an error.
-	if _, err := r.Store.FinishAttempt(ctx, attempt.ID, domain.AttemptStateFailed, message, r.now()); err != nil && !errors.Is(err, store.ErrNotFound) {
+	// A missing running attempt is the store having recorded the outcome
+	// first: an operator cancel, stale-lease recovery, or a deleted library.
+	// The job may already belong to another attempt, so nothing more is
+	// recorded.
+	if _, err := r.Store.FinishAttempt(ctx, attempt.ID, domain.AttemptStateFailed, message, r.now()); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return r.attemptTaken(job, attempt)
+		}
 		return fmt.Errorf("finish failed attempt: %w", err)
 	}
-	if _, err := r.Store.GetJob(ctx, job.ID); errors.Is(err, store.ErrNotFound) {
-		return jobDeleted(job, attempt)
+	// A publish in flight keeps the job recoverable, whatever its attempt
+	// count and whether its input is still there: the input disappearing is
+	// what a replace or a move in flight does, and only the job's next
+	// attempt can finish the journal or move it to conflict.
+	inFlight := r.publishInFlight(ctx, job.ID, cause)
+	transition := func(to domain.JobState) error {
+		_, err := r.Store.TransitionLeasedJob(ctx, job.ID, attempt.WorkerID, to, r.now(), message)
+		return err
 	}
-	if errors.Is(cause, ErrInputOccurrenceChanged) {
-		slog.Warn("worker input occurrence changed; job skipped", "worker", attempt.WorkerID, "job", job.Label(), "attempt", attempt.Number, "library", string(job.LibraryName), "error", cause)
-		if _, err := r.Store.TransitionJob(ctx, job.ID, domain.JobStateSkipped, r.now(), message); err != nil {
-			return fmt.Errorf("transition changed occurrence job to skipped: %w", err)
-		}
-		return cause
-	}
+	var to domain.JobState
 	maxAttempts := r.MaxAttempts
 	if maxAttempts <= 0 {
 		maxAttempts = cfg.Daemon.MaxAttempts
@@ -660,21 +721,61 @@ func (r Runner) fail(ctx context.Context, job domain.Job, attempt domain.Attempt
 	if maxAttempts <= 0 {
 		maxAttempts = config.DefaultMaxAttempts
 	}
-	if attempt.Number >= maxAttempts {
+	switch {
+	case errors.Is(cause, ErrInputOccurrenceChanged) && !inFlight:
+		slog.Warn("worker input occurrence changed; job skipped", "worker", attempt.WorkerID, "job", job.Label(), "attempt", attempt.Number, "library", string(job.LibraryName), "error", cause)
+		to = domain.JobStateSkipped
+	case attempt.Number >= maxAttempts && !inFlight:
 		slog.Error("worker attempt failed; job failed", "worker", attempt.WorkerID, "job", job.Label(), "attempt", attempt.Number, "library", string(job.LibraryName), "max_attempts", maxAttempts, "error", cause)
-		if _, err := r.Store.TransitionJob(ctx, job.ID, domain.JobStateFailed, r.now(), message); err != nil {
-			return fmt.Errorf("transition job to failed: %w", err)
+		to = domain.JobStateFailed
+	default:
+		slog.Warn("worker attempt failed; job will retry", "worker", attempt.WorkerID, "job", job.Label(), "attempt", attempt.Number, "library", string(job.LibraryName), "max_attempts", maxAttempts, "publish_in_flight", inFlight, "error", cause)
+		to = domain.JobStateRetrying
+	}
+	if err := transition(to); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return r.attemptTaken(job, attempt)
 		}
-		return cause
+		return fmt.Errorf("transition job to %s: %w", to, err)
 	}
-	slog.Warn("worker attempt failed; job will retry", "worker", attempt.WorkerID, "job", job.Label(), "attempt", attempt.Number, "library", string(job.LibraryName), "max_attempts", maxAttempts, "error", cause)
-	if _, err := r.Store.TransitionJob(ctx, job.ID, domain.JobStateRetrying, r.now(), message); err != nil {
-		return fmt.Errorf("transition job to retrying: %w", err)
-	}
-	if _, err := r.Store.TransitionJob(ctx, job.ID, domain.JobStatePending, r.now(), message); err != nil {
-		return fmt.Errorf("transition job to pending: %w", err)
+	if to == domain.JobStateRetrying {
+		if err := transition(domain.JobStatePending); err != nil {
+			return fmt.Errorf("transition job to pending: %w", err)
+		}
 	}
 	return cause
+}
+
+// publishInFlight reports whether the job's publish stopped part-way: the
+// journal exists and is neither committed nor in conflict. A conflict has
+// stopped for good and waits for the operator, so it may fail like any other
+// error. When the journal cannot be read, the cause decides, and a pending
+// publish counts as in flight: keeping a job recoverable is the safe side.
+func (r Runner) publishInFlight(ctx context.Context, jobID domain.JobID, cause error) bool {
+	op, found, err := r.Store.GetPublishOperation(ctx, jobID)
+	if err != nil {
+		return errors.Is(cause, replacepkg.ErrPublishPending) && !errors.Is(cause, replacepkg.ErrPublishConflict)
+	}
+	return found && op.Stage != replacepkg.PublishStageCommitted && op.Stage != replacepkg.PublishStageConflict
+}
+
+// attemptTaken ends an attempt whose outcome is no longer its to record: its
+// job row is gone, or the attempt is no longer running and the job no longer
+// leased to its worker, because an operator canceled it or stale-lease
+// recovery released it. Whatever the store holds now is newer than this
+// attempt and is left alone.
+func (r Runner) attemptTaken(job domain.Job, attempt domain.Attempt) error {
+	if _, err := r.Store.GetJob(context.Background(), job.ID); errors.Is(err, store.ErrNotFound) {
+		return jobDeleted(job, attempt)
+	}
+	slog.Info("worker attempt ended after its job was taken from it", "worker", attempt.WorkerID, "job", job.Label(), "attempt", attempt.Number, "library", string(job.LibraryName))
+	return nil
+}
+
+// leaseLost reports whether the attempt stopped because its lease is gone.
+func leaseLost(ctx context.Context) bool {
+	cause := context.Cause(ctx)
+	return errors.Is(cause, errLeaseLost) || errors.Is(cause, scheduler.ErrLeaseRecovered)
 }
 
 // jobDeleted ends an attempt whose job row is gone: an operator deleted the
@@ -696,9 +797,55 @@ func (r Runner) cleanupFailedStaging(ctx context.Context, job *pipeline.JobConte
 		err := staging.Manager{Root: staging.Root(r.tempDir(cfg))}.Cleanup(job)
 		errs = append(errs, err)
 	}
-	// The artifact lives on the destination filesystem, not in scratch.
-	errs = append(errs, replacepkg.CleanupPartFiles(job.Profile.Publish, job.DestinationPath, replacepkg.PartJobLabel(job.Job.ID)))
+	// The artifact lives on the destination filesystem, not in scratch. An
+	// earlier attempt may have staged at another destination, so every
+	// attempt's is reclaimed, together with this one's.
+	current := []replacepkg.StagedDestination{{Publish: job.Profile.Publish, Path: job.DestinationPath}}
+	errs = append(errs, r.reclaimStagedParts(ctx, job, current, ""))
 	r.recordCleanupFailure(ctx, job, errors.Join(errs...))
+}
+
+// reclaimStagedParts removes the job's part files at every destination its
+// attempts staged at (replace.StagedDestinations) and at extra, except at the
+// destination except names. Where an attempt staged follows from what it
+// recorded, its library snapshot and the profile its flow resolved, not from
+// this attempt: a flow edited since says nothing about where an earlier
+// attempt put its part.
+//
+// Nothing is removed while the job owns a publish journal that is not
+// committed: the journal's artifact is one of these part files, and only the
+// job's recovery may resolve it.
+func (r Runner) reclaimStagedParts(ctx context.Context, job *pipeline.JobContext, extra []replacepkg.StagedDestination, except string) error {
+	op, found, err := r.Store.GetPublishOperation(ctx, job.Job.ID)
+	if err != nil {
+		return fmt.Errorf("check publish journal before part cleanup: %w", err)
+	}
+	if found && op.Stage != replacepkg.PublishStageCommitted {
+		return nil
+	}
+	attempts, err := r.Store.ListAttemptsForJob(ctx, job.Job.ID)
+	errs := []error{err}
+	destinations, err := replacepkg.StagedDestinations(job.Job, job.Source, job.Asset, attempts)
+	errs = append(errs, err)
+	destinations = append(destinations, extra...)
+	label := replacepkg.PartJobLabel(job.Job.ID)
+	except = strings.TrimSpace(except)
+	seen := make(map[string]struct{}, len(destinations))
+	for _, destination := range destinations {
+		if strings.TrimSpace(destination.Path) == "" {
+			continue
+		}
+		if except != "" && filepath.Clean(destination.Path) == filepath.Clean(except) {
+			continue
+		}
+		part := replacepkg.ArtifactPath(destination.Publish, destination.Path, label)
+		if _, ok := seen[part]; ok {
+			continue
+		}
+		seen[part] = struct{}{}
+		errs = append(errs, replacepkg.CleanupPartFiles(destination.Publish, destination.Path, label))
+	}
+	return errors.Join(errs...)
 }
 
 // recordCleanupFailure notes on the attempt what a cleanup could not remove.
@@ -723,7 +870,10 @@ func (r Runner) tempDir(cfg config.Config) string {
 	return tempDir
 }
 
-func (r Runner) startHeartbeat(ctx context.Context, jobID domain.JobID, workerID string, cfg config.Config) func() {
+// startHeartbeat renews the lease until the returned function is called. When
+// the store no longer has the lease for workerID, lost is called once and the
+// heartbeat stops: the attempt must stop with it.
+func (r Runner) startHeartbeat(ctx context.Context, jobID domain.JobID, workerID string, cfg config.Config, lost func()) func() {
 	leaseDuration := r.LeaseDuration
 	if leaseDuration <= 0 {
 		leaseDuration = cfg.LeaseDuration()
@@ -747,7 +897,17 @@ func (r Runner) startHeartbeat(ctx context.Context, jobID domain.JobID, workerID
 				return
 			case <-ticker.C:
 				now := r.now()
-				_, _ = r.Store.HeartbeatJob(heartbeatCtx, jobID, workerID, now.Add(leaseDuration), now) //nolint:errcheck // next heartbeat or stale recovery handles transient heartbeat failure
+				_, err := r.Store.HeartbeatJob(heartbeatCtx, jobID, workerID, now.Add(leaseDuration), now)
+				if errors.Is(err, store.ErrNotFound) {
+					slog.Warn("worker lost its lease; stopping the attempt", "worker", workerID, "job", jobID)
+					if lost != nil {
+						lost()
+					}
+					return
+				}
+				// Any other error is transient: the next heartbeat tries
+				// again, and stale-lease recovery covers a store that stays
+				// unreachable.
 			}
 		}
 	})
