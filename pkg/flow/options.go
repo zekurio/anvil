@@ -259,8 +259,8 @@ func decodeValue(field Field, value any) (any, string) {
 			return nil, "Must be a list of library names."
 		}
 		for _, name := range list {
-			if !config.ValidLibraryName(name) {
-				return nil, fmt.Sprintf("%q is not a library name. A name has 1 to 64 characters out of a-z, 0-9, \"-\", and \"_\".", name)
+			if problem := config.LibraryNameProblem(name); problem != "" {
+				return nil, fmt.Sprintf("%q is not a library name: %s.", name, problem)
 			}
 		}
 		slices.Sort(list)

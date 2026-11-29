@@ -100,6 +100,15 @@ func (r Runner) Run(ctx context.Context, assignment scheduler.Assignment) error 
 	// halfway through this one.
 	cfg := r.ConfigProvider()
 	library, resolveErr := cfg.ResolveLibrary(assignment.Job.LibraryName)
+	if resolveErr != nil {
+		// If the library was renamed between the lease and here, the job row
+		// already carries its new name. Reload once before giving up.
+		if fresh, err := r.Store.GetJob(ctx, assignment.Job.ID); err == nil && fresh.LibraryName != assignment.Job.LibraryName {
+			assignment.Job.LibraryName = fresh.LibraryName
+			cfg = r.ConfigProvider()
+			library, resolveErr = cfg.ResolveLibrary(assignment.Job.LibraryName)
+		}
+	}
 	var resolvedLibrary, resolvedFlow []byte
 	var flowSnapshot domain.FlowSnapshot
 	var flowFingerprint string

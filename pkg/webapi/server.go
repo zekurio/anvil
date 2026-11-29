@@ -40,9 +40,10 @@ type Store interface {
 
 	ListLibraries(context.Context) ([]store.Library, error)
 	GetLibrary(context.Context, string) (store.Library, error)
+	GetLibraryByID(context.Context, int64) (store.Library, error)
 	CreateLibrary(context.Context, config.LibraryConfig, time.Time) (store.Library, error)
-	UpdateLibrary(context.Context, config.LibraryConfig, time.Time) (store.Library, error)
-	DeleteLibrary(ctx context.Context, name string, inFlight func() []domain.JobID) ([]store.DeletedJob, error)
+	UpdateLibrary(context.Context, int64, config.LibraryConfig, time.Time) (store.Library, error)
+	DeleteLibrary(ctx context.Context, id int64, inFlight func() []domain.JobID) ([]store.DeletedJob, error)
 	LibraryOverviews(context.Context) (map[string]store.LibraryOverview, error)
 	ListLibraryFiles(context.Context, store.LibraryFileFilter) ([]store.LibraryFile, int64, error)
 
@@ -203,12 +204,12 @@ func (s *Server) Handler() http.Handler {
 
 	route("GET /api/v1/libraries", s.listLibraries)
 	route("POST /api/v1/libraries", s.createLibrary)
-	route("GET /api/v1/libraries/{name}", s.getLibrary)
-	route("PUT /api/v1/libraries/{name}", s.updateLibrary)
-	route("DELETE /api/v1/libraries/{name}", s.deleteLibrary)
-	route("POST /api/v1/libraries/{name}/scan", s.scanLibrary)
-	route("GET /api/v1/libraries/{name}/files", s.listFiles)
-	route("POST /api/v1/libraries/{name}/requeue", s.requeueFiles)
+	route("GET /api/v1/libraries/{id}", s.getLibrary)
+	route("PUT /api/v1/libraries/{id}", s.updateLibrary)
+	route("DELETE /api/v1/libraries/{id}", s.deleteLibrary)
+	route("POST /api/v1/libraries/{id}/scan", s.scanLibrary)
+	route("GET /api/v1/libraries/{id}/files", s.listFiles)
+	route("POST /api/v1/libraries/{id}/requeue", s.requeueFiles)
 
 	route("GET /api/v1/jobs", s.listJobs)
 	route("GET /api/v1/jobs/{id}", s.getJob)

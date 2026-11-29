@@ -67,12 +67,12 @@ export const api = {
   libraries: {
     list: () => request<LibraryList>("GET", "/libraries"),
     create: (library: LibraryWrite) => request<Library>("POST", "/libraries", { body: library }),
-    get: (name: string) => request<Library>("GET", `/libraries/${seg(name)}`),
-    update: (name: string, library: LibraryWrite) => request<Library>("PUT", `/libraries/${seg(name)}`, { body: library }),
-    remove: (name: string) => request<void>("DELETE", `/libraries/${seg(name)}`),
-    scan: (name: string) => request<ScanResult>("POST", `/libraries/${seg(name)}/scan`),
-    files: (name: string, query: FileQuery = {}) => request<FileList>("GET", `/libraries/${seg(name)}/files`, { query }),
-    requeue: (name: string, paths: string[]) => request<JobActionResult>("POST", `/libraries/${seg(name)}/requeue`, { body: { paths } }),
+    get: (id: number) => request<Library>("GET", `/libraries/${id}`),
+    update: (id: number, library: LibraryWrite) => request<Library>("PUT", `/libraries/${id}`, { body: library }),
+    remove: (id: number) => request<void>("DELETE", `/libraries/${id}`),
+    scan: (id: number) => request<ScanResult>("POST", `/libraries/${id}/scan`),
+    files: (id: number, query: FileQuery = {}) => request<FileList>("GET", `/libraries/${id}/files`, { query }),
+    requeue: (id: number, paths: string[]) => request<JobActionResult>("POST", `/libraries/${id}/requeue`, { body: { paths } }),
   },
 
   jobs: {

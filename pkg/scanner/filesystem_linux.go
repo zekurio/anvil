@@ -493,7 +493,10 @@ func (w *inotifyFilesystemWatcher) reconcile(ctx context.Context, cfg config.Con
 // order.
 func configuredFilesystemLibraries(cfg config.Config) ([]string, map[domain.LibraryName]filesystemLibrary) {
 	names := make([]string, 0, len(cfg.Libraries))
-	for name := range cfg.Libraries {
+	for name, library := range cfg.Libraries {
+		if library.Disabled {
+			continue
+		}
 		names = append(names, name)
 	}
 	sort.Strings(names)

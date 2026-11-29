@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const currentSchemaVersion = 10
+const currentSchemaVersion = 11
 
 // minUpgradableSchemaVersion is the oldest schema version schemaMigrations can
 // still upgrade in place. Anything older predates the migration chain and is
@@ -22,11 +22,12 @@ const minUpgradableSchemaVersion = 5
 // reads, so preflight fails with ErrIncompatibleSchema instead of a raw SQL
 // error from deep inside a query.
 //
-// It is 10 because preflight reads jobs through the same queries as the
-// daemon, and version 10 gave jobs the forced and video_result columns.
-// Version 8 added the libraries table preflight plans against, and version 9
-// took its kind column out. Starting the daemon once migrates the database.
-const minReadOnlySchemaVersion = 10
+// It is 11 because preflight reads libraries through ListLibraries, and
+// version 11 gave libraries its id primary key and disabled column.
+// Version 10 gave jobs the forced and video_result columns, version 8 added
+// the libraries table, and version 9 took its kind column out. Starting the
+// daemon once migrates the database.
+const minReadOnlySchemaVersion = 11
 
 const currentSchema = `
 CREATE TABLE schema_migrations (
@@ -60,11 +61,13 @@ CREATE TABLE arrs (
 );
 
 CREATE TABLE libraries (
-	name TEXT PRIMARY KEY,
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	name TEXT NOT NULL UNIQUE COLLATE NOCASE,
 	path TEXT NOT NULL,
 	flow_id INTEGER NOT NULL REFERENCES flows(id) ON DELETE RESTRICT,
 	arr_name TEXT REFERENCES arrs(name) ON DELETE RESTRICT,
 	paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+	disabled INTEGER NOT NULL DEFAULT 0 CHECK (disabled IN (0, 1)),
 	settings_json BLOB NOT NULL,
 	created_at TEXT NOT NULL,
 	updated_at TEXT NOT NULL
@@ -287,6 +290,7 @@ var schemaMigrations = []schemaMigration{
 	{version: 8, apply: upgradeToVersion8},
 	{version: 9, apply: dropLibraryKind},
 	{version: 10, apply: recognizeProcessedFiles},
+	{version: 11, apply: addLibraryIDAndDisabled},
 }
 
 func (s *SQLiteStore) migrate(ctx context.Context) error {
@@ -818,6 +822,43 @@ UPDATE libraries SET settings_json = json_remove(CAST(settings_json AS TEXT), '$
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			return fmt.Errorf("add published outputs and job flags: %w", err)
+		}
+	}
+	return nil
+}
+
+// addLibraryIDAndDisabled is version 11. Libraries gain a surrogate integer
+// primary key so they can carry free-form names and be renamed without
+// changing their identity in URLs or API routes, and a disabled flag that
+// turns off watching, scanning, and processing altogether.
+func addLibraryIDAndDisabled(ctx context.Context, tx *sql.Tx) error {
+	statements := []string{`
+CREATE TABLE libraries_migration_11 (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+	path TEXT NOT NULL,
+	flow_id INTEGER NOT NULL REFERENCES flows(id) ON DELETE RESTRICT,
+	arr_name TEXT REFERENCES arrs(name) ON DELETE RESTRICT,
+	paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+	disabled INTEGER NOT NULL DEFAULT 0 CHECK (disabled IN (0, 1)),
+	settings_json BLOB NOT NULL,
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+)`, `
+INSERT INTO libraries_migration_11 (
+	name, path, flow_id, arr_name, paused, disabled, settings_json, created_at, updated_at
+)
+SELECT name, path, flow_id, arr_name, paused, 0, settings_json, created_at, updated_at
+FROM libraries
+ORDER BY created_at ASC, name ASC`, `
+DROP TABLE libraries`, `
+ALTER TABLE libraries_migration_11 RENAME TO libraries`, `
+CREATE INDEX libraries_flow_idx ON libraries(flow_id)`, `
+CREATE INDEX libraries_arr_idx ON libraries(arr_name) WHERE arr_name IS NOT NULL`,
+	}
+	for _, statement := range statements {
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
+			return fmt.Errorf("add library id and disabled column: %w", err)
 		}
 	}
 	return nil

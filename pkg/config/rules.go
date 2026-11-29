@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/bmatcuk/doublestar/v4"
 )
@@ -164,14 +166,35 @@ func GlobProblem(pattern string) string {
 	return ""
 }
 
-// libraryNamePattern is what a library may be called. The name keys the
-// library in the store, URLs, job slugs, log lines, and the flow's library
-// condition, so it stays plain, and a library cannot be renamed.
-var libraryNamePattern = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`)
+// MaxLibraryNameLength keeps a library name short enough to show in lists,
+// tables, and logs.
+const MaxLibraryNameLength = 80
+
+// LibraryNameProblem explains why name cannot be a library's name, or returns
+// "" when it is valid. Callers trim surrounding whitespace before storing; a
+// name with leading or trailing spaces is still rejected here so every
+// boundary agrees on what a stored name looks like.
+func LibraryNameProblem(name string) string {
+	trimmed := strings.TrimSpace(name)
+	switch {
+	case trimmed == "":
+		return "a library needs a name"
+	case trimmed != name:
+		return "library name must not start or end with whitespace"
+	case utf8.RuneCountInString(name) > MaxLibraryNameLength:
+		return fmt.Sprintf("a library name can have at most %d characters", MaxLibraryNameLength)
+	}
+	for _, r := range name {
+		if unicode.IsControl(r) {
+			return "library name must not contain control characters"
+		}
+	}
+	return ""
+}
 
 // ValidLibraryName reports whether a library may be called name.
 func ValidLibraryName(name string) bool {
-	return libraryNamePattern.MatchString(name)
+	return LibraryNameProblem(name) == ""
 }
 
 // compileRule returns the part of the rule at fault and a message when the

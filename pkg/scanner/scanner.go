@@ -97,11 +97,17 @@ type CandidatePlan struct {
 	Enqueueable bool
 }
 
+// ErrLibraryDisabled reports a direct scan of a disabled library.
+var ErrLibraryDisabled = errors.New("library is disabled")
+
 func (s Scanner) Scan(ctx context.Context, cfg config.Config) (ScanResult, error) {
 	var result ScanResult
 	for name, library := range cfg.Libraries {
 		if library.Name == "" {
 			library.Name = name
+		}
+		if library.Disabled {
+			continue
 		}
 		libraryResult, err := s.ScanLibrary(ctx, library)
 		if err != nil {
@@ -119,6 +125,9 @@ func (s Scanner) Scan(ctx context.Context, cfg config.Config) (ScanResult, error
 }
 
 func (s Scanner) ScanLibrary(ctx context.Context, library config.LibraryConfig) (ScanResult, error) {
+	if library.Disabled {
+		return ScanResult{}, fmt.Errorf("library %q: %w", library.Name, ErrLibraryDisabled)
+	}
 	root := strings.TrimSpace(library.Path)
 	if root == "" {
 		return ScanResult{}, fmt.Errorf("library path is required")

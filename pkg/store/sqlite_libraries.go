@@ -11,6 +11,7 @@ import (
 
 	"github.com/zekurio/anvil/pkg/config"
 	"github.com/zekurio/anvil/pkg/domain"
+	"github.com/zekurio/anvil/pkg/flow"
 	replacepkg "github.com/zekurio/anvil/pkg/replace"
 )
 
@@ -36,7 +37,7 @@ type librarySettings struct {
 	IgnorableGlobs   []string      `json:"ignorable_globs"`
 }
 
-const libraryColumns = `name, path, flow_id, arr_name, paused, settings_json, created_at, updated_at`
+const libraryColumns = `id, name, path, flow_id, arr_name, paused, disabled, settings_json, created_at, updated_at`
 
 func (s *SQLiteStore) ListLibraries(ctx context.Context) ([]Library, error) {
 	return listLibraries(ctx, s.db)
@@ -44,7 +45,7 @@ func (s *SQLiteStore) ListLibraries(ctx context.Context) ([]Library, error) {
 
 // listLibraries reads every library through a *sql.DB or a *sql.Tx.
 func listLibraries(ctx context.Context, q rowsQuerier) (libraries []Library, err error) {
-	rows, err := q.QueryContext(ctx, `SELECT `+libraryColumns+` FROM libraries ORDER BY name`)
+	rows, err := q.QueryContext(ctx, `SELECT `+libraryColumns+` FROM libraries ORDER BY name COLLATE NOCASE, id`)
 	if err != nil {
 		return nil, fmt.Errorf("list libraries: %w", err)
 	}
@@ -71,6 +72,25 @@ func getLibrary(ctx context.Context, q rowQuerier, name string) (Library, error)
 	return scanLibrary(q.QueryRowContext(ctx, `SELECT `+libraryColumns+` FROM libraries WHERE name = ?`, name))
 }
 
+func (s *SQLiteStore) GetLibraryByID(ctx context.Context, id int64) (Library, error) {
+	return getLibraryByID(ctx, s.db, id)
+}
+
+func getLibraryByID(ctx context.Context, q rowQuerier, id int64) (Library, error) {
+	return scanLibrary(q.QueryRowContext(ctx, `SELECT `+libraryColumns+` FROM libraries WHERE id = ?`, id))
+}
+
+func libraryNameFreeTx(ctx context.Context, tx *sql.Tx, name string, exceptID int64) error {
+	var taken int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM libraries WHERE name = ? AND id != ?`, name, exceptID).Scan(&taken); err != nil {
+		return fmt.Errorf("check library name: %w", err)
+	}
+	if taken > 0 {
+		return fmt.Errorf("%w: a library named %q already exists", ErrNameTaken, name)
+	}
+	return nil
+}
+
 func (s *SQLiteStore) CreateLibrary(ctx context.Context, library config.LibraryConfig, now time.Time) (Library, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -92,9 +112,8 @@ func createLibraryTx(ctx context.Context, tx *sql.Tx, library config.LibraryConf
 	if name == "" {
 		return Library{}, errors.New("library name is required")
 	}
-	if _, err := getLibrary(ctx, tx, name); err == nil {
-		return Library{}, fmt.Errorf("%w: a library named %q already exists", ErrNameTaken, name)
-	} else if !errors.Is(err, ErrNotFound) {
+	library.Name = name
+	if err := libraryNameFreeTx(ctx, tx, name, 0); err != nil {
 		return Library{}, err
 	}
 	if err := libraryReferencesExistTx(ctx, tx, library); err != nil {
@@ -104,18 +123,30 @@ func createLibraryTx(ctx context.Context, tx *sql.Tx, library config.LibraryConf
 	if err != nil {
 		return Library{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `
-INSERT INTO libraries (name, path, flow_id, arr_name, paused, settings_json, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-`, name, library.Path, library.FlowID, nullableName(library.Arr), library.Paused, settings, encodeTime(now), encodeTime(now)); err != nil {
+	result, err := tx.ExecContext(ctx, `
+INSERT INTO libraries (name, path, flow_id, arr_name, paused, disabled, settings_json, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+`, name, library.Path, library.FlowID, nullableName(library.Arr), library.Paused, library.Disabled, settings, encodeTime(now), encodeTime(now))
+	if err != nil {
 		return Library{}, fmt.Errorf("create library %q: %w", name, err)
 	}
-	return getLibrary(ctx, tx, name)
+	id, err := result.LastInsertId()
+	if err != nil {
+		return Library{}, fmt.Errorf("library id: %w", err)
+	}
+	return getLibraryByID(ctx, tx, id)
 }
 
-// UpdateLibrary replaces a library's settings. The name is its identity and
-// does not change.
-func (s *SQLiteStore) UpdateLibrary(ctx context.Context, library config.LibraryConfig, now time.Time) (Library, error) {
+// UpdateLibrary replaces a library's settings, including its name. Renaming
+// carries every table row that stores the library's name and rewrites any
+// check.library flow node that references it, all in the same transaction.
+func (s *SQLiteStore) UpdateLibrary(ctx context.Context, id int64, library config.LibraryConfig, now time.Time) (Library, error) {
+	now = defaultNow(now)
+	name := strings.TrimSpace(library.Name)
+	if name == "" {
+		return Library{}, errors.New("library name is required")
+	}
+	library.Name = name
 	settings, err := encodeLibrarySettings(library)
 	if err != nil {
 		return Library{}, err
@@ -125,8 +156,11 @@ func (s *SQLiteStore) UpdateLibrary(ctx context.Context, library config.LibraryC
 		return Library{}, fmt.Errorf("begin library update: %w", err)
 	}
 	defer rollback(tx)
-	current, err := getLibrary(ctx, tx, library.Name)
+	current, err := getLibraryByID(ctx, tx, id)
 	if err != nil {
+		return Library{}, err
+	}
+	if err := libraryNameFreeTx(ctx, tx, name, id); err != nil {
 		return Library{}, err
 	}
 	if err := libraryReferencesExistTx(ctx, tx, library); err != nil {
@@ -134,10 +168,15 @@ func (s *SQLiteStore) UpdateLibrary(ctx context.Context, library config.LibraryC
 	}
 	if _, err := tx.ExecContext(ctx, `
 UPDATE libraries
-SET path = ?, flow_id = ?, arr_name = ?, paused = ?, settings_json = ?, updated_at = ?
-WHERE name = ?
-`, library.Path, library.FlowID, nullableName(library.Arr), library.Paused, settings, encodeTime(defaultNow(now)), library.Name); err != nil {
-		return Library{}, fmt.Errorf("update library %q: %w", library.Name, err)
+SET name = ?, path = ?, flow_id = ?, arr_name = ?, paused = ?, disabled = ?, settings_json = ?, updated_at = ?
+WHERE id = ?
+`, name, library.Path, library.FlowID, nullableName(library.Arr), library.Paused, library.Disabled, settings, encodeTime(now), id); err != nil {
+		return Library{}, fmt.Errorf("update library %d: %w", id, err)
+	}
+	if current.Name != name {
+		if err := renameLibraryReferencesTx(ctx, tx, current.Name, name, now); err != nil {
+			return Library{}, err
+		}
 	}
 	// A job carries the priority its library had when the scan enqueued it,
 	// and the scheduler leases by that column. Without this a new priority
@@ -146,11 +185,11 @@ WHERE name = ?
 	// so that one retried later runs at the library's priority. updated_at is
 	// left alone: nothing happened to the job.
 	if current.Priority != library.Priority {
-		if _, err := tx.ExecContext(ctx, `UPDATE jobs SET priority = ? WHERE library_name = ? AND priority != ?`, library.Priority, library.Name, library.Priority); err != nil {
-			return Library{}, fmt.Errorf("update job priority of library %q: %w", library.Name, err)
+		if _, err := tx.ExecContext(ctx, `UPDATE jobs SET priority = ? WHERE library_name = ? AND priority != ?`, library.Priority, name, library.Priority); err != nil {
+			return Library{}, fmt.Errorf("update job priority of library %q: %w", name, err)
 		}
 	}
-	updated, err := getLibrary(ctx, tx, library.Name)
+	updated, err := getLibraryByID(ctx, tx, id)
 	if err != nil {
 		return Library{}, err
 	}
@@ -158,6 +197,57 @@ WHERE name = ?
 		return Library{}, fmt.Errorf("commit library update: %w", err)
 	}
 	return updated, nil
+}
+
+// renameLibraryReferencesTx moves every table that stores library_name and
+// every check.library flow node from oldName to newName in one transaction.
+func renameLibraryReferencesTx(ctx context.Context, tx *sql.Tx, oldName, newName string, now time.Time) error {
+	for _, statement := range []string{
+		`UPDATE jobs SET library_name = ? WHERE library_name = ?`,
+		`UPDATE media_sources SET library_name = ? WHERE library_name = ?`,
+		`UPDATE library_scans SET library_name = ? WHERE library_name = ?`,
+		`UPDATE source_scans SET library_name = ? WHERE library_name = ?`,
+		`UPDATE published_outputs SET library_name = ? WHERE library_name = ?`,
+	} {
+		if _, err := tx.ExecContext(ctx, statement, newName, oldName); err != nil {
+			return fmt.Errorf("rename library %q to %q: %w", oldName, newName, err)
+		}
+	}
+	type flowUpdate struct {
+		id    int64
+		graph []byte
+	}
+	var updates []flowUpdate
+	rows, err := tx.QueryContext(ctx, `SELECT `+flowColumns+` FROM flows`)
+	if err != nil {
+		return fmt.Errorf("list flows for library rename: %w", err)
+	}
+	for rows.Next() {
+		item, err := scanFlow(rows)
+		if err != nil {
+			return errors.Join(err, rows.Close())
+		}
+		renamed, changed := flow.RenameLibrary(item.Graph, oldName, newName)
+		if !changed {
+			continue
+		}
+		encoded, err := encodeGraph(renamed)
+		if err != nil {
+			return errors.Join(err, rows.Close())
+		}
+		updates = append(updates, flowUpdate{id: item.ID, graph: encoded})
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return fmt.Errorf("iterate flows for library rename: %w", err)
+	}
+	for _, update := range updates {
+		if _, err := tx.ExecContext(ctx, `
+UPDATE flows SET graph_json = ?, revision = revision + 1, updated_at = ? WHERE id = ?
+`, update.graph, encodeTime(now), update.id); err != nil {
+			return fmt.Errorf("update flow %d for library rename: %w", update.id, err)
+		}
+	}
+	return nil
 }
 
 // DeletedJob is a job that went away, with its library or because a requeue
@@ -254,15 +344,17 @@ func (e *LibraryBusyError) Unwrap() error {
 // its attempt before it asks the store to start it, so one that is not
 // registered by then cannot start one of these jobs any more. A nil inFlight
 // leaves the rows to speak alone.
-func (s *SQLiteStore) DeleteLibrary(ctx context.Context, name string, inFlight func() []domain.JobID) ([]DeletedJob, error) {
+func (s *SQLiteStore) DeleteLibrary(ctx context.Context, id int64, inFlight func() []domain.JobID) ([]DeletedJob, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("begin library deletion: %w", err)
 	}
 	defer rollback(tx)
-	if _, err := getLibrary(ctx, tx, name); err != nil {
+	current, err := getLibraryByID(ctx, tx, id)
+	if err != nil {
 		return nil, err
 	}
+	name := current.Name
 
 	held := []domain.JobState{domain.JobStateLeased, domain.JobStateRunning, domain.JobStateValidating, domain.JobStateReplacing}
 	args := []any{name}
@@ -274,12 +366,12 @@ func (s *SQLiteStore) DeleteLibrary(ctx context.Context, name string, inFlight f
 		return nil, fmt.Errorf("list running jobs of library %q: %w", name, err)
 	}
 	busyJobs := make(map[domain.JobID]struct{}, len(running))
-	for _, id := range running {
-		busyJobs[id] = struct{}{}
+	for _, jobID := range running {
+		busyJobs[jobID] = struct{}{}
 	}
 	if inFlight != nil {
-		for _, id := range inFlight() {
-			busyJobs[id] = struct{}{}
+		for _, jobID := range inFlight() {
+			busyJobs[jobID] = struct{}{}
 		}
 	}
 	busy := LibraryBusyError{Library: name, Running: int64(len(busyJobs))}
@@ -305,11 +397,13 @@ SELECT count(*) FROM jobs j WHERE j.library_name = ? AND `+publishInFlightCondit
 		`DELETE FROM media_sources WHERE library_name = ?`,
 		`DELETE FROM source_scans WHERE library_name = ?`,
 		`DELETE FROM library_scans WHERE library_name = ?`,
-		`DELETE FROM libraries WHERE name = ?`,
 	} {
 		if _, err := tx.ExecContext(ctx, statement, name); err != nil {
 			return nil, fmt.Errorf("delete library %q: %w", name, err)
 		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM libraries WHERE id = ?`, id); err != nil {
+		return nil, fmt.Errorf("delete library %q: %w", name, err)
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit library deletion: %w", err)
@@ -499,7 +593,7 @@ func (s *SQLiteStore) eachRow(ctx context.Context, what, query string, args []an
 
 // libraryNamesTx lists the libraries matching a condition, sorted.
 func libraryNamesTx(ctx context.Context, tx *sql.Tx, condition string, args ...any) (names []string, err error) {
-	rows, err := tx.QueryContext(ctx, `SELECT name FROM libraries WHERE `+condition+` ORDER BY name`, args...)
+	rows, err := tx.QueryContext(ctx, `SELECT name FROM libraries WHERE `+condition+` ORDER BY name COLLATE NOCASE, id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list libraries: %w", err)
 	}
@@ -576,7 +670,7 @@ func scanLibrary(row scanner) (Library, error) {
 	var arr sql.NullString
 	var raw []byte
 	var createdAt, updatedAt string
-	err := row.Scan(&item.Name, &item.Path, &item.FlowID, &arr, &item.Paused, &raw, &createdAt, &updatedAt)
+	err := row.Scan(&item.ID, &item.Name, &item.Path, &item.FlowID, &arr, &item.Paused, &item.Disabled, &raw, &createdAt, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Library{}, ErrNotFound
 	}

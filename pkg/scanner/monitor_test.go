@@ -216,3 +216,44 @@ func TestMonitorSeedsInitialStabilityDeadline(t *testing.T) {
 		t.Fatal("a stability deadline for an unknown library was kept")
 	}
 }
+
+func TestMonitorSkipsAndEvictsDisabledLibrary(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	cfg := config.Default()
+	cfg.Libraries = map[string]config.LibraryConfig{
+		"movies": {ID: 1, Name: "movies", Path: "/movies", Disabled: false},
+	}
+	scanner := &scriptedScanner{}
+	monitor := stabilityMonitor(now, cfg, scanner)
+	schedules := make(map[domain.LibraryName]time.Time)
+	reasons := make(map[domain.LibraryName]string)
+	monitor.reconcileSchedules(schedules, reasons)
+	if _, ok := schedules["movies"]; !ok {
+		t.Fatal("active library was not scheduled")
+	}
+
+	// Disabling evicts schedules and ignores filesystem triggers.
+	cfg.Libraries["movies"] = config.LibraryConfig{ID: 1, Name: "movies", Path: "/movies", Disabled: true}
+	monitor.reconcileSchedules(schedules, reasons)
+	if _, ok := schedules["movies"]; ok {
+		t.Fatal("disabled library stayed scheduled")
+	}
+	monitor.scheduleTrigger(cfg, schedules, reasons, ScanTrigger{LibraryName: "movies", Reason: "filesystem", Path: "/movies/a.mkv"})
+	if _, ok := schedules["movies"]; ok {
+		t.Fatal("filesystem trigger scheduled a disabled library")
+	}
+	if err := monitor.scanDue(context.Background(), cfg, schedules, reasons); err != nil {
+		t.Fatal(err)
+	}
+	if scanner.fullCalls != 0 || scanner.pathCalls != 0 {
+		t.Fatalf("disabled library was scanned: full=%d path=%d", scanner.fullCalls, scanner.pathCalls)
+	}
+
+	// Re-enabling schedules a fresh scan after the debounce window.
+	cfg.Libraries["movies"] = config.LibraryConfig{ID: 1, Name: "movies", Path: "/movies", Disabled: false}
+	monitor.reconcileSchedules(schedules, reasons)
+	wantDue := now.Add(monitor.Debounce)
+	if due, ok := schedules["movies"]; !ok || !due.Equal(wantDue) {
+		t.Fatalf("re-enabled library schedule = %v (ok=%t), want %v", due, ok, wantDue)
+	}
+}

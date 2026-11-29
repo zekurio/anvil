@@ -36,7 +36,7 @@ export const Router = createRouter({
       component: AppShell,
       children: [
         { path: "/", component: lazy(() => import("./pages/home")) },
-        { path: "/libraries/:name/:tab?", matchFilters: { tab: [...LIBRARY_TABS] }, component: lazy(() => import("./pages/library")) },
+        { path: "/libraries/:id/:tab?", matchFilters: { id: INTEGER, tab: [...LIBRARY_TABS] }, component: lazy(() => import("./pages/library")) },
         { path: "/flows", component: lazy(() => import("./pages/flows")) },
         { path: "/queue/:jobId?", matchFilters: { jobId: INTEGER }, component: lazy(() => import("./pages/queue")) },
         { path: "/settings", component: lazy(() => import("./pages/settings")) },

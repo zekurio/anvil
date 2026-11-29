@@ -53,7 +53,7 @@ func (f *fixture) queueDownload(name string) (string, string) {
 	want[Library](f.t, f.send(http.MethodPost, "/api/v1/libraries", LibraryWrite{
 		Name: name, Path: f.media, FlowID: moves.ID,
 	}), http.StatusCreated)
-	if scan := want[ScanResult](f.t, f.send(http.MethodPost, "/api/v1/libraries/"+name+"/scan", nil), http.StatusOK); scan.EnqueuedJobs != 1 {
+	if scan := want[ScanResult](f.t, f.send(http.MethodPost, f.libraryPath(name)+"/scan", nil), http.StatusOK); scan.EnqueuedJobs != 1 {
 		f.t.Fatalf("scan = %+v, want one job", scan)
 	}
 	return source, handoff
@@ -155,7 +155,7 @@ func TestDeleteLibraryWithAConflictedPublish(t *testing.T) {
 		t.Fatalf("publish journal = %+v, %t, %v; want it in conflict", operation, found, err)
 	}
 
-	wantNoContent(t, f.send(http.MethodDelete, "/api/v1/libraries/inbox", nil))
+	wantNoContent(t, f.send(http.MethodDelete, f.libraryPath("inbox"), nil))
 	if list := want[LibraryList](t, f.get("/api/v1/libraries"), http.StatusOK); len(list.Libraries) != 0 {
 		t.Fatalf("libraries after the delete = %+v", list.Libraries)
 	}
@@ -191,7 +191,7 @@ func TestDeleteLibraryWithAnInterruptedPublishSaysWhatResolvesIt(t *testing.T) {
 	}
 	f.failAttempt(staged, err)
 
-	refused := wantError(t, f.send(http.MethodDelete, "/api/v1/libraries/inbox", nil), http.StatusConflict, CodeConflict)
+	refused := wantError(t, f.send(http.MethodDelete, f.libraryPath("inbox"), nil), http.StatusConflict, CodeConflict)
 	const advice = "1 job was interrupted while publishing. Retry it if it failed, and resume the library if it is paused."
 	if !strings.Contains(refused.Message, advice) {
 		t.Fatalf("refusal = %q, want it to say %q", refused.Message, advice)
@@ -205,7 +205,7 @@ func TestDeleteLibraryWithAnInterruptedPublishSaysWhatResolvesIt(t *testing.T) {
 	if _, err := (replacepkg.Manager{Journal: f.state}).Handoff(ctx, staged.job); err != nil {
 		t.Fatalf("resumed Handoff = %v", err)
 	}
-	wantNoContent(t, f.send(http.MethodDelete, "/api/v1/libraries/inbox", nil))
+	wantNoContent(t, f.send(http.MethodDelete, f.libraryPath("inbox"), nil))
 	if data, err := os.ReadFile(staged.job.DestinationPath); err != nil || string(data) != "the encode" {
 		t.Errorf("published file after the delete = %q, %v", data, err)
 	}
@@ -237,18 +237,18 @@ func TestDeleteLibraryWaitsForTheWorkerOfACanceledJob(t *testing.T) {
 	}
 	f.wantJobState(staged.job.Job.ID, domain.JobStateCanceled)
 
-	refused := wantError(t, f.send(http.MethodDelete, "/api/v1/libraries/inbox", nil), http.StatusConflict, CodeConflict)
+	refused := wantError(t, f.send(http.MethodDelete, f.libraryPath("inbox"), nil), http.StatusConflict, CodeConflict)
 	if !strings.Contains(refused.Message, "1 job is running. Cancel it or wait for it.") {
 		t.Fatalf("refusal = %q, want it to say a job is still running", refused.Message)
 	}
 	if _, err := f.state.GetJob(ctx, staged.job.Job.ID); err != nil {
 		t.Fatalf("job after the refused delete: %v", err)
 	}
-	want[Library](t, f.get("/api/v1/libraries/inbox"), http.StatusOK)
+	want[Library](t, f.get(f.libraryPath("inbox")), http.StatusOK)
 
 	// The worker returned: now the library goes.
 	running = nil
-	wantNoContent(t, f.send(http.MethodDelete, "/api/v1/libraries/inbox", nil))
+	wantNoContent(t, f.send(http.MethodDelete, f.libraryPath("inbox"), nil))
 	if info, err := os.Stat(staged.source); err != nil || info.Size() != 5000 {
 		t.Errorf("source after the delete: %v, %v; want it untouched", info, err)
 	}
@@ -262,9 +262,9 @@ type interleavingStore struct {
 	before func()
 }
 
-func (s interleavingStore) DeleteLibrary(ctx context.Context, name string, inFlight func() []domain.JobID) ([]store.DeletedJob, error) {
+func (s interleavingStore) DeleteLibrary(ctx context.Context, id int64, inFlight func() []domain.JobID) ([]store.DeletedJob, error) {
 	s.before()
-	return s.Store.DeleteLibrary(ctx, name, inFlight)
+	return s.Store.DeleteLibrary(ctx, id, inFlight)
 }
 
 // What the deleted jobs staged is read in the delete's own transaction: a job
@@ -279,7 +279,7 @@ func TestDeleteLibraryReclaimsThePartOfAJobThatStagedJustBeforeIt(t *testing.T) 
 		f.failAttempt(staged, errors.New("encoder crashed"))
 	}}
 
-	wantNoContent(t, f.send(http.MethodDelete, "/api/v1/libraries/inbox", nil))
+	wantNoContent(t, f.send(http.MethodDelete, f.libraryPath("inbox"), nil))
 	if staged.job == nil {
 		t.Fatal("the job was not staged before the delete")
 	}
@@ -300,7 +300,7 @@ func TestDeleteLibraryReclaimsPartsWhenTheRefreshFails(t *testing.T) {
 	f.failAttempt(staged, errors.New("encoder crashed"))
 	f.server.Refresh = func(context.Context) error { return errors.New("snapshot broke") }
 
-	response := f.send(http.MethodDelete, "/api/v1/libraries/inbox", nil)
+	response := f.send(http.MethodDelete, f.libraryPath("inbox"), nil)
 	if response.Code < http.StatusInternalServerError {
 		t.Fatalf("status = %d, want the refresh failure; body: %s", response.Code, response.Body.String())
 	}

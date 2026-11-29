@@ -295,6 +295,15 @@ process output goes to per-attempt log files plus artifact events
   `CompleteJobOccurrence` copies it into the ledger in its transaction. The
   ledger has no foreign key: it outlives pruning and library deletion.
   `video_result` (`domain.VideoResult`) names what decided a copied video.
+- Schema version 11 gave `libraries` a surrogate integer `id` primary key
+  (with `name TEXT NOT NULL UNIQUE COLLATE NOCASE`) and a `disabled` column.
+  Library names are free-form (1–80 printable runes, no control characters)
+  and can be renamed via `UpdateLibrary(ctx, id, ...)`, which atomically
+  updates `jobs`, `media_sources`, `library_scans`, `source_scans`,
+  `published_outputs`, and any `check.library` flow nodes (bumping their
+  revision). Web API routes key libraries by `id` (`/api/v1/libraries/{id}`).
+  A disabled library skips filesystem watches, scheduled and manual scans,
+  requeueing, and job leasing while preserving its files and job history.
 - A scan that finds a file denied skips every job of it that only waits
   (`pending` or `retrying`, whatever its attempt count) and has no unresolved
   publish journal. A job a worker holds is left alone. The skipped ids go
@@ -469,7 +478,7 @@ The real UI needs no change. The palette and every options form render from
 ```go
 // Good
 func (s *Server) getLibrary(_ http.ResponseWriter, r *http.Request) (int, any, error) {
-    stored, err := s.storedLibrary(r.Context(), r.PathValue("name"))
+    stored, err := s.storedLibrary(r.Context(), r.PathValue("id"))
     if err != nil {
         return fail(err)
     }

@@ -34,11 +34,13 @@ func (s Service) ListLibraries(ctx context.Context) (control.LibraryListResponse
 	for _, library := range libraries {
 		overview := overviews[library.Name]
 		entry := control.LibraryEntry{
+			ID:               library.ID,
 			Name:             library.Name,
 			Path:             library.Path,
 			FlowID:           library.FlowID,
 			FlowName:         flows[library.FlowID],
 			Paused:           library.Paused,
+			Disabled:         library.Disabled,
 			Priority:         library.Priority,
 			ConcurrencyLimit: library.ConcurrencyLimit,
 			Arr:              library.Arr,

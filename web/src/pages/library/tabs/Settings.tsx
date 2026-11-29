@@ -11,18 +11,26 @@ import { formatCount, formatGoDuration, plural } from "../../../lib/format";
 import { useUnsavedChanges } from "../../../lib/guard";
 import { run } from "../../../lib/mutate";
 import { useAppData } from "../../../shell/data";
-import { Banner, Button, confirm, Dialog, ErrorState, Field, FolderPicker, Input, LoadingState, NumberInput, Select, Switch, toast } from "../../../ui";
+import { Banner, Button, confirm, Dialog, ErrorState, Field, FolderPicker, Input, LoadingState, NumberInput, Segmented, Select, toast } from "../../../ui";
 
-/** Everything the Settings tab edits: the library without its identity and its rules. */
-type SettingsDraft = Omit<LibraryWrite, "name" | "rules" | "rule_fallback">;
+/** Everything the Settings tab edits: the library without its rules. */
+type SettingsDraft = Omit<LibraryWrite, "rules" | "rule_fallback">;
+
+type LibraryState = "active" | "paused" | "disabled";
+
+const STATE_HINTS: Record<LibraryState, string> = {
+  active: "Watches for changes, scans on schedule, and processes queued files.",
+  paused: "Watches and scans as usual, but starts no new jobs.",
+  disabled: "Turns off watching, scanning, and processing. Files and history stay untouched.",
+};
 
 function toDraft(library: Library): SettingsDraft {
-  const { name: _name, rules: _rules, rule_fallback: _fallback, ...rest } = toWrite(library);
+  const { rules: _rules, rule_fallback: _fallback, ...rest } = toWrite(library);
   return rest;
 }
 
 /** The fields this form can show an error on, by the path the daemon reports (webapi.Error.Field). */
-const SHOWN_FIELDS = new Set(["path", "flow_id", "paused", "priority", "concurrency_limit", "scan_interval", "arr", "stable_for", "package_mode", "ignorable_globs"]);
+const SHOWN_FIELDS = new Set(["name", "path", "flow_id", "paused", "disabled", "priority", "concurrency_limit", "scan_interval", "arr", "stable_for", "package_mode", "ignorable_globs"]);
 
 const INTAKE_IDS: Record<IntakeField, string> = {
   stable_for: "library-stable-for",
@@ -72,36 +80,37 @@ function SettingsForm(props: { library: Library; daemon: Settings; arrs: Arr[] }
   };
 
   /**
-   * Whether saving is what starts rewriting files in place: unpausing a library
-   * whose flow replaces them, or giving a running library such a flow in place
-   * of one that does not.
+   * Whether saving is what starts rewriting files in place: activating a
+   * paused or disabled library whose flow replaces them, or giving an active
+   * library such a flow in place of one that does not.
    */
   const startsReplacing = async (next: LibraryWrite): Promise<boolean> => {
-    if (next.paused) return false;
-    if (!props.library.paused && next.flow_id === props.library.flow_id) return false;
+    if (next.paused || next.disabled) return false;
+    const wasStopped = props.library.paused || props.library.disabled;
+    if (!wasStopped && next.flow_id === props.library.flow_id) return false;
     if (!(await flowReplacesInPlace(next.flow_id))) return false;
-    return props.library.paused || !(await flowReplacesInPlace(props.library.flow_id));
+    return wasStopped || !(await flowReplacesInPlace(props.library.flow_id));
   };
 
   const save = async () => {
     // Only for the question about replacing in place; the write is built after the awaits,
     // from the form as it is then, so a concurrent rule edit is not overwritten.
-    const candidate: LibraryWrite = { ...toWrite(props.library), ...form() };
+    const candidate: LibraryWrite = { ...toWrite(props.library), ...form(), name: form().name.trim() };
     setSaving(true);
     const asks = await startsReplacing(candidate);
     setSaving(false);
-    if (asks && !(await confirm({ title: `Save and start processing ${props.library.name}?`, description: resumeConsequence(props.library.stats.pending), confirmLabel: "Save settings", cancelLabel: "Keep editing" }))) return;
-    const next: LibraryWrite = { ...toWrite(props.library), ...form() };
+    if (asks && !(await confirm({ title: `Save and start processing ${candidate.name || props.library.name}?`, description: resumeConsequence(props.library.stats.pending), confirmLabel: "Save settings", cancelLabel: "Keep editing" }))) return;
+    const next: LibraryWrite = { ...toWrite(props.library), ...form(), name: form().name.trim() };
     setSaving(true);
     setErrors({});
-    const saved = await run(() => api.libraries.update(props.library.name, next), {
-      invalidate: [keys.libraries, keys.flows, keys.arrs, keys.status],
-      success: `Saved the settings of ${props.library.name}.`,
+    const saved = await run(() => api.libraries.update(props.library.id, next), {
+      invalidate: [keys.libraries, keys.flows, keys.arrs, keys.jobs, keys.status],
+      success: (updated) => `Saved the settings of ${updated.name}.`,
       failure: "The settings could not be saved.",
       onError: (error: ApiError) => {
         // A list entry ("ignorable_globs.2") is reported on its list.
         const field = error.field?.replace(/\.\d+$/, "");
-        // Anything this form has no field for (the rules, the name) goes to the toast.
+        // Anything this form has no field for (the rules) goes to the toast.
         if (!field || !SHOWN_FIELDS.has(field)) return false;
         setErrors({ [field]: error.message });
         return true;
@@ -113,13 +122,27 @@ function SettingsForm(props: { library: Library; daemon: Settings; arrs: Arr[] }
 
   const scanDefault = () => formatGoDuration(daemon().daemon.scan_interval) || daemon().daemon.scan_interval;
   const pathChanged = () => form().path !== props.library.path;
+  const libraryState = (): LibraryState => (form().disabled ? "disabled" : form().paused ? "paused" : "active");
+  const setLibraryState = (state: LibraryState) => {
+    switch (state) {
+      case "active":
+        set({ paused: false, disabled: false }, "paused", "disabled");
+        break;
+      case "paused":
+        set({ paused: true, disabled: false }, "paused", "disabled");
+        break;
+      case "disabled":
+        set({ paused: false, disabled: true }, "paused", "disabled");
+        break;
+    }
+  };
 
   return (
     <>
       <div class="av-form">
-        <FormSection title="Library" description="The name cannot be changed.">
-          <Field label="Name">
-            <p class="av-readonly">{props.library.name}</p>
+        <FormSection title="Library">
+          <Field label="Name" htmlFor="library-name" error={errors().name}>
+            <Input id="library-name" maxlength={80} autocomplete="off" invalid={!!errors().name} value={form().name} onInput={(event) => set({ name: event.currentTarget.value }, "name")} />
           </Field>
           <Field label="Folder" htmlFor="library-path" error={errors().path}>
             <div class="av-field-row">
@@ -138,8 +161,19 @@ function SettingsForm(props: { library: Library; daemon: Settings; arrs: Arr[] }
           <Field label="Flow" htmlFor="library-flow" hint="Queued files use a new flow from their next attempt. The flow also decides where results go." error={errors().flow_id}>
             <Select id="library-flow" value={String(form().flow_id)} invalid={!!errors().flow_id} options={flows().map((flow) => ({ value: String(flow.id), label: flow.name }))} onChange={(event) => set({ flow_id: Number(event.currentTarget.value) }, "flow_id")} />
           </Field>
-          <Field inline label="Paused" htmlFor="library-paused" hint="Scans still queue files, but no new job starts." error={errors().paused}>
-            <Switch id="library-paused" label="Paused" checked={form().paused} onChange={(paused) => set({ paused }, "paused")} />
+          <Field label="Status" hint={STATE_HINTS[libraryState()]} error={errors().disabled ?? errors().paused}>
+            <div>
+              <Segmented
+                label="Library status"
+                value={libraryState()}
+                onChange={(value) => setLibraryState(value as LibraryState)}
+                options={[
+                  { value: "active", label: "Active" },
+                  { value: "paused", label: "Paused" },
+                  { value: "disabled", label: "Disabled" },
+                ]}
+              />
+            </div>
           </Field>
           <div class="av-grid-2">
             <Field label="Priority" htmlFor="library-priority" hint="Higher numbers get free workers first." error={errors().priority}>
@@ -231,10 +265,11 @@ function DeleteLibraryDialog(props: { library: Library; onClose: () => void; onD
     setBusy(true);
     setRefusal(null);
     const deleted = name();
+    const deletedId = props.library.id;
     // Decided before the list changes: "/" would still see the deleted library and lead back here.
-    const next = homeTarget(libraries().filter((library) => library.name !== deleted));
+    const next = homeTarget(libraries().filter((library) => library.id !== deletedId));
     try {
-      await api.libraries.remove(deleted);
+      await api.libraries.remove(deletedId);
     } catch (error) {
       // 409: a job is running or has not finished publishing. The daemon says which, so its words stay in the dialog.
       setRefusal(errorMessage(error));

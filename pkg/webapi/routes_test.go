@@ -135,15 +135,15 @@ func TestEveryRoute(t *testing.T) {
 		t.Fatalf("arrs = %+v, want the connection to name its library", arrs)
 	}
 
-	scan := want[ScanResult](t, f.send(http.MethodPost, "/api/v1/libraries/movies/scan", nil), http.StatusOK)
+	scan := want[ScanResult](t, f.send(http.MethodPost, f.libraryPath("movies")+"/scan", nil), http.StatusOK)
 	if scan.EnqueuedJobs != 2 {
 		t.Fatalf("scan = %+v, want two jobs", scan)
 	}
-	shown := want[Library](t, f.get("/api/v1/libraries/movies"), http.StatusOK)
+	shown := want[Library](t, f.get(f.libraryPath("movies")), http.StatusOK)
 	if shown.Stats.Files != 2 || shown.Stats.Pending != 2 || shown.LastScanAt == nil {
 		t.Fatalf("library after the scan = %+v", shown)
 	}
-	files := want[FileList](t, f.get("/api/v1/libraries/movies/files?status=queued&sort=path&dir=desc&q=E&limit=10"), http.StatusOK)
+	files := want[FileList](t, f.get(f.libraryPath("movies")+"/files?status=queued&sort=path&dir=desc&q=E&limit=10"), http.StatusOK)
 	if files.Total != 1 || len(files.Files) != 1 || files.Files[0].Path != "show/episode.mkv" ||
 		files.Files[0].AbsolutePath != f.media+"/show/episode.mkv" || files.Files[0].JobID == 0 || files.Files[0].JobState != "pending" {
 		t.Fatalf("files = %+v", files)
@@ -189,11 +189,23 @@ func TestEveryRoute(t *testing.T) {
 	paused := library.LibraryWrite
 	paused.Paused = true
 	paused.Rules = []Rule{}
-	if got := want[Library](t, f.send(http.MethodPut, "/api/v1/libraries/movies", paused), http.StatusOK); !got.Paused || len(got.Rules) != 0 {
+	if got := want[Library](t, f.send(http.MethodPut, f.libraryPath("movies"), paused), http.StatusOK); !got.Paused || len(got.Rules) != 0 {
 		t.Fatalf("paused library = %+v", got)
 	}
 	if !f.config().Libraries["movies"].Paused {
 		t.Fatal("the pause did not reach the runtime snapshot")
+	}
+	// Disabling refuses scans and requeues until enabled again.
+	disabled := paused
+	disabled.Paused = false
+	disabled.Disabled = true
+	if got := want[Library](t, f.send(http.MethodPut, f.libraryPath("movies"), disabled), http.StatusOK); !got.Disabled {
+		t.Fatalf("disabled library = %+v", got)
+	}
+	wantError(t, f.send(http.MethodPost, f.libraryPath("movies")+"/scan", nil), http.StatusConflict, CodeConflict)
+	wantError(t, f.send(http.MethodPost, f.libraryPath("movies")+"/requeue", RequeueRequest{Paths: []string{"film.mkv"}}), http.StatusConflict, CodeConflict)
+	if got := want[Library](t, f.send(http.MethodPut, f.libraryPath("movies"), paused), http.StatusOK); got.Disabled || !got.Paused {
+		t.Fatalf("re-enabled library = %+v", got)
 	}
 
 	// One job that cannot be canceled or retried never fails the request:
@@ -230,7 +242,7 @@ func TestEveryRoute(t *testing.T) {
 		t.Fatalf("cancel by state = %+v", all)
 	}
 
-	requeued := want[JobActionResult](t, f.send(http.MethodPost, "/api/v1/libraries/movies/requeue", RequeueRequest{Paths: []string{"film.mkv", "gone.mkv", "../outside.mkv"}}), http.StatusOK)
+	requeued := want[JobActionResult](t, f.send(http.MethodPost, f.libraryPath("movies")+"/requeue", RequeueRequest{Paths: []string{"film.mkv", "gone.mkv", "../outside.mkv"}}), http.StatusOK)
 	byPath := make(map[string]string)
 	for _, skip := range requeued.Skipped {
 		byPath[skip.Path] = skip.Reason
@@ -240,15 +252,15 @@ func TestEveryRoute(t *testing.T) {
 	}
 	// The file that was just requeued has a pending job, and a file the rules
 	// deny is not queued by force either.
-	denying := want[Library](t, f.get("/api/v1/libraries/movies"), http.StatusOK).LibraryWrite
+	denying := want[Library](t, f.get(f.libraryPath("movies")), http.StatusOK).LibraryWrite
 	denying.Rules = []Rule{{Action: "deny", Field: "path", Op: "matches", Value: "show/**"}}
-	want[Library](t, f.send(http.MethodPut, "/api/v1/libraries/movies", denying), http.StatusOK)
-	requeued = want[JobActionResult](t, f.send(http.MethodPost, "/api/v1/libraries/movies/requeue", RequeueRequest{Paths: []string{"film.mkv", "show/episode.mkv"}}), http.StatusOK)
+	want[Library](t, f.send(http.MethodPut, f.libraryPath("movies"), denying), http.StatusOK)
+	requeued = want[JobActionResult](t, f.send(http.MethodPost, f.libraryPath("movies")+"/requeue", RequeueRequest{Paths: []string{"film.mkv", "show/episode.mkv"}}), http.StatusOK)
 	if requeued.Changed != 0 || len(requeued.Skipped) != 2 || requeued.Skipped[0].Reason != SkipActive || requeued.Skipped[1].Reason != SkipDenied {
 		t.Fatalf("requeue of a queued and a denied file = %+v", requeued)
 	}
 	denying.Rules = []Rule{}
-	want[Library](t, f.send(http.MethodPut, "/api/v1/libraries/movies", denying), http.StatusOK)
+	want[Library](t, f.send(http.MethodPut, f.libraryPath("movies"), denying), http.StatusOK)
 
 	// Taking it down: everything still in use refuses with a 409 that says
 	// what uses it.
@@ -260,10 +272,10 @@ func TestEveryRoute(t *testing.T) {
 		t.Fatalf("arr in use = %+v, want it to name the library", inUse)
 	}
 	// The library still has a pending job. Jobs that only wait go with it.
-	if pending := want[Library](t, f.get("/api/v1/libraries/movies"), http.StatusOK).Stats.Pending; pending == 0 {
+	if pending := want[Library](t, f.get(f.libraryPath("movies")), http.StatusOK).Stats.Pending; pending == 0 {
 		t.Fatal("the library has no pending job left to delete it with")
 	}
-	wantNoContent(t, f.send(http.MethodDelete, "/api/v1/libraries/movies", nil))
+	wantNoContent(t, f.send(http.MethodDelete, f.libraryPath("movies"), nil))
 	if len(f.config().Libraries) != 0 {
 		t.Fatal("the deleted library is still in the runtime snapshot")
 	}
@@ -309,11 +321,11 @@ func TestLibraryOutsideMediaRootsCanStillBePaused(t *testing.T) {
 	f.configure(func(cfg *config.Config) { cfg.Daemon.MediaRoots = []string{roots} })
 
 	write := LibraryWrite{Name: "movies", Path: f.media, FlowID: f.defaultFlow().ID, Paused: true}
-	if got := want[Library](t, f.send(http.MethodPut, "/api/v1/libraries/movies", write), http.StatusOK); !got.Paused {
+	if got := want[Library](t, f.send(http.MethodPut, f.libraryPath("movies"), write), http.StatusOK); !got.Paused {
 		t.Fatalf("library = %+v, want it paused", got)
 	}
 	write.Path = t.TempDir()
-	if problem := wantError(t, f.send(http.MethodPut, "/api/v1/libraries/movies", write), http.StatusBadRequest, CodeInvalid); problem.Field != "path" {
+	if problem := wantError(t, f.send(http.MethodPut, f.libraryPath("movies"), write), http.StatusBadRequest, CodeInvalid); problem.Field != "path" {
 		t.Fatalf("moved library error = %+v", problem)
 	}
 }
@@ -330,7 +342,7 @@ func TestListsAreNeverNull(t *testing.T) {
 	}
 	f.writeMedia("film.mkv")
 	f.mediaLibrary("movies", f.defaultFlow().ID)
-	for _, path := range []string{"/api/v1/libraries", "/api/v1/libraries/movies/files", "/api/v1/flows/1"} {
+	for _, path := range []string{"/api/v1/libraries", f.libraryPath("movies") + "/files", "/api/v1/flows/1"} {
 		recorder := f.get(path)
 		if recorder.Code != http.StatusOK || strings.Contains(recorder.Body.String(), "null") {
 			t.Errorf("GET %s = %d %s, want no null", path, recorder.Code, recorder.Body.String())
@@ -351,7 +363,7 @@ func TestJobDetailShowsTheFlowTheAttemptRan(t *testing.T) {
 	f.writeMedia("film.mkv")
 	created := want[Flow](t, f.send(http.MethodPost, "/api/v1/flows", FlowWrite{Name: "Skip HEVC", Graph: skipHEVC()}), http.StatusCreated)
 	f.mediaLibrary("movies", created.ID)
-	want[ScanResult](t, f.send(http.MethodPost, "/api/v1/libraries/movies/scan", nil), http.StatusOK)
+	want[ScanResult](t, f.send(http.MethodPost, f.libraryPath("movies")+"/scan", nil), http.StatusOK)
 
 	now := time.Now().UTC()
 	job, err := f.state.LeaseNextJob(ctx, "worker-1", now.Add(time.Hour), now)
@@ -439,7 +451,7 @@ func TestJobDetailShowsTheFlowTheAttemptRan(t *testing.T) {
 		t.Fatalf("running rows = %+v, want film.mkv with a start and no end", rows.Jobs)
 	}
 	wantRunning(rows.Jobs[0].Progress, "encode", 41.5)
-	files := want[FileList](t, f.get("/api/v1/libraries/movies/files"), http.StatusOK)
+	files := want[FileList](t, f.get(f.libraryPath("movies")+"/files"), http.StatusOK)
 	wantRunning(files.Files[0].Progress, "encode", 41.5)
 
 	// Once the job is done it is no longer listed as running, whatever the
@@ -472,7 +484,7 @@ func TestJobDetailShowsTheFlowTheAttemptRan(t *testing.T) {
 	}
 	// The file row carries both sizes of the job: after a replacement in
 	// place, the file's own size is the output's and says nothing of the input.
-	done := want[FileList](t, f.get("/api/v1/libraries/movies/files?status=done"), http.StatusOK)
+	done := want[FileList](t, f.get(f.libraryPath("movies")+"/files?status=done"), http.StatusOK)
 	if len(done.Files) != 1 || done.Files[0].InputSizeBytes != 5000 || done.Files[0].OutputSizeBytes != 2000 ||
 		done.Files[0].VideoResult != string(domain.VideoResultCopiedNoFit) {
 		t.Fatalf("finished file rows = %+v, want the job's 5000 and 2000 bytes", done.Files)
@@ -504,7 +516,7 @@ func TestListsFilterSortAndPage(t *testing.T) {
 		f.writeMedia(name)
 	}
 	f.mediaLibrary("movies", f.defaultFlow().ID)
-	want[ScanResult](t, f.send(http.MethodPost, "/api/v1/libraries/movies/scan", nil), http.StatusOK)
+	want[ScanResult](t, f.send(http.MethodPost, f.libraryPath("movies")+"/scan", nil), http.StatusOK)
 	all := want[JobList](t, f.get("/api/v1/jobs"), http.StatusOK)
 	if all.Total != 3 {
 		t.Fatalf("jobs = %+v, want three", all)
@@ -514,17 +526,17 @@ func TestListsFilterSortAndPage(t *testing.T) {
 	// Files: exactly four keys sort.
 	for _, key := range []string{"path", "size", "status", "updated_at"} {
 		for _, dir := range []string{"asc", "desc"} {
-			if files := want[FileList](t, f.get("/api/v1/libraries/movies/files?sort="+key+"&dir="+dir), http.StatusOK); len(files.Files) != 3 {
+			if files := want[FileList](t, f.get(f.libraryPath("movies")+"/files?sort="+key+"&dir="+dir), http.StatusOK); len(files.Files) != 3 {
 				t.Errorf("files sorted by %s %s = %+v", key, dir, files)
 			}
 		}
 	}
 	for _, key := range []string{"container", "video_codec", "resolution", "audio", "updated"} {
-		if refused := wantError(t, f.get("/api/v1/libraries/movies/files?sort="+key), http.StatusBadRequest, CodeInvalid); refused.Field != "sort" {
+		if refused := wantError(t, f.get(f.libraryPath("movies")+"/files?sort="+key), http.StatusBadRequest, CodeInvalid); refused.Field != "sort" {
 			t.Errorf("files sorted by %s = %+v, want the sort parameter refused", key, refused)
 		}
 	}
-	byStatus := want[FileList](t, f.get("/api/v1/libraries/movies/files?sort=status"), http.StatusOK)
+	byStatus := want[FileList](t, f.get(f.libraryPath("movies")+"/files?sort=status"), http.StatusOK)
 	if byStatus.Files[0].Status != FileStatusQueued || byStatus.Files[2].Status != FileStatusSkipped {
 		t.Errorf("files by status = %+v, want the queued ones before the canceled one", byStatus.Files)
 	}
@@ -554,7 +566,7 @@ func TestListsFilterSortAndPage(t *testing.T) {
 	}
 
 	// A page past the end is empty and still says how many rows there are.
-	if files := want[FileList](t, f.get("/api/v1/libraries/movies/files?limit=2&offset=10"), http.StatusOK); files.Total != 3 || files.Files == nil || len(files.Files) != 0 {
+	if files := want[FileList](t, f.get(f.libraryPath("movies")+"/files?limit=2&offset=10"), http.StatusOK); files.Total != 3 || files.Files == nil || len(files.Files) != 0 {
 		t.Errorf("files past the end = %+v, want total 3 and an empty page", files)
 	}
 	if jobs := want[JobList](t, f.get("/api/v1/jobs?limit=2&offset=10"), http.StatusOK); jobs.Total != 3 || jobs.Jobs == nil || len(jobs.Jobs) != 0 {
@@ -574,7 +586,7 @@ func TestRuleChangeTakesDeniedFilesOffTheQueue(t *testing.T) {
 	f.writeMedia("film.mkv")
 	f.writeMedia("Extras/trailer.mkv")
 	library := f.mediaLibrary("movies", f.defaultFlow().ID).LibraryWrite
-	if scan := want[ScanResult](t, f.send(http.MethodPost, "/api/v1/libraries/movies/scan", nil), http.StatusOK); scan.EnqueuedJobs != 2 {
+	if scan := want[ScanResult](t, f.send(http.MethodPost, f.libraryPath("movies")+"/scan", nil), http.StatusOK); scan.EnqueuedJobs != 2 {
 		t.Fatalf("first scan = %+v", scan)
 	}
 
@@ -582,13 +594,13 @@ func TestRuleChangeTakesDeniedFilesOffTheQueue(t *testing.T) {
 		{Action: "deny", Field: "path", Op: "matches", Value: "Extras/**"},
 		{Action: "deny", Field: "size", Op: "lt", Value: "1 MB"},
 	}
-	want[Library](t, f.send(http.MethodPut, "/api/v1/libraries/movies", library), http.StatusOK)
-	scan := want[ScanResult](t, f.send(http.MethodPost, "/api/v1/libraries/movies/scan", nil), http.StatusOK)
+	want[Library](t, f.send(http.MethodPut, f.libraryPath("movies"), library), http.StatusOK)
+	scan := want[ScanResult](t, f.send(http.MethodPost, f.libraryPath("movies")+"/scan", nil), http.StatusOK)
 	if scan.DeniedJobs != 1 || scan.EnqueuedJobs != 0 || scan.SkippedIgnored != 1 {
 		t.Fatalf("scan after the rule change = %+v, want one job skipped and one file ignored", scan)
 	}
 
-	files := want[FileList](t, f.get("/api/v1/libraries/movies/files"), http.StatusOK)
+	files := want[FileList](t, f.get(f.libraryPath("movies")+"/files"), http.StatusOK)
 	if len(files.Files) != 1 || files.Files[0].Path != "film.mkv" || files.Files[0].Status != FileStatusSkipped ||
 		!strings.Contains(files.Files[0].LastError, `denied by rule 2 (size lt "1 MB")`) {
 		t.Fatalf("files = %+v, want film.mkv skipped with rule 2 as the reason and the Extras file gone", files.Files)
@@ -616,14 +628,14 @@ func TestDeleteLibraryTakesWaitingJobsAndTheirScratchButNoMedia(t *testing.T) {
 	f := newFixture(t, "", nil)
 	media := []string{f.writeMedia("a.mkv"), f.writeMedia("b.mkv"), f.writeMedia("Extras/c.mkv")}
 	f.mediaLibrary("movies", f.defaultFlow().ID)
-	want[ScanResult](t, f.send(http.MethodPost, "/api/v1/libraries/movies/scan", nil), http.StatusOK)
+	want[ScanResult](t, f.send(http.MethodPost, f.libraryPath("movies")+"/scan", nil), http.StatusOK)
 
 	now := time.Now().UTC()
 	held, err := f.state.LeaseNextJob(ctx, "worker-1", now.Add(time.Hour), now)
 	if err != nil || held == nil {
 		t.Fatalf("LeaseNextJob = %v, %v", held, err)
 	}
-	refused := wantError(t, f.send(http.MethodDelete, "/api/v1/libraries/movies", nil), http.StatusConflict, CodeConflict)
+	refused := wantError(t, f.send(http.MethodDelete, f.libraryPath("movies"), nil), http.StatusConflict, CodeConflict)
 	if !strings.Contains(refused.Message, "1 job is running") || refused.Field != "" {
 		t.Fatalf("delete with a leased job = %+v, want it to say a job is running", refused)
 	}
@@ -662,7 +674,7 @@ func TestDeleteLibraryTakesWaitingJobsAndTheirScratchButNoMedia(t *testing.T) {
 		}
 	}
 
-	wantNoContent(t, f.send(http.MethodDelete, "/api/v1/libraries/movies", nil))
+	wantNoContent(t, f.send(http.MethodDelete, f.libraryPath("movies"), nil))
 	if left := want[JobList](t, f.get("/api/v1/jobs"), http.StatusOK); left.Total != 0 {
 		t.Fatalf("jobs after the delete = %+v, want the queue gone with the library", left)
 	}

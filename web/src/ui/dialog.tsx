@@ -17,6 +17,8 @@ export interface DialogProps {
   size?: "sm" | "md" | "lg" | "xl";
   /** false while the dialog holds unsaved input: Escape and outside presses then do nothing. */
   dismissible?: boolean;
+  /** Show the top-right close icon. Defaults to true when there is no footer, false when the footer carries its own cancel or close button. */
+  showClose?: boolean;
   /** Buttons, primary last. */
   footer?: JSX.Element;
   children?: JSX.Element;
@@ -47,9 +49,11 @@ export function Dialog(props: DialogProps) {
               <DialogDescription class="av-dialog-desc">{props.description}</DialogDescription>
             </Show>
           </div>
-          <DialogClose class="av-btn av-btn-ghost av-btn-sm av-btn-icon" aria-label="Close" title="Close">
-            <Icon name="x" size={14} />
-          </DialogClose>
+          <Show when={props.showClose ?? !props.footer}>
+            <DialogClose class="av-btn av-btn-ghost av-btn-sm av-btn-icon" aria-label="Close" title="Close">
+              <Icon name="x" size={14} />
+            </DialogClose>
+          </Show>
         </header>
         <div class="av-dialog-body">{props.children}</div>
         <Show when={props.footer}>

@@ -20,7 +20,11 @@ func (f *flowFixture) cancelAndDeleteLibrary(id domain.JobID) {
 	if _, err := f.state.CancelJobs(ctx, store.CancelJobsInput{IDs: []domain.JobID{id}, Now: time.Now()}); err != nil {
 		f.t.Fatal(err)
 	}
-	if _, err := f.state.DeleteLibrary(ctx, "movies", nil); err != nil {
+	lib, err := f.state.GetLibrary(ctx, "movies")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if _, err := f.state.DeleteLibrary(ctx, lib.ID, nil); err != nil {
 		f.t.Fatal(err)
 	}
 }

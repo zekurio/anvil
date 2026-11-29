@@ -61,7 +61,10 @@ func writeLibraries(out io.Writer, response control.LibraryListResponse) error {
 		var rows [][]string
 		for _, library := range response.Libraries {
 			state := "active"
-			if library.Paused {
+			switch {
+			case library.Disabled:
+				state = "disabled"
+			case library.Paused:
 				state = "paused"
 			}
 			queued := library.Jobs["pending"] + library.Jobs["leased"] + library.Jobs["retrying"]

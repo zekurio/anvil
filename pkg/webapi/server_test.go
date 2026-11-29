@@ -32,7 +32,7 @@ func TestPasswordGuardsEveryRouteButTheSession(t *testing.T) {
 		{method: http.MethodGet, path: "/api/v1/fs?path=/"},
 		{method: http.MethodGet, path: "/api/v1/flows"},
 		{method: http.MethodPost, path: "/api/v1/flows", body: FlowWrite{Name: "x", Graph: skipHEVC()}},
-		{method: http.MethodDelete, path: "/api/v1/libraries/movies"},
+		{method: http.MethodDelete, path: "/api/v1/libraries/1"},
 		{method: http.MethodPost, path: "/api/v1/jobs/cancel", body: JobActionRequest{States: []string{"pending"}}},
 		{method: http.MethodGet, path: "/api/v1/arrs"},
 		{method: http.MethodGet, path: "/api/v1/unknown"},
@@ -211,10 +211,10 @@ func TestMutationsNeedAJSONContentType(t *testing.T) {
 		}
 		for _, c := range []call{
 			{method: http.MethodPost, path: "/api/v1/flows", body: `{"name":"x"}`},
-			{method: http.MethodPut, path: "/api/v1/libraries/movies", body: `{}`},
+			{method: http.MethodPut, path: "/api/v1/libraries/1", body: `{}`},
 			{method: http.MethodPut, path: "/api/v1/settings/daemon", body: `{"worker_count":1}`},
 			{method: http.MethodDelete, path: "/api/v1/flows/1"},
-			{method: http.MethodPost, path: "/api/v1/libraries/movies/scan"},
+			{method: http.MethodPost, path: "/api/v1/libraries/1/scan"},
 			{method: http.MethodPost, path: "/api/v1/session", body: `{"password":"x"}`},
 		} {
 			c.plain, c.header = true, header
@@ -276,10 +276,11 @@ func TestErrorShapes(t *testing.T) {
 	// Missing things.
 	wantError(t, f.get("/api/v1/flows/999"), http.StatusNotFound, CodeNotFound)
 	wantError(t, f.get("/api/v1/flows/abc"), http.StatusNotFound, CodeNotFound)
+	wantError(t, f.get("/api/v1/libraries/999"), http.StatusNotFound, CodeNotFound)
 	wantError(t, f.get("/api/v1/libraries/ghost"), http.StatusNotFound, CodeNotFound)
-	wantError(t, f.get("/api/v1/libraries/ghost/files"), http.StatusNotFound, CodeNotFound)
-	wantError(t, f.send(http.MethodPost, "/api/v1/libraries/ghost/scan", nil), http.StatusNotFound, CodeNotFound)
-	wantError(t, f.send(http.MethodDelete, "/api/v1/libraries/ghost", nil), http.StatusNotFound, CodeNotFound)
+	wantError(t, f.get("/api/v1/libraries/999/files"), http.StatusNotFound, CodeNotFound)
+	wantError(t, f.send(http.MethodPost, "/api/v1/libraries/999/scan", nil), http.StatusNotFound, CodeNotFound)
+	wantError(t, f.send(http.MethodDelete, "/api/v1/libraries/999", nil), http.StatusNotFound, CodeNotFound)
 	wantError(t, f.get("/api/v1/jobs/999"), http.StatusNotFound, CodeNotFound)
 	wantError(t, f.get("/api/v1/jobs?library=ghost"), http.StatusNotFound, CodeNotFound)
 	wantError(t, f.send(http.MethodDelete, "/api/v1/arrs/ghost", nil), http.StatusNotFound, CodeNotFound)
@@ -293,13 +294,14 @@ func TestErrorShapes(t *testing.T) {
 	wantError(t, f.send(http.MethodPost, "/api/v1/flows", fmt.Sprintf(`{"name":%q}`, strings.Repeat("x", maxBodyBytes))), http.StatusRequestEntityTooLarge, CodeInvalid)
 	wantError(t, f.get("/api/v1/jobs?limit=-1"), http.StatusBadRequest, CodeInvalid)
 	wantError(t, f.get("/api/v1/jobs?state=sleeping"), http.StatusBadRequest, CodeInvalid)
-	wantError(t, f.get("/api/v1/libraries/movies/files?status=odd"), http.StatusBadRequest, CodeInvalid)
-	wantError(t, f.get("/api/v1/libraries/movies/files?sort=colour"), http.StatusBadRequest, CodeInvalid)
+	moviesPath := f.libraryPath("movies")
+	wantError(t, f.get(moviesPath+"/files?status=odd"), http.StatusBadRequest, CodeInvalid)
+	wantError(t, f.get(moviesPath+"/files?sort=colour"), http.StatusBadRequest, CodeInvalid)
 	wantError(t, f.get("/api/v1/fs?path=relative"), http.StatusBadRequest, CodeInvalid)
 	wantError(t, f.get("/api/v1/fs?path="+filepath.Join(f.media, "gone")), http.StatusBadRequest, CodeInvalid)
 	wantError(t, f.send(http.MethodPost, "/api/v1/jobs/cancel", JobActionRequest{}), http.StatusBadRequest, CodeInvalid)
 	wantError(t, f.send(http.MethodPost, "/api/v1/jobs/retry", JobActionRequest{States: []string{"running"}}), http.StatusBadRequest, CodeInvalid)
-	wantError(t, f.send(http.MethodPost, "/api/v1/libraries/movies/requeue", RequeueRequest{}), http.StatusBadRequest, CodeInvalid)
+	wantError(t, f.send(http.MethodPost, moviesPath+"/requeue", RequeueRequest{}), http.StatusBadRequest, CodeInvalid)
 
 	// A flow with error issues is a 422 that lists them.
 	broken := flow.Graph{Nodes: []flow.Node{{ID: "in", Type: "input"}}, Edges: []flow.Edge{}}
@@ -337,7 +339,7 @@ func TestErrorShapes(t *testing.T) {
 		return write
 	}
 	for field, write := range map[string]LibraryWrite{
-		"name":              library(func(w *LibraryWrite) { w.Name = "TV Shows" }),
+		"name":              library(func(w *LibraryWrite) { w.Name = "   " }),
 		"path":              library(func(w *LibraryWrite) { w.Path = "relative/path" }),
 		"flow_id":           library(func(w *LibraryWrite) { w.FlowID = 999 }),
 		"arr":               library(func(w *LibraryWrite) { w.Arr = "ghost" }),
@@ -391,31 +393,46 @@ func TestErrorShapes(t *testing.T) {
 	// A library the anvil.toml import paused over its folders can be edited
 	// while it stays paused, and resumed only once they are fixed.
 	misplaced := config.LibraryConfig{Name: "scratch", Path: filepath.Join(tempDir, "scratch"), FlowID: seeded.ID, Paused: true}.WithDefaults()
-	if _, err := f.state.CreateLibrary(context.Background(), misplaced, time.Now()); err != nil {
+	createdScratch, err := f.state.CreateLibrary(context.Background(), misplaced, time.Now())
+	if err != nil {
 		t.Fatal(err)
 	}
-	imported := want[Library](t, f.get("/api/v1/libraries/scratch"), http.StatusOK).LibraryWrite
+	scratchPath := fmt.Sprintf("/api/v1/libraries/%d", createdScratch.ID)
+	imported := want[Library](t, f.get(scratchPath), http.StatusOK).LibraryWrite
 	imported.Priority = 3
-	want[Library](t, f.send(http.MethodPut, "/api/v1/libraries/scratch", imported), http.StatusOK)
+	want[Library](t, f.send(http.MethodPut, scratchPath, imported), http.StatusOK)
 	imported.Paused = false
-	if refused := wantError(t, f.send(http.MethodPut, "/api/v1/libraries/scratch", imported), http.StatusBadRequest, CodeInvalid); refused.Field != "path" {
+	if refused := wantError(t, f.send(http.MethodPut, scratchPath, imported), http.StatusBadRequest, CodeInvalid); refused.Field != "path" {
 		t.Errorf("resuming a library inside temp_dir = %+v, want field path", refused)
 	}
 	imported.Path = filepath.Join(filepath.Dir(f.media), "scratch")
-	want[Library](t, f.send(http.MethodPut, "/api/v1/libraries/scratch", imported), http.StatusOK)
-	wantNoContent(t, f.send(http.MethodDelete, "/api/v1/libraries/scratch", nil))
+	want[Library](t, f.send(http.MethodPut, scratchPath, imported), http.StatusOK)
+	wantNoContent(t, f.send(http.MethodDelete, scratchPath, nil))
 
-	if taken := wantError(t, f.send(http.MethodPost, "/api/v1/libraries", LibraryWrite{Name: "movies", Path: "/srv/other", FlowID: seeded.ID}), http.StatusConflict, CodeConflict); taken.Field != "name" {
+	if taken := wantError(t, f.send(http.MethodPost, "/api/v1/libraries", LibraryWrite{Name: "Movies", Path: "/srv/other", FlowID: seeded.ID}), http.StatusConflict, CodeConflict); taken.Field != "name" {
 		t.Errorf("taken library name = %+v, want field name", taken)
 	}
 
-	// An update cannot rename a library.
-	current := want[Library](t, f.get("/api/v1/libraries/movies"), http.StatusOK).LibraryWrite
-	renamed := current
-	renamed.Name = "films"
-	if refused := wantError(t, f.send(http.MethodPut, "/api/v1/libraries/movies", renamed), http.StatusBadRequest, CodeInvalid); refused.Field != "name" {
-		t.Errorf("rename = %+v", refused)
+	// Libraries can carry free-form names and be renamed in place while keeping
+	// their ID, and renaming onto another library's name is rejected.
+	showsFolder := filepath.Join(filepath.Dir(f.media), "shows")
+	showsLib := want[Library](t, f.send(http.MethodPost, "/api/v1/libraries", LibraryWrite{Name: "TV Shows (4K)", Path: showsFolder, FlowID: seeded.ID}), http.StatusCreated)
+	current := want[Library](t, f.get(moviesPath), http.StatusOK).LibraryWrite
+	clash := current
+	clash.Name = "tv shows (4k)"
+	if refused := wantError(t, f.send(http.MethodPut, moviesPath, clash), http.StatusConflict, CodeConflict); refused.Field != "name" {
+		t.Errorf("rename clash = %+v, want field name", refused)
 	}
+	renamed := current
+	renamed.Name = "Films & Cinema"
+	gotRenamed := want[Library](t, f.send(http.MethodPut, moviesPath, renamed), http.StatusOK)
+	if gotRenamed.Name != "Films & Cinema" {
+		t.Fatalf("renamed = %+v", gotRenamed)
+	}
+	// Restore "movies" for the rest of the test and drop the extra library.
+	renamed.Name = "movies"
+	want[Library](t, f.send(http.MethodPut, moviesPath, renamed), http.StatusOK)
+	wantNoContent(t, f.send(http.MethodDelete, fmt.Sprintf("/api/v1/libraries/%d", showsLib.ID), nil))
 
 	// Arr connections.
 	for field, write := range map[string]ArrWrite{
@@ -632,5 +649,59 @@ func TestWithoutABuildThePageSaysSo(t *testing.T) {
 	want[Status](t, f.get("/api/v1/status"), http.StatusOK)
 	if policy := f.get("/").Header().Get("Content-Security-Policy"); !strings.Contains(policy, "script-src 'self';") {
 		t.Fatalf("Content-Security-Policy = %q", policy)
+	}
+}
+
+func TestLibraryRenameAndDisableLifecycle(t *testing.T) {
+	f := newFixture(t, "", nil)
+	filmPath := filepath.Join(f.media, "film.mkv")
+	if err := os.WriteFile(filmPath, make([]byte, 1024), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oldTime := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filmPath, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	seeded := f.defaultFlow()
+
+	// Create with a free-form name containing spaces and punctuation.
+	created := want[Library](t, f.send(http.MethodPost, "/api/v1/libraries", LibraryWrite{
+		Name:   "Feature Films (4K)",
+		Path:   f.media,
+		FlowID: seeded.ID,
+	}), http.StatusCreated)
+	if created.ID <= 0 || created.Name != "Feature Films (4K)" || created.Disabled {
+		t.Fatalf("created = %+v", created)
+	}
+	libPath := fmt.Sprintf("/api/v1/libraries/%d", created.ID)
+
+	// Rename + disable via PUT on the stable numeric id.
+	updated := want[Library](t, f.send(http.MethodPut, libPath, LibraryWrite{
+		Name:     "Cinema Archive",
+		Path:     f.media,
+		FlowID:   seeded.ID,
+		Disabled: true,
+	}), http.StatusOK)
+	if updated.ID != created.ID || updated.Name != "Cinema Archive" || !updated.Disabled {
+		t.Fatalf("updated = %+v", updated)
+	}
+
+	// Disabled libraries refuse scans and requeues with 409 Conflict.
+	wantError(t, f.send(http.MethodPost, libPath+"/scan", nil), http.StatusConflict, CodeConflict)
+	wantError(t, f.send(http.MethodPost, libPath+"/requeue", RequeueRequest{Paths: []string{"film.mkv"}}), http.StatusConflict, CodeConflict)
+
+	// Re-enabling allows scanning again under the renamed library.
+	enabled := want[Library](t, f.send(http.MethodPut, libPath, LibraryWrite{
+		Name:     "Cinema Archive",
+		Path:     f.media,
+		FlowID:   seeded.ID,
+		Disabled: false,
+	}), http.StatusOK)
+	if enabled.Disabled {
+		t.Fatalf("enabled = %+v, want disabled=false", enabled)
+	}
+	scan := want[ScanResult](t, f.send(http.MethodPost, libPath+"/scan", nil), http.StatusOK)
+	if scan.EnqueuedJobs != 1 {
+		t.Fatalf("scan after re-enable = %+v, want 1 enqueued job", scan)
 	}
 }

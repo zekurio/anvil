@@ -25,10 +25,11 @@ func (s *SQLiteStore) ForceOccurrence(ctx context.Context, input ForceOccurrence
 	}
 	defer rollback(tx)
 
-	library, err := requireLibraryRowTx(ctx, tx, input.LibraryName, input.LibraryCreatedAt)
+	library, err := requireLibraryRowTx(ctx, tx, input.LibraryID, input.LibraryName, input.LibraryCreatedAt)
 	if err != nil {
 		return ForceOccurrenceResult{}, err
 	}
+	input.LibraryName = domain.LibraryName(library.Name)
 	active, err := activeWorkForOccurrencePathTx(ctx, tx, input.LibraryName, input.SourceRelativePath, input.AssetRelativePath)
 	if err != nil {
 		return ForceOccurrenceResult{}, err

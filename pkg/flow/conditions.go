@@ -77,6 +77,46 @@ func (n Node) Libraries() ([]string, bool) {
 	return decoded.list("libraries"), true
 }
 
+// RenameLibrary returns a copy of g with oldName replaced by newName in every
+// check.library node, and reports whether any node changed. The resulting list
+// stays sorted and deduplicated, as FieldLibraryList decodes it.
+func RenameLibrary(g Graph, oldName, newName string) (Graph, bool) {
+	if oldName == "" || newName == "" || oldName == newName {
+		return g, false
+	}
+	changed := false
+	nodes := make([]Node, len(g.Nodes))
+	copy(nodes, g.Nodes)
+	for i, node := range nodes {
+		names, ok := node.Libraries()
+		if !ok || !slices.Contains(names, oldName) {
+			continue
+		}
+		updated := make([]string, 0, len(names))
+		for _, name := range names {
+			if name == oldName {
+				updated = append(updated, newName)
+			} else {
+				updated = append(updated, name)
+			}
+		}
+		slices.Sort(updated)
+		updated = slices.Compact(updated)
+		opts := make(map[string]any, len(node.Options))
+		for k, v := range node.Options {
+			opts[k] = v
+		}
+		opts["libraries"] = updated
+		nodes[i].Options = opts
+		changed = true
+	}
+	if !changed {
+		return g, false
+	}
+	g.Nodes = nodes
+	return g, true
+}
+
 func checkPathNode() nodeDef {
 	return nodeDef{
 		NodeType: NodeType{

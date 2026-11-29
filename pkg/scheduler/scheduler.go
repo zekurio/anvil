@@ -66,17 +66,19 @@ type Scheduler struct {
 }
 
 type activeAssignment struct {
-	jobID   domain.JobID
-	label   string
-	library domain.LibraryName
-	threads int
-	cancel  context.CancelCauseFunc
+	jobID     domain.JobID
+	label     string
+	libraryID int64
+	library   domain.LibraryName
+	threads   int
+	cancel    context.CancelCauseFunc
 }
 
 type activeSnapshot struct {
-	count     int
-	threads   int
-	byLibrary map[domain.LibraryName]int
+	count       int
+	threads     int
+	byLibrary   map[domain.LibraryName]int
+	byLibraryID map[int64]int
 }
 
 type leasedAssignment struct {
@@ -162,7 +164,7 @@ func (s *Scheduler) scheduleAvailable(ctx context.Context, limit int) (int, erro
 		return 0, nil
 	}
 
-	leased, err := s.leaseAvailable(ctx, cfg, active.byLibrary, maxJobs)
+	leased, err := s.leaseAvailable(ctx, cfg, active, maxJobs)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		releaseErr := s.releaseLeased(context.WithoutCancel(ctx), leased)
 		return 0, errors.Join(err, ctxErr, releaseErr)
@@ -178,7 +180,7 @@ func (s *Scheduler) scheduleAvailable(ctx context.Context, limit int) (int, erro
 		// external encoder runs, so one early job must not claim every thread.
 		threadCap = 1 + (allocator.TotalThreads-1)/workerCount
 	}
-	started, dispatchErr := s.dispatchLeased(ctx, leased, allocator, availableThreads, active.count, threadCap)
+	started, dispatchErr := s.dispatchLeased(ctx, cfg, leased, allocator, availableThreads, active.count, threadCap)
 	if err != nil || dispatchErr != nil {
 		return started, errors.Join(err, dispatchErr)
 	}
@@ -205,11 +207,17 @@ func (s *Scheduler) ActiveCount() int {
 // is terminal the moment the cancel commits, while its worker may still be
 // stopping ffmpeg and removing its part file.
 func (s *Scheduler) RunningJobs(library domain.LibraryName) []domain.JobID {
+	var libraryID int64
+	if s.ConfigProvider != nil {
+		if cfgLib, ok := s.ConfigProvider().FindLibrary(library); ok {
+			libraryID = cfgLib.ID
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var jobs []domain.JobID
 	for _, assignment := range s.active {
-		if assignment.library == library {
+		if assignment.library == library || (libraryID > 0 && assignment.libraryID == libraryID) {
 			jobs = append(jobs, assignment.jobID)
 		}
 	}
@@ -307,16 +315,21 @@ func (s *Scheduler) allocator(cfg config.Config) resources.Allocator {
 }
 
 // eligibleLibrariesForCounts lists the libraries a job may be leased from
-// right now. A paused library is left out, so its jobs stay pending while the
-// ones already running finish; so is a library at its concurrency limit.
-func eligibleLibrariesForCounts(cfg config.Config, activeByLibrary map[domain.LibraryName]int) []domain.LibraryName {
+// right now. A paused or disabled library is left out, so its jobs stay
+// pending while the ones already running finish; so is a library at its
+// concurrency limit.
+func eligibleLibrariesForCounts(cfg config.Config, activeByLibrary map[domain.LibraryName]int, activeByID map[int64]int) []domain.LibraryName {
 	allowed := make([]domain.LibraryName, 0, len(cfg.Libraries))
 	for libraryName, library := range cfg.Libraries {
 		name := domain.LibraryName(libraryName)
-		if library.Paused {
+		if library.Paused || library.Disabled {
 			continue
 		}
-		if library.ConcurrencyLimit > 0 && activeByLibrary[name] >= library.ConcurrencyLimit {
+		active := activeByLibrary[name]
+		if library.ID > 0 && activeByID[library.ID] > active {
+			active = activeByID[library.ID]
+		}
+		if library.ConcurrencyLimit > 0 && active >= library.ConcurrencyLimit {
 			continue
 		}
 		allowed = append(allowed, name)
@@ -324,10 +337,14 @@ func eligibleLibrariesForCounts(cfg config.Config, activeByLibrary map[domain.Li
 	return allowed
 }
 
-func (s *Scheduler) leaseAvailable(ctx context.Context, cfg config.Config, activeByLibrary map[domain.LibraryName]int, maxJobs int) ([]leasedAssignment, error) {
-	counts := make(map[domain.LibraryName]int, len(activeByLibrary))
-	for library, count := range activeByLibrary {
+func (s *Scheduler) leaseAvailable(ctx context.Context, cfg config.Config, active activeSnapshot, maxJobs int) ([]leasedAssignment, error) {
+	counts := make(map[domain.LibraryName]int, len(active.byLibrary))
+	for library, count := range active.byLibrary {
 		counts[library] = count
+	}
+	countsByID := make(map[int64]int, len(active.byLibraryID))
+	for id, count := range active.byLibraryID {
+		countsByID[id] = count
 	}
 	leaseDuration := s.LeaseDuration
 	if leaseDuration <= 0 {
@@ -340,7 +357,7 @@ func (s *Scheduler) leaseAvailable(ctx context.Context, cfg config.Config, activ
 			return leased, err
 		}
 
-		allowed := eligibleLibrariesForCounts(cfg, counts)
+		allowed := eligibleLibrariesForCounts(cfg, counts, countsByID)
 		if len(allowed) == 0 {
 			if len(leased) == 0 {
 				slog.Debug("scheduler has no eligible libraries")
@@ -366,11 +383,14 @@ func (s *Scheduler) leaseAvailable(ctx context.Context, cfg config.Config, activ
 			leaseDeadline: leaseDeadline,
 		})
 		counts[job.LibraryName]++
+		if library, ok := cfg.FindLibrary(job.LibraryName); ok && library.ID > 0 {
+			countsByID[library.ID]++
+		}
 	}
 	return leased, nil
 }
 
-func (s *Scheduler) dispatchLeased(ctx context.Context, leased []leasedAssignment, allocator resources.Allocator, availableThreads int, activeBefore int, threadCap int) (int, error) {
+func (s *Scheduler) dispatchLeased(ctx context.Context, cfg config.Config, leased []leasedAssignment, allocator resources.Allocator, availableThreads int, activeBefore int, threadCap int) (int, error) {
 	if len(leased) == 0 {
 		return 0, nil
 	}
@@ -392,9 +412,13 @@ func (s *Scheduler) dispatchLeased(ctx context.Context, leased []leasedAssignmen
 			WorkerID:  leasedAssignment.workerID,
 			Resources: allocation,
 		}
+		var libraryID int64
+		if library, ok := cfg.FindLibrary(assignment.Job.LibraryName); ok {
+			libraryID = library.ID
+		}
 		slog.Info("worker scheduled", "worker", assignment.WorkerID, "job", assignment.Job.Label(), "library", string(assignment.Job.LibraryName), "threads", allocation.Threads, "active_workers", activeBefore+i+1, "lease_deadline", leasedAssignment.leaseDeadline)
 		jobCtx, cancel := context.WithCancelCause(workerCtx)
-		s.register(assignment, cancel)
+		s.register(assignment, libraryID, cancel)
 		s.workerWG.Add(1)
 		go s.runWorker(jobCtx, cancel, assignment)
 		started++
@@ -435,18 +459,19 @@ func (s *Scheduler) runWorker(ctx context.Context, cancel context.CancelCauseFun
 	slog.Info("worker finished", "worker", assignment.WorkerID, "job", assignment.Job.Label(), "library", string(assignment.Job.LibraryName), "duration", time.Since(started))
 }
 
-func (s *Scheduler) register(assignment Assignment, cancel context.CancelCauseFunc) {
+func (s *Scheduler) register(assignment Assignment, libraryID int64, cancel context.CancelCauseFunc) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.active == nil {
 		s.active = make(map[string]activeAssignment)
 	}
 	s.active[assignment.WorkerID] = activeAssignment{
-		jobID:   assignment.Job.ID,
-		label:   assignment.Job.Label(),
-		library: assignment.Job.LibraryName,
-		threads: assignment.Resources.Threads,
-		cancel:  cancel,
+		jobID:     assignment.Job.ID,
+		label:     assignment.Job.Label(),
+		libraryID: libraryID,
+		library:   assignment.Job.LibraryName,
+		threads:   assignment.Resources.Threads,
+		cancel:    cancel,
 	}
 }
 
@@ -478,11 +503,15 @@ func (s *Scheduler) activeSnapshot() activeSnapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	snapshot := activeSnapshot{
-		count:     len(s.active),
-		byLibrary: make(map[domain.LibraryName]int, len(s.active)),
+		count:       len(s.active),
+		byLibrary:   make(map[domain.LibraryName]int, len(s.active)),
+		byLibraryID: make(map[int64]int, len(s.active)),
 	}
 	for _, assignment := range s.active {
 		snapshot.byLibrary[assignment.library]++
+		if assignment.libraryID > 0 {
+			snapshot.byLibraryID[assignment.libraryID]++
+		}
 		snapshot.threads += assignment.threads
 	}
 	return snapshot

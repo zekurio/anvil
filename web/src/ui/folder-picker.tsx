@@ -28,7 +28,7 @@ export interface FolderPickerProps {
 /** A dialog that browses the daemon's filesystem through GET /fs. */
 export function FolderPicker(props: FolderPickerProps) {
   return (
-    <Dialog open={props.open} onClose={props.onClose} size="lg" title={props.title ?? (props.files ? "Choose a file" : "Choose a folder")}>
+    <Dialog open={props.open} onClose={props.onClose} showClose={false} size="lg" title={props.title ?? (props.files ? "Choose a file" : "Choose a folder")}>
       {/* Mounted per open, so each time starts at initialPath with a fresh listing. */}
       <Show when={props.open}>
         <Browser {...props} />
@@ -59,7 +59,13 @@ function Browser(props: FolderPickerProps) {
 
   return (
     <div class="av-picker">
-      <Errored fallback={(err, reset) => <ErrorState title="This folder could not be listed" error={err()} onRetry={reset} />}>
+      <Errored
+        fallback={(err, reset) => (
+          <ErrorState title="This folder could not be listed" error={err()} onRetry={reset}>
+            <Button onClick={() => props.onClose()}>Cancel</Button>
+          </ErrorState>
+        )}
+      >
         <Loading fallback={<LoadingState label="Listing folder" />}>
           <form
             class="av-picker-bar"

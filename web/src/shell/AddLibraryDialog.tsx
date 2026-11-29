@@ -15,8 +15,19 @@ export function openAddLibrary(): void {
   setOpen(true);
 }
 
-// webapi.LibraryWrite.Name: 1-64 characters of a-z, 0-9, "-", and "_".
-const NAME = /^[a-z0-9_-]{1,64}$/;
+// Matches pkg/config MaxLibraryNameLength.
+const MAX_NAME_LENGTH = 80;
+
+function nameProblem(raw: string): string | undefined {
+  const trimmed = raw.trim();
+  if (trimmed === "") return "Give the library a name.";
+  if ([...trimmed].length > MAX_NAME_LENGTH) return `A library name can have at most ${MAX_NAME_LENGTH} characters.`;
+  for (const ch of trimmed) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) return "Library name must not contain control characters.";
+  }
+  return undefined;
+}
 
 interface Draft extends IntakeValues {
   name: string;
@@ -38,10 +49,11 @@ const START_HINT = {
 /** What a new library starts with beyond the form's fields. Everything else is edited on its Settings tab. */
 function toWrite(draft: Draft, flowId: number): LibraryWrite {
   return {
-    name: draft.name,
+    name: draft.name.trim(),
     path: draft.path,
     flow_id: flowId,
     paused: !draft.start,
+    disabled: false,
     priority: 0,
     concurrency_limit: 0,
     scan_interval: "",
@@ -82,7 +94,7 @@ function AddLibraryForm() {
   /** Checks what the browser can check; the daemon has the last word. */
   const validate = (): boolean => {
     const next: Record<string, string | undefined> = {
-      name: NAME.test(draft.name) ? undefined : draft.name === "" ? "Give the library a name." : 'Must be 1 to 64 characters of a-z, 0-9, - and _.',
+      name: nameProblem(draft.name),
       path: draft.path.startsWith("/") ? undefined : "Must be an absolute path.",
       flow_id: flowId() === undefined ? "Create a flow under Flows first." : undefined,
     };
@@ -113,9 +125,9 @@ function AddLibraryForm() {
     setSaving(false);
     if (!library) return;
     setOpen(false);
-    navigate(`/libraries/${encodeURIComponent(library.name)}`);
+    navigate(`/libraries/${library.id}`);
     // The first scan runs by itself: a library without files has nothing to show. Its result arrives as its own toast.
-    void scanLibrary(library.name);
+    void scanLibrary(library.id, library.name);
   };
 
   return (
@@ -137,8 +149,8 @@ function AddLibraryForm() {
     >
       <form id="add-library" class="av-stack" novalidate onSubmit={submit}>
         <Show when={general()}>{(message) => <Banner tone="danger">{message()}</Banner>}</Show>
-        <Field label="Name" htmlFor={FIELD_IDS.name} hint="a-z, 0-9, - and _. Cannot be changed later." error={errors.name}>
-          <Input id={FIELD_IDS.name} mono autocomplete="off" spellcheck={false} placeholder="movies" invalid={!!errors.name} value={draft.name} onInput={(event) => edit("name", (d) => void (d.name = event.currentTarget.value))} />
+        <Field label="Name" htmlFor={FIELD_IDS.name} error={errors.name}>
+          <Input id={FIELD_IDS.name} maxlength={MAX_NAME_LENGTH} autocomplete="off" placeholder="Movies" invalid={!!errors.name} value={draft.name} onInput={(event) => edit("name", (d) => void (d.name = event.currentTarget.value))} />
         </Field>
         <Field label="Folder" htmlFor={FIELD_IDS.path} error={errors.path}>
           <div class="av-row av-row-nowrap">

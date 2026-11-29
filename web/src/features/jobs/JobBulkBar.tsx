@@ -15,7 +15,7 @@ export interface BulkJob {
 }
 
 export interface BulkRequeue {
-  library: string;
+  libraryId: number;
   /** Library-relative paths of the selected files that can be queued again: everything not queued or running. */
   paths: string[];
   /** How many of those were already processed. */
@@ -79,7 +79,7 @@ export function JobBulkBar(props: JobBulkBarProps) {
       });
       if (!agreed) return;
     }
-    await act("requeue", () => requeueFiles(target.library, target.paths));
+    await act("requeue", () => requeueFiles(target.libraryId, target.paths));
   };
 
   return (

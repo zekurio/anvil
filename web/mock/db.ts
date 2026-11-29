@@ -10,6 +10,7 @@ export const VERSION = "0.5.0";
 export const WORKERS = 2;
 
 export interface StoredLibrary extends LibraryWrite {
+  id: number;
   last_scan_at?: string;
   created_at: string;
   updated_at: string;
@@ -31,10 +32,11 @@ export function pathsOverlap(a: string, b: string): boolean {
 
 function initialLibraries(now: number): StoredLibrary[] {
   const at = (minutesAgo: number) => new Date(now - minutesAgo * 60_000).toISOString();
-  const base = { paused: false, priority: 0, concurrency_limit: 0, scan_interval: "", arr: "", rule_fallback: "allow" as const, stable_for: "5m", package_mode: "file" as const, ignorable_globs: DEFAULT_IGNORABLE_GLOBS };
+  const base = { paused: false, disabled: false, priority: 0, concurrency_limit: 0, scan_interval: "", arr: "", rule_fallback: "allow" as const, stable_for: "5m", package_mode: "file" as const, ignorable_globs: DEFAULT_IGNORABLE_GLOBS };
   return [
     {
       ...base,
+      id: 1,
       name: "anime",
       path: "/media/anime",
       flow_id: 1,
@@ -47,6 +49,7 @@ function initialLibraries(now: number): StoredLibrary[] {
     },
     {
       ...base,
+      id: 2,
       name: "downloads",
       path: "/downloads/complete",
       // "Hand off to Sonarr": its flow moves every result to /downloads/import.
@@ -69,6 +72,7 @@ function initialLibraries(now: number): StoredLibrary[] {
     },
     {
       ...base,
+      id: 3,
       name: "movies",
       path: "/media/movies",
       flow_id: 1,
@@ -83,7 +87,7 @@ function initialLibraries(now: number): StoredLibrary[] {
       created_at: at(60 * 24 * 41),
       updated_at: at(60 * 24 * 9),
     },
-    { ...base, name: "tv", path: "/media/tv", flow_id: 1, arr: "sonarr", rules: [], last_scan_at: at(26), created_at: at(60 * 24 * 38), updated_at: at(60 * 24 * 12) },
+    { ...base, id: 4, name: "tv", path: "/media/tv", flow_id: 1, arr: "sonarr", rules: [], last_scan_at: at(26), created_at: at(60 * 24 * 38), updated_at: at(60 * 24 * 12) },
   ];
 }
 
@@ -101,6 +105,7 @@ export const db = {
   ] as StoredArr[],
   nextJobId: 4200,
   nextFlowId: 5,
+  nextLibraryId: 5,
   /** The [daemon] values saved in the web UI (PUT /settings/daemon). */
   daemonSettings: {} as Partial<DaemonValues>,
   /** What GET /encoders reports; POST /_mock/encoders switches it. */
@@ -134,11 +139,11 @@ function startJob(file: MockFile, at: number): void {
 }
 
 function nextQueued(): MockFile | undefined {
-  const paused = new Set(db.libraries.filter((l) => l.paused).map((l) => l.name));
+  const stopped = new Set(db.libraries.filter((l) => l.paused || l.disabled).map((l) => l.name));
   const limited = new Map(db.libraries.filter((l) => l.concurrency_limit > 0).map((l) => [l.name, l.concurrency_limit]));
   const priority = new Map(db.libraries.map((l) => [l.name, l.priority]));
   return db.files
-    .filter((f) => f.status === "queued" && !paused.has(f.library))
+    .filter((f) => f.status === "queued" && !stopped.has(f.library))
     .filter((f) => (limited.get(f.library) ?? Infinity) > db.files.filter((r) => r.library === f.library && r.status === "running").length)
     .sort((a, b) => (priority.get(b.library) ?? 0) - (priority.get(a.library) ?? 0) || (a.job_id ?? 0) - (b.job_id ?? 0))[0];
 }
@@ -197,7 +202,12 @@ export function progressOf(file: MockFile, at = Date.now()): Progress | undefine
 /* ---------- views ---------- */
 
 export function findLibrary(name: string): StoredLibrary | undefined {
-  return db.libraries.find((l) => l.name === name);
+  const lower = name.toLowerCase();
+  return db.libraries.find((l) => l.name.toLowerCase() === lower);
+}
+
+export function findLibraryById(id: number): StoredLibrary | undefined {
+  return db.libraries.find((l) => l.id === id);
 }
 
 export function statsOf(name: string): LibraryStats {

@@ -31,7 +31,7 @@ func (j *vanishingJobs) CancelJobs(ctx context.Context, request control.JobCance
 // scanOne scans a library and returns the one job it queued.
 func (f *fixture) scanOne(library string) domain.JobID {
 	f.t.Helper()
-	if scan := want[ScanResult](f.t, f.send(http.MethodPost, "/api/v1/libraries/"+library+"/scan", nil), http.StatusOK); scan.EnqueuedJobs != 1 {
+	if scan := want[ScanResult](f.t, f.send(http.MethodPost, f.libraryPath(library)+"/scan", nil), http.StatusOK); scan.EnqueuedJobs != 1 {
 		f.t.Fatalf("scan of %s = %+v, want one job", library, scan)
 	}
 	jobs := want[JobList](f.t, f.get("/api/v1/jobs?library="+library), http.StatusOK)
@@ -60,11 +60,11 @@ func TestCancelOfAJobThatVanishesMeanwhile(t *testing.T) {
 	if err := os.Chtimes(episode, settled, settled); err != nil {
 		t.Fatal(err)
 	}
-	want[Library](t, f.send(http.MethodPost, "/api/v1/libraries", LibraryWrite{Name: "shows", Path: other, FlowID: f.defaultFlow().ID}), http.StatusCreated)
+	shows := want[Library](t, f.send(http.MethodPost, "/api/v1/libraries", LibraryWrite{Name: "shows", Path: other, FlowID: f.defaultFlow().ID}), http.StatusCreated)
 	gone := f.scanOne("shows")
 
 	f.server.Jobs = &vanishingJobs{Jobs: f.server.Jobs, before: func() {
-		if _, err := f.state.DeleteLibrary(context.Background(), "shows", func() []domain.JobID { return nil }); err != nil {
+		if _, err := f.state.DeleteLibrary(context.Background(), shows.ID, func() []domain.JobID { return nil }); err != nil {
 			t.Error(err)
 		}
 	}}

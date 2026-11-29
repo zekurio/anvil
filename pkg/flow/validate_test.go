@@ -279,10 +279,15 @@ func TestValidateOptions(t *testing.T) {
 		want     []Issue
 	}{
 		{
+			name:     "library name with spaces and capitals is valid",
+			nodeType: typeCheckLibrary,
+			options:  `{"libraries": ["movies", "4K Movies (DE)"]}`,
+		},
+		{
 			name:     "library name that cannot be one",
 			nodeType: typeCheckLibrary,
-			options:  `{"libraries": ["movies", "My Films"]}`,
-			want:     []Issue{problem("n", "libraries", `"My Films" is not a library name. A name has 1 to 64 characters out of a-z, 0-9, "-", and "_".`)},
+			options:  `{"libraries": ["movies", "bad\nname"]}`,
+			want:     []Issue{problem("n", "libraries", `"bad\nname" is not a library name: library name must not contain control characters.`)},
 		},
 		{
 			name:     "no library chosen",

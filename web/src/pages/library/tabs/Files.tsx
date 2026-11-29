@@ -54,15 +54,17 @@ const probed = (value: string) => value || <span class="av-cell-muted">—</span
  * sorted and filtered by the daemon. The list needs only the library's name;
  * `library` is undefined until the list of libraries has answered.
  */
-export function FilesTab(props: { name: string; library: Library | undefined }) {
+export function FilesTab(props: { id: number; library: Library | undefined }) {
   const { status } = useAppData();
   const [filter, setFilter] = createSignal<Filter>("all");
   const [sort, setSort] = createSignal<{ key: FileSort; dir: "asc" | "desc" }>({ key: "path", dir: "asc" });
   const [page, setPage] = createSignal(0);
   const [opened, setOpened] = createSignal<LibraryFile | null>(null);
   const search = createDebounced();
-  // Constant for this component: the page is keyed by library name.
-  const name = () => props.name;
+  // Constant for this component: the page is keyed by library id.
+  const id = () => props.id;
+  const name = () => props.library?.name ?? "";
+  const disabled = () => props.library?.disabled ?? false;
 
   const query = createMemo(
     (): FileQuery => ({
@@ -74,8 +76,8 @@ export function FilesTab(props: { name: string; library: Library | undefined }) 
     }),
   );
   const list = createQuery(
-    () => keys.libraryFiles(name(), { ...query(), offset: page() * PAGE_SIZE }),
-    () => loadPage(page(), PAGE_SIZE, (offset) => api.libraries.files(name(), { ...query(), offset })),
+    () => keys.libraryFiles(id(), { ...query(), offset: page() * PAGE_SIZE }),
+    () => loadPage(page(), PAGE_SIZE, (offset) => api.libraries.files(id(), { ...query(), offset })),
     { deferred: true, poll: POLL_LIST },
   );
   const selection = createSelection(() => list().files, fileKey);
@@ -133,7 +135,13 @@ export function FilesTab(props: { name: string; library: Library | undefined }) 
             }
           >
             <Loading>
-              <JobBulkBar count={selection.count()} noun="file" jobs={bulkJobs()} requeue={{ library: name(), paths: requeueable().map((file) => file.path), done: requeueable().filter((file) => file.status === "done").length }} onClear={selection.clear} />
+              <JobBulkBar
+                count={selection.count()}
+                noun="file"
+                jobs={bulkJobs()}
+                requeue={disabled() ? undefined : { libraryId: id(), paths: requeueable().map((file) => file.path), done: requeueable().filter((file) => file.status === "done").length }}
+                onClear={selection.clear}
+              />
             </Loading>
           </Show>
           <Loading fallback={<LoadingRows label="Loading files" />}>
@@ -158,9 +166,11 @@ export function FilesTab(props: { name: string; library: Library | undefined }) 
                         when={props.library?.last_scan_at}
                         fallback={
                           <EmptyState icon="file-video" title="Not scanned yet">
-                            <Button variant="primary" icon="refresh-cw" busy={isScanning(name())} onClick={() => void scanLibrary(name())}>
-                              Scan library
-                            </Button>
+                            <Show when={!disabled()}>
+                              <Button variant="primary" icon="refresh-cw" busy={isScanning(id())} onClick={() => void scanLibrary(id(), name())}>
+                                Scan library
+                              </Button>
+                            </Show>
                           </EmptyState>
                         }
                       >
@@ -183,18 +193,18 @@ export function FilesTab(props: { name: string; library: Library | undefined }) 
         </Errored>
       </div>
       <Loading>
-        <Show when={openFile()}>{(file) => <FileSheet library={name()} file={file()} onClose={() => setOpened(null)} />}</Show>
+        <Show when={openFile()}>{(file) => <FileSheet libraryId={id()} disabled={disabled()} file={file()} onClose={() => setOpened(null)} />}</Show>
       </Loading>
     </div>
   );
 }
 
 /** The side sheet of one file: its job when it has one, otherwise what is known without one. */
-function FileSheet(props: { library: string; file: LibraryFile; onClose: () => void }) {
+function FileSheet(props: { libraryId: number; disabled: boolean; file: LibraryFile; onClose: () => void }) {
   const [queueing, setQueueing] = createSignal(false);
   const queue = async () => {
     setQueueing(true);
-    await requeueFiles(props.library, [props.file.path]);
+    await requeueFiles(props.libraryId, [props.file.path]);
     setQueueing(false);
   };
   return (
@@ -208,12 +218,14 @@ function FileSheet(props: { library: string; file: LibraryFile; onClose: () => v
           size="wide"
           onClose={props.onClose}
           footer={
-            <>
-              <span class="av-spacer" />
-              <Button size="sm" icon="play" busy={queueing()} onClick={queue}>
-                Queue file
-              </Button>
-            </>
+            props.disabled ? undefined : (
+              <>
+                <span class="av-spacer" />
+                <Button size="sm" icon="play" busy={queueing()} onClick={queue}>
+                  Queue file
+                </Button>
+              </>
+            )
           }
         >
           <div class="av-jobhead">

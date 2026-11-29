@@ -707,13 +707,15 @@ export type PackageMode = "auto" | "directory" | "file";
 
 /** How a library is published is not a library setting: the output node its flow ends at decides. */
 export interface LibraryWrite {
-  /** 1-64 characters of a-z, 0-9, "-", and "_". The identity; never changes. */
+  /** 1-80 printable characters, trimmed of surrounding whitespace. Unique case-insensitively and freely renamable. */
   name: string;
   /** Absolute root that is scanned. */
   path: string;
   flow_id: number;
   /** Keeps scanning and queueing but starts no new job. */
   paused: boolean;
+  /** Turns off watching, scanning, queueing, and processing. */
+  disabled: boolean;
   /** Higher runs first when work competes. */
   priority: number;
   /** Caps simultaneously running jobs; 0 means no cap. */
@@ -734,6 +736,7 @@ export interface LibraryWrite {
 }
 
 export interface Library extends LibraryWrite {
+  id: number;
   flow_name: string;
   stats: LibraryStats;
   last_scan_at?: string;
@@ -972,13 +975,13 @@ export interface ArrWrite {
 /* ---------- query parameters (route table in pkg/webapi/types.go) ---------- */
 
 /**
- * The keys GET /libraries/{name}/files sorts by. "status" orders by how much
+ * The keys GET /libraries/{id}/files sorts by. "status" orders by how much
  * attention a status needs: running, queued, failed, done, skipped, none.
  * The probe columns (container, video codec, resolution, audio) do not sort.
  */
 export type FileSort = "path" | "size" | "status" | "updated_at";
 
-/** GET /libraries/{name}/files. An offset at or past total answers an empty page with the real total. */
+/** GET /libraries/{id}/files. An offset at or past total answers an empty page with the real total. */
 export interface FileQuery {
   status?: FileStatus;
   /** Keeps files whose library-relative path contains it, ignoring case. */

@@ -126,8 +126,9 @@ func TestMigrationToVersion10(t *testing.T) {
 		applyScanForTest(t, ctx, state, library, scanTestEntry(1))
 		applyScanForTest(t, ctx, state, library, scanTestEntry(2))
 	}
-	// Take the database back to version 9: no ledger, no job flags, and
-	// reprocess among the library settings.
+	// Take the database back to version 9: no ledger, no job flags,
+	// name-keyed libraries without disabled, and reprocess among the library
+	// settings.
 	for _, statement := range []string{
 		`DROP TABLE published_outputs`,
 		`DROP INDEX jobs_target_idx`,
@@ -136,8 +137,24 @@ func TestMigrationToVersion10(t *testing.T) {
 		`ALTER TABLE jobs DROP COLUMN video_result`,
 		`CREATE UNIQUE INDEX jobs_target_idx ON jobs(source_id, ifnull(asset_id, 0))`,
 		`CREATE INDEX jobs_file_idx ON jobs(source_id, asset_id, state, updated_at)`,
+		`CREATE TABLE libraries_v9 (
+			name TEXT PRIMARY KEY,
+			path TEXT NOT NULL,
+			flow_id INTEGER NOT NULL REFERENCES flows(id) ON DELETE RESTRICT,
+			arr_name TEXT REFERENCES arrs(name) ON DELETE RESTRICT,
+			paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+			settings_json BLOB NOT NULL,
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL
+		)`,
+		`INSERT INTO libraries_v9 (name, path, flow_id, arr_name, paused, settings_json, created_at, updated_at)
+			SELECT name, path, flow_id, arr_name, paused, settings_json, created_at, updated_at FROM libraries`,
+		`DROP TABLE libraries`,
+		`ALTER TABLE libraries_v9 RENAME TO libraries`,
+		`CREATE INDEX libraries_flow_idx ON libraries(flow_id)`,
+		`CREATE INDEX libraries_arr_idx ON libraries(arr_name) WHERE arr_name IS NOT NULL`,
 		`UPDATE libraries SET settings_json = json_set(CAST(settings_json AS TEXT), '$.reprocess', json(CASE name WHEN 'downloads' THEN 'true' ELSE 'false' END))`,
-		`UPDATE schema_migrations SET version = 9 WHERE version = 10`,
+		`UPDATE schema_migrations SET version = 9 WHERE version = 11`,
 	} {
 		if _, err := state.db.ExecContext(ctx, statement); err != nil {
 			t.Fatalf("%s: %v", statement, err)

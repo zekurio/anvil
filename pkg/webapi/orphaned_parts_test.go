@@ -95,7 +95,7 @@ func TestDeleteLibraryReclaimsThePartsOfItsJobs(t *testing.T) {
 	f.failAttempt(staged, errors.New("daemon stopped"))
 	f.wantJobState(staged.job.Job.ID, domain.JobStatePending)
 
-	wantNoContent(t, f.send(http.MethodDelete, "/api/v1/libraries/inbox", nil))
+	wantNoContent(t, f.send(http.MethodDelete, f.libraryPath("inbox"), nil))
 	if _, err := os.Stat(staged.job.OutputPath); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("part file %s of a deleted job is still there (%v)", staged.job.OutputPath, err)
 	}

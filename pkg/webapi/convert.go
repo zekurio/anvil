@@ -62,10 +62,11 @@ func libraryConfig(write LibraryWrite) (config.LibraryConfig, error) {
 		})
 	}
 	library := config.LibraryConfig{
-		Name:             write.Name,
+		Name:             strings.TrimSpace(write.Name),
 		Path:             cleanPath(write.Path),
 		FlowID:           write.FlowID,
 		Paused:           write.Paused,
+		Disabled:         write.Disabled,
 		ScanInterval:     config.Duration{Duration: scanInterval},
 		Priority:         write.Priority,
 		ConcurrencyLimit: write.ConcurrencyLimit,
@@ -101,6 +102,7 @@ func libraryWrite(library config.LibraryConfig) LibraryWrite {
 		Path:             library.Path,
 		FlowID:           library.FlowID,
 		Paused:           library.Paused,
+		Disabled:         library.Disabled,
 		Priority:         library.Priority,
 		ConcurrencyLimit: library.ConcurrencyLimit,
 		ScanInterval:     optionalDuration(library.ScanInterval.Duration),

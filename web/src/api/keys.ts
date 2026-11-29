@@ -19,8 +19,8 @@ export const keys = {
 
   libraries: ["libraries"],
   libraryList: ["libraries", "list"],
-  library: (name: string) => ["libraries", "detail", name],
-  libraryFiles: (name: string, query: FileQuery = {}) => ["libraries", "detail", name, "files", query],
+  library: (id: number) => ["libraries", "detail", id],
+  libraryFiles: (id: number, query: FileQuery = {}) => ["libraries", "detail", id, "files", query],
 
   jobs: ["jobs"],
   jobList: (query: JobQuery = {}) => ["jobs", "list", query],

@@ -1,9 +1,9 @@
 // Library routes: CRUD, scan, the file list and requeue.
 
 import type { FileList, FileStatus, JobActionResult, LibraryList, LibraryWrite, RequeueRequest, Rule, ScanResult } from "../../src/api/types.ts";
-import { advance, db, DEFAULT_IGNORABLE_GLOBS, fileView, findLibrary, libraryView, pathsOverlap, TEMP_DIR, type StoredLibrary } from "../db.ts";
+import { advance, db, DEFAULT_IGNORABLE_GLOBS, fileView, findLibrary, findLibraryById, libraryView, pathsOverlap, TEMP_DIR, type StoredLibrary } from "../db.ts";
 import { discoverFiles, type MockFile } from "../fixtures/files.ts";
-import { moveOutputs } from "../flowcheck.ts";
+import { libraryNameProblem, moveOutputs } from "../flowcheck.ts";
 import { conflict, created, intParam, invalid, noContent, notFound, objectBody, type Context, type Router } from "../http.ts";
 
 const STATUSES: FileStatus[] = ["none", "queued", "running", "done", "failed", "skipped"];
@@ -12,8 +12,9 @@ const DURATION = /^(\d+(\.\d+)?(ns|us|ms|s|m|h))+$/;
 const RULE_OPS: Record<string, string[]> = { path: ["matches", "regex"], extension: ["is", "is_not"], size: ["gt", "lt"] };
 
 function find(ctx: Context): StoredLibrary {
-  const library = findLibrary(ctx.params.name ?? "");
-  if (!library) throw notFound(`Library "${ctx.params.name}"`);
+  const id = Number(ctx.params.id);
+  const library = Number.isInteger(id) && id > 0 ? findLibraryById(id) : undefined;
+  if (!library) throw notFound(`Library ${ctx.params.id}`);
   return library;
 }
 
@@ -77,9 +78,9 @@ function globs(value: unknown): string[] {
 
 /** Validates a write and fills what it leaves out. `existing` is set on PUT. */
 function parse(write: Partial<LibraryWrite>, existing?: StoredLibrary): LibraryWrite {
-  const name = existing?.name ?? write.name;
-  if (typeof name !== "string" || !/^[a-z0-9_-]{1,64}$/.test(name)) throw invalid('Must be 1 to 64 characters of a-z, 0-9, "-" and "_".', "name");
-  if (existing && write.name !== undefined && write.name !== existing.name) throw invalid("A library cannot be renamed.", "name");
+  const name = typeof write.name === "string" ? write.name.trim() : "";
+  const nameErr = libraryNameProblem(name);
+  if (nameErr) throw invalid(nameErr, "name");
   const path = absolute(write.path, "path");
   if (pathsOverlap(path, TEMP_DIR)) throw invalid(`${path} overlaps ${TEMP_DIR}, where anvil keeps its working files (daemon.temp_dir). A library folder must be outside it.`, "path");
   const clash = db.libraries.find((l) => l !== existing && pathsOverlap(path, l.path));
@@ -96,6 +97,7 @@ function parse(write: Partial<LibraryWrite>, existing?: StoredLibrary): LibraryW
     path,
     flow_id: write.flow_id as number,
     paused: write.paused === true,
+    disabled: write.disabled === true,
     priority: typeof write.priority === "number" ? write.priority : 0,
     concurrency_limit: count(write.concurrency_limit, "concurrency_limit"),
     scan_interval: duration(write.scan_interval, "scan_interval"),
@@ -139,21 +141,38 @@ export function libraryRoutes(router: Router): void {
     const write = parse(objectBody<Partial<LibraryWrite>>(ctx));
     if (findLibrary(write.name)) throw conflict(`A library named "${write.name}" already exists. Choose another name.`, "name");
     const at = new Date().toISOString();
-    const library: StoredLibrary = { ...write, created_at: at, updated_at: at };
+    const library: StoredLibrary = { id: db.nextLibraryId++, ...write, created_at: at, updated_at: at };
     db.libraries.push(library);
     return created(libraryView(library));
   });
 
-  router.on("GET", "/libraries/:name", (ctx) => libraryView(find(ctx)));
+  router.on("GET", "/libraries/:id", (ctx) => libraryView(find(ctx)));
 
-  router.on("PUT", "/libraries/:name", (ctx) => {
+  router.on("PUT", "/libraries/:id", (ctx) => {
     const library = find(ctx);
-    Object.assign(library, parse(objectBody<Partial<LibraryWrite>>(ctx), library), { updated_at: new Date().toISOString() });
+    const parsed = parse(objectBody<Partial<LibraryWrite>>(ctx), library);
+    const conflictLib = findLibrary(parsed.name);
+    if (conflictLib && conflictLib !== library) throw conflict(`Another library is already named "${parsed.name}". Choose another name.`, "name");
+    const oldName = library.name;
+    Object.assign(library, parsed, { updated_at: new Date().toISOString() });
+    if (oldName !== library.name) {
+      for (const file of db.files) {
+        if (file.library === oldName) file.library = library.name;
+      }
+      for (const flow of db.flows) {
+        for (const node of flow.graph.nodes) {
+          if (node.type === "check.library" && Array.isArray(node.options?.libraries)) {
+            const list = (node.options.libraries as string[]).map((entry) => (entry === oldName ? library.name : entry));
+            node.options.libraries = [...new Set(list)].sort();
+          }
+        }
+      }
+    }
     advance();
     return libraryView(library);
   });
 
-  router.on("DELETE", "/libraries/:name", (ctx) => {
+  router.on("DELETE", "/libraries/:id", (ctx) => {
     const library = find(ctx);
     const running = db.files.filter((f) => f.library === library.name && f.status === "running").length;
     // As pkg/webapi: only a running job (or an unfinished publish) refuses; waiting jobs go with the library.
@@ -165,8 +184,9 @@ export function libraryRoutes(router: Router): void {
     return noContent();
   });
 
-  router.on("POST", "/libraries/:name/scan", (ctx): ScanResult => {
+  router.on("POST", "/libraries/:id/scan", (ctx): ScanResult => {
     const library = find(ctx);
+    if (library.disabled) throw conflict(`Library "${library.name}" is disabled. Enable it before scanning.`);
     library.last_scan_at = new Date().toISOString();
     // The first scan of a library added in the UI finds a dozen files.
     if (!db.files.some((f) => f.library === library.name)) db.files.push(...discoverFiles(library.name, db.files.reduce((max, f) => Math.max(max, f.source_id), 0) + 1, Date.now()));
@@ -179,7 +199,7 @@ export function libraryRoutes(router: Router): void {
     return { sources: files.length, assets: files.length, enqueued_jobs: enqueued.length, existing_jobs: files.length - fresh.length, skipped_ignored: library.rules.length > 0 ? 3 : 0, skipped_unstable: 0, denied_jobs: 0 };
   });
 
-  router.on("GET", "/libraries/:name/files", (ctx): FileList => {
+  router.on("GET", "/libraries/:id/files", (ctx): FileList => {
     const library = find(ctx);
     const status = ctx.query.get("status");
     if (status && !STATUSES.includes(status as FileStatus)) throw invalid(`Must be one of: ${STATUSES.join(", ")}.`, "status");
@@ -197,8 +217,9 @@ export function libraryRoutes(router: Router): void {
     return { total: matched.length, files: matched.slice(offset, offset + limit).map(fileView) };
   });
 
-  router.on("POST", "/libraries/:name/requeue", (ctx): JobActionResult => {
+  router.on("POST", "/libraries/:id/requeue", (ctx): JobActionResult => {
     const library = find(ctx);
+    if (library.disabled) throw conflict(`Library "${library.name}" is disabled. Enable it before queueing files.`);
     const { paths } = objectBody<Partial<RequeueRequest>>(ctx);
     if (!Array.isArray(paths) || paths.length === 0) throw invalid("List at least one path.", "paths");
     const result: JobActionResult = { matched: 0, changed: 0, skipped: [] };

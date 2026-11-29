@@ -228,10 +228,11 @@ func TestFlowDryRunUsesTheNamedPathAndLibrary(t *testing.T) {
 			{From: "path", Port: 1, To: "skip"},
 		},
 	}
+	moviesID := f.libraryID("movies")
 	// The library goes away while the file is probed.
 	f.probing = func() {
 		f.probing = nil
-		if _, err := f.state.DeleteLibrary(context.Background(), "movies", func() []domain.JobID { return nil }); err != nil {
+		if _, err := f.state.DeleteLibrary(context.Background(), moviesID, func() []domain.JobID { return nil }); err != nil {
 			t.Error(err)
 		}
 		if err := f.refresh(context.Background()); err != nil {

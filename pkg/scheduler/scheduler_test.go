@@ -124,13 +124,23 @@ func TestWorkerCompletionWakesScheduler(t *testing.T) {
 func TestPausedLibrariesAreNotLeased(t *testing.T) {
 	cfg := config.Default()
 	cfg.Libraries = map[string]config.LibraryConfig{
-		"paused": {Paused: true},
-		"open":   {},
-		"full":   {ConcurrencyLimit: 1},
+		"paused":   {Paused: true},
+		"disabled": {Disabled: true},
+		"open":     {},
+		"full":     {ID: 7, ConcurrencyLimit: 1},
 	}
-	allowed := eligibleLibrariesForCounts(cfg, map[domain.LibraryName]int{"full": 1})
+	allowed := eligibleLibrariesForCounts(cfg, map[domain.LibraryName]int{"full": 1}, map[int64]int{7: 1})
 	if len(allowed) != 1 || allowed[0] != "open" {
 		t.Fatalf("eligible libraries = %v, want only the open one", allowed)
+	}
+	// A renamed library keeps its concurrency slot through its ID.
+	cfg.Libraries = map[string]config.LibraryConfig{
+		"renamed": {ID: 7, ConcurrencyLimit: 1},
+		"open":    {},
+	}
+	allowed = eligibleLibrariesForCounts(cfg, map[domain.LibraryName]int{"full": 1}, map[int64]int{7: 1})
+	if len(allowed) != 1 || allowed[0] != "open" {
+		t.Fatalf("eligible libraries after rename = %v, want only open", allowed)
 	}
 
 	// With every library paused there is nothing to lease from. That must

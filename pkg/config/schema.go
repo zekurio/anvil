@@ -361,12 +361,15 @@ type ModeConfig struct {
 // LibraryConfig describes one library as the daemon runs it. Libraries live
 // in the store and are edited in the web UI; this is their in-memory shape.
 type LibraryConfig struct {
+	// ID is the store's stable identifier for the library. Only the store sets
+	// it; it is not a setting.
+	ID   int64
 	Name string
-	// CreatedAt is when the store created the library. Together with the
-	// name it identifies the stored row: a library deleted and created again
-	// under the same name gets a new one, so work planned from the old row
-	// (a scan, a requeue) is told apart from work meant for the new one. Only
-	// the store sets it; it is not a setting.
+	// CreatedAt is when the store created the library. Together with ID it
+	// identifies the stored row: a library deleted and created again gets a
+	// new one, so work planned from the old row (a scan, a requeue) is told
+	// apart from work meant for the new one. Only the store sets it; it is not
+	// a setting.
 	CreatedAt time.Time
 	// Absolute root scanned for source files.
 	Path string
@@ -374,6 +377,9 @@ type LibraryConfig struct {
 	FlowID int64
 	// Paused keeps scanning and queueing but starts no new job.
 	Paused bool
+	// Disabled turns off filesystem watching, scheduled and manual scanning,
+	// queueing, and job execution while keeping the library and its history.
+	Disabled bool
 	// Override the daemon scan cadence; zero uses daemon.scan_interval.
 	ScanInterval Duration
 	// Prefer higher-priority libraries when work competes.

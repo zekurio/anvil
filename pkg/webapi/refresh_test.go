@@ -21,14 +21,14 @@ type disconnectingStore struct {
 	disconnect context.CancelFunc
 }
 
-func (s disconnectingStore) UpdateLibrary(ctx context.Context, library config.LibraryConfig, now time.Time) (store.Library, error) {
-	stored, err := s.Store.UpdateLibrary(ctx, library, now)
+func (s disconnectingStore) UpdateLibrary(ctx context.Context, id int64, library config.LibraryConfig, now time.Time) (store.Library, error) {
+	stored, err := s.Store.UpdateLibrary(ctx, id, library, now)
 	s.disconnect()
 	return stored, err
 }
 
-func (s disconnectingStore) DeleteLibrary(ctx context.Context, name string, inFlight func() []domain.JobID) ([]store.DeletedJob, error) {
-	deleted, err := s.Store.DeleteLibrary(ctx, name, inFlight)
+func (s disconnectingStore) DeleteLibrary(ctx context.Context, id int64, inFlight func() []domain.JobID) ([]store.DeletedJob, error) {
+	deleted, err := s.Store.DeleteLibrary(ctx, id, inFlight)
 	s.disconnect()
 	return deleted, err
 }
@@ -38,7 +38,9 @@ func (s disconnectingStore) DeleteLibrary(ctx context.Context, name string, inFl
 // and a snapshot that missed the change keeps a paused library running.
 func TestSavedChangeReachesTheDaemonAfterTheClientDisconnects(t *testing.T) {
 	f := newFixture(t, "", nil)
-	library := f.mediaLibrary("movies", f.defaultFlow().ID).LibraryWrite
+	created := f.mediaLibrary("movies", f.defaultFlow().ID)
+	library := created.LibraryWrite
+	path := f.libraryPath("movies")
 	real := f.server.Store
 
 	send := func(method string, body any) {
@@ -53,7 +55,7 @@ func TestSavedChangeReachesTheDaemonAfterTheClientDisconnects(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		request := httptest.NewRequest(method, "/api/v1/libraries/movies", &encoded).WithContext(ctx)
+		request := httptest.NewRequest(method, path, &encoded).WithContext(ctx)
 		request.Host = testHost
 		request.Header.Set("Content-Type", "application/json")
 		f.handler.ServeHTTP(httptest.NewRecorder(), request)

@@ -1,7 +1,9 @@
 # Libraries
 
-A library is a folder Anvil scans, with one flow assigned to it. Its name is 1
-to 64 characters of `a-z`, `0-9`, `-`, and `_`. The name cannot change later.
+A library is a folder Anvil scans, with one flow assigned to it. Its name can
+be any text up to 80 characters (no control characters, unique ignoring case)
+and can be changed later in the library's settings. Renaming a library updates
+its jobs, scan history, and any `Check library` nodes in flows that refer to it.
 
 Where a result goes is the flow's choice, not the library's: its output node
 replaces the source or moves the result to another folder (see
@@ -43,6 +45,11 @@ with `sample` in the name or under a `sample*` directory, or its own
 A paused library is still scanned and still queues files, but no new job
 starts. Jobs that are already running finish. Libraries added in the web UI
 start paused unless you say otherwise.
+
+A disabled library turns off watching, scheduled and manual scans, queueing,
+requeueing, and job leasing altogether, while keeping the library's files,
+settings, and job history intact. Re-enabling a disabled library restores its
+filesystem watches and schedules a fresh scan.
 
 Each library also has a priority, an optional cap on simultaneous jobs, an
 optional scan interval of its own, and an optional Arr connection. Anvil asks

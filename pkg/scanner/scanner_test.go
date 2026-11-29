@@ -2,12 +2,14 @@ package scanner
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/zekurio/anvil/pkg/config"
+	"github.com/zekurio/anvil/pkg/store"
 )
 
 func TestDiscoverCandidatesSkipsHardlinks(t *testing.T) {
@@ -78,5 +80,41 @@ func TestDiscoverCandidatesFollowsSymlinkedLibraryRoot(t *testing.T) {
 	}
 	if len(scoped) != 1 || scoped[0].libraryRelativePath != "show/episode.mkv" {
 		t.Fatalf("scoped candidates = %+v, want show/episode.mkv", scoped)
+	}
+}
+
+type noopScanStore struct {
+	begins int
+}
+
+func (s *noopScanStore) BeginLibraryScan(_ context.Context, library config.LibraryConfig) (store.ScanToken, error) {
+	s.begins++
+	return store.ScanToken{LibraryID: library.ID, LibraryName: "", Sequence: int64(s.begins)}, nil
+}
+
+func (s *noopScanStore) ApplyLibraryScan(_ context.Context, _ store.ScanToken, _ store.ApplyScanInput) (store.ApplyScanResult, error) {
+	return store.ApplyScanResult{Applied: true}, nil
+}
+
+func TestScannerSkipsAndRejectsDisabledLibrary(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "film.mkv"), []byte("video"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fakeStore := &noopScanStore{}
+	sc := &Scanner{Store: fakeStore}
+	disabled := config.LibraryConfig{ID: 1, Name: "movies", Path: root, Disabled: true}
+
+	cfg := config.Default()
+	cfg.Libraries = map[string]config.LibraryConfig{"movies": disabled}
+	result, err := sc.Scan(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("Scan with disabled library: %v", err)
+	}
+	if result.Libraries != 0 || fakeStore.begins != 0 {
+		t.Fatalf("Scan touched disabled library: result=%+v begins=%d", result, fakeStore.begins)
+	}
+	if _, err := sc.ScanLibrary(context.Background(), disabled); !errors.Is(err, ErrLibraryDisabled) {
+		t.Fatalf("ScanLibrary on disabled library = %v, want ErrLibraryDisabled", err)
 	}
 }

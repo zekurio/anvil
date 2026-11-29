@@ -38,12 +38,12 @@ import (
 //
 //	GET    /api/v1/libraries                  LibraryList
 //	POST   /api/v1/libraries                  LibraryWrite -> Library (201)
-//	GET    /api/v1/libraries/{name}           Library
-//	PUT    /api/v1/libraries/{name}           LibraryWrite -> Library
-//	DELETE /api/v1/libraries/{name}           -> 204
-//	POST   /api/v1/libraries/{name}/scan      -> ScanResult
-//	GET    /api/v1/libraries/{name}/files     ?status=&q=&sort=&dir=&limit=&offset= -> FileList (see FileList)
-//	POST   /api/v1/libraries/{name}/requeue   RequeueRequest -> JobActionResult
+//	GET    /api/v1/libraries/{id}             Library
+//	PUT    /api/v1/libraries/{id}             LibraryWrite -> Library
+//	DELETE /api/v1/libraries/{id}             -> 204
+//	POST   /api/v1/libraries/{id}/scan        -> ScanResult
+//	GET    /api/v1/libraries/{id}/files       ?status=&q=&sort=&dir=&limit=&offset= -> FileList (see FileList)
+//	POST   /api/v1/libraries/{id}/requeue     RequeueRequest -> JobActionResult
 //
 //	GET    /api/v1/jobs                       ?library=&status=&state=&q=&limit=&offset= -> JobList (see JobList)
 //	GET    /api/v1/jobs/{id}                  JobDetail
@@ -417,6 +417,7 @@ type LibraryList struct {
 
 // Library is a configured library plus what the store knows about it.
 type Library struct {
+	ID int64 `json:"id"`
 	LibraryWrite
 	// FlowName is the name of the assigned flow.
 	FlowName   string       `json:"flow_name"`
@@ -426,10 +427,10 @@ type Library struct {
 	UpdatedAt  time.Time    `json:"updated_at"`
 }
 
-// LibraryWrite creates or replaces a library. Name is the identity: it is
-// set on POST, must match the URL on PUT, and never changes afterwards.
+// LibraryWrite creates or replaces a library. Name is trimmed and unique
+// (case-insensitively), and can be changed on PUT.
 type LibraryWrite struct {
-	// Name is 1-64 characters of a-z, 0-9, "-", and "_".
+	// Name is 1-80 printable characters, trimmed of surrounding whitespace.
 	Name string `json:"name"`
 	// Path is the absolute root that is scanned.
 	Path string `json:"path"`
@@ -437,6 +438,8 @@ type LibraryWrite struct {
 	FlowID int64 `json:"flow_id"`
 	// Paused keeps scanning and queueing but starts no new job.
 	Paused bool `json:"paused"`
+	// Disabled turns off watching, scanning, queueing, and processing.
+	Disabled bool `json:"disabled"`
 	// Priority orders libraries when work competes; higher runs first.
 	Priority int `json:"priority"`
 	// ConcurrencyLimit caps simultaneously running jobs; 0 means no cap.

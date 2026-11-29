@@ -12,11 +12,13 @@ type LibraryListResponse struct {
 
 // LibraryEntry is one library with what the store knows about it.
 type LibraryEntry struct {
+	ID               int64  `json:"id"`
 	Name             string `json:"name"`
 	Path             string `json:"path"`
 	FlowID           int64  `json:"flow_id"`
 	FlowName         string `json:"flow_name"`
 	Paused           bool   `json:"paused"`
+	Disabled         bool   `json:"disabled"`
 	Priority         int    `json:"priority"`
 	ConcurrencyLimit int    `json:"concurrency_limit"`
 	Arr              string `json:"arr,omitempty"`

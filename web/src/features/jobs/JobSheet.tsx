@@ -93,15 +93,16 @@ export function JobSheet(props: JobSheetProps) {
 }
 
 function LoadedSheet(props: { detail: JobDetail; catalog: NodeCatalog; onClose: () => void; onForced: (library: string, path: string) => Promise<void> }) {
-  const { status } = useAppData();
+  const { status, libraries } = useAppData();
   const [busy, setBusy] = createSignal<"cancel" | "retry" | "requeue" | null>(null);
   const job = () => props.detail.job;
+  const library = () => libraries().find((candidate) => candidate.name === job().library);
   // The status poll is the fresher source; the detail's own figure covers the gap before it lists the job.
   const progress = () => status().running.find((running) => running.job_id === job().id) ?? props.detail.progress;
   const canCancel = () => cancelable(props.detail.status);
   const canRetry = () => retryable(props.detail.status, job().state, job().last_error);
   // A file anvil produced: a requeue makes a forced job, which processes it anyway.
-  const canForce = () => props.detail.status === "skipped" && alreadyProcessed(job().last_error);
+  const canForce = () => props.detail.status === "skipped" && alreadyProcessed(job().last_error) && !!library() && !library()!.disabled;
 
   const cancel = async () => {
     if (props.detail.status === "running" && !(await confirm({ title: "Cancel this job?", description: "The encode stops and its progress is lost. The source file is not changed.", confirmLabel: "Cancel job", cancelLabel: "Keep running", danger: true }))) return;
@@ -117,12 +118,13 @@ function LoadedSheet(props: { detail: JobDetail; catalog: NodeCatalog; onClose: 
   };
 
   const force = async () => {
+    const target = library();
+    if (!target) return;
     setBusy("requeue");
-    const library = job().library;
     const path = job().path;
-    const result = await requeueFiles(library, [path]);
+    const result = await requeueFiles(target.id, [path]);
     setBusy(null);
-    if (result?.changed) await props.onForced(library, path);
+    if (result?.changed) await props.onForced(target.name, path);
   };
 
   return (
@@ -158,9 +160,13 @@ function LoadedSheet(props: { detail: JobDetail; catalog: NodeCatalog; onClose: 
       <div class="av-jobhead">
         <JobBadge status={props.detail.status} state={job().state} progress={progress()} message={job().last_error} videoResult={job().video_result} />
         <span class="av-muted">in</span>
-        <a class="av-link" href={appHref(`/libraries/${encodeURIComponent(job().library)}`)}>
-          {job().library}
-        </a>
+        <Show when={library()} fallback={<span>{job().library}</span>}>
+          {(found) => (
+            <a class="av-link" href={appHref(`/libraries/${found().id}`)}>
+              {found().name}
+            </a>
+          )}
+        </Show>
       </div>
       <Show when={props.detail.status === "running" ? progress() : undefined}>
         {(live) => (

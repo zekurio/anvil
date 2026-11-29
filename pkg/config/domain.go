@@ -16,6 +16,20 @@ func (c Config) FindLibrary(name domain.LibraryName) (LibraryConfig, bool) {
 	return LibraryConfig{}, false
 }
 
+// FindLibraryByID looks up a library in the runtime snapshot by its store ID.
+func (c Config) FindLibraryByID(id int64) (LibraryConfig, bool) {
+	if id <= 0 {
+		return LibraryConfig{}, false
+	}
+	for name, library := range c.Libraries {
+		if library.ID == id {
+			library.Name = name
+			return library, true
+		}
+	}
+	return LibraryConfig{}, false
+}
+
 // FindProfile looks a profile up among the legacy TOML profiles. The built-in
 // default profile is always there.
 func (c Config) FindProfile(name string) (ProfileConfig, bool) {

@@ -18,6 +18,7 @@ export function toWrite(library: Library): LibraryWrite {
     path: library.path,
     flow_id: library.flow_id,
     paused: library.paused,
+    disabled: library.disabled,
     priority: library.priority,
     concurrency_limit: library.concurrency_limit,
     scan_interval: library.scan_interval,
@@ -65,23 +66,23 @@ export function scanSummary(result: ScanResult): string {
 // state when the Library page mounts afterwards. The plain set is the guard
 // (a signal write is not readable until the next flush); the signal is what
 // buttons read.
-const active = new Set<string>();
-const [scanning, setScanning] = createSignal<ReadonlySet<string>>(new Set());
+const active = new Set<number>();
+const [scanning, setScanning] = createSignal<ReadonlySet<number>>(new Set());
 
-export function isScanning(name: string): boolean {
-  return scanning().has(name);
+export function isScanning(id: number): boolean {
+  return scanning().has(id);
 }
 
 /** Runs a manual scan and reports what it queued. A second call for a library that is being scanned does nothing. */
-export async function scanLibrary(name: string): Promise<void> {
-  if (active.has(name)) return;
-  active.add(name);
+export async function scanLibrary(id: number, name: string): Promise<void> {
+  if (active.has(id)) return;
+  active.add(id);
   setScanning(new Set(active));
-  await run(() => api.libraries.scan(name), {
+  await run(() => api.libraries.scan(id), {
     invalidate: [keys.libraries, keys.jobs, keys.status],
     success: scanSummary,
     failure: `The scan of ${name} could not run.`,
   });
-  active.delete(name);
+  active.delete(id);
   setScanning(new Set(active));
 }

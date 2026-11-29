@@ -362,9 +362,11 @@ func (s *Server) retryJobs(_ http.ResponseWriter, r *http.Request) (int, any, er
 			}
 		}
 		if request.Library != "" {
-			if _, err := s.storedLibrary(r.Context(), request.Library); err != nil {
+			stored, err := s.storedLibraryByName(r.Context(), request.Library)
+			if err != nil {
 				return fail(err)
 			}
+			request.Library = stored.Name
 		}
 		selected, err := s.Store.ListJobs(r.Context(), store.JobListFilter{LibraryName: domain.LibraryName(request.Library), States: states})
 		if err != nil {

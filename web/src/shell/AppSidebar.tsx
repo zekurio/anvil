@@ -45,7 +45,13 @@ export function AppSidebar() {
 
   const items = (): SidebarItem[] => [
     { section: "Libraries" },
-    ...libraries().map((library): SidebarItem => ({ id: `library:${library.name}`, label: library.name, icon: "library-big", count: formatCount(library.stats.pending), href: appHref(`/libraries/${encodeURIComponent(library.name)}`) })),
+    ...libraries().map((library): SidebarItem => ({
+      id: `library:${library.id}`,
+      label: library.name,
+      icon: "library-big",
+      count: library.disabled ? "off" : formatCount(library.stats.pending),
+      href: appHref(`/libraries/${library.id}`),
+    })),
     { id: ADD_LIBRARY, label: "Add library", icon: "plus" },
     { section: "Processing" },
     { id: "flows", label: "Flows", icon: "workflow", href: appHref("/flows") },

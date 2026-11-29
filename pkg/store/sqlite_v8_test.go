@@ -287,7 +287,7 @@ func TestScansOfAnUnknownLibraryAreRefused(t *testing.T) {
 	}
 	// The library is deleted while the scan walks the filesystem: applying
 	// its result must not bring sources back.
-	if _, err := state.DeleteLibrary(ctx, "movies", nil); err != nil {
+	if _, err := state.DeleteLibrary(ctx, movies.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	entry := scanTestEntry(1)
@@ -321,7 +321,7 @@ func TestScanOfALibraryDeletedAndCreatedAgainIsSuperseded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := state.DeleteLibrary(ctx, "movies", nil); err != nil {
+	if _, err := state.DeleteLibrary(ctx, old.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	recreated := testLibrary("movies", flowID)
@@ -914,7 +914,8 @@ func TestFlowAndArrInUseCannotBeDeleted(t *testing.T) {
 	}
 
 	for _, name := range []string{"shows", "movies"} {
-		if _, err := state.DeleteLibrary(ctx, name, nil); err != nil {
+		lib := storedLibrary(t, state, name)
+		if _, err := state.DeleteLibrary(ctx, lib.ID, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -961,21 +962,22 @@ func TestLibraryRoundTrip(t *testing.T) {
 	}
 	dangling := download
 	dangling.FlowID = 9999
-	if _, err := state.UpdateLibrary(ctx, dangling, time.Now()); !errors.Is(err, ErrNotFound) {
+	if _, err := state.UpdateLibrary(ctx, created.ID, dangling, time.Now()); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown flow = %v, want ErrNotFound", err)
 	}
 	dangling = download
 	dangling.Arr = "nope"
-	if _, err := state.UpdateLibrary(ctx, dangling, time.Now()); !errors.Is(err, ErrNotFound) {
+	if _, err := state.UpdateLibrary(ctx, created.ID, dangling, time.Now()); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown arr = %v, want ErrNotFound", err)
 	}
 	download.Paused = false
+	download.Disabled = true
 	download.Path = "/downloads2"
-	updated, err := state.UpdateLibrary(ctx, download, time.Now())
-	if err != nil || updated.Paused || updated.Path != "/downloads2" {
+	updated, err := state.UpdateLibrary(ctx, created.ID, download, time.Now())
+	if err != nil || updated.Paused || !updated.Disabled || updated.Path != "/downloads2" {
 		t.Fatalf("UpdateLibrary = %+v, %v", updated, err)
 	}
-	if _, err := state.UpdateLibrary(ctx, testLibrary("ghost", flowID), time.Now()); !errors.Is(err, ErrNotFound) {
+	if _, err := state.UpdateLibrary(ctx, 99999, testLibrary("ghost", flowID), time.Now()); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("update of a missing library = %v, want ErrNotFound", err)
 	}
 }
@@ -1142,12 +1144,13 @@ func TestDeleteLibraryRefusesLiveWorkAndRemovesEverythingElse(t *testing.T) {
 
 	// A job a worker holds refuses the delete, in every state a worker can
 	// hold it in. The two jobs that only wait do not.
+	moviesID := storedLibrary(t, state, "movies").ID
 	now := time.Now().UTC()
 	leased, err := state.LeaseNextJobForLibraries(ctx, "worker-1", now.Add(time.Hour), now, []domain.LibraryName{"movies"})
 	if err != nil || leased == nil {
 		t.Fatalf("LeaseNextJobForLibraries = %v, %v", leased, err)
 	}
-	_, err = state.DeleteLibrary(ctx, "movies", nil)
+	_, err = state.DeleteLibrary(ctx, moviesID, nil)
 	wantBusy(err, 1, 0, "1 running job(s)")
 	attempt, err := state.StartAttempt(ctx, leased.ID, "worker-1", nil, nil, nil, now)
 	if err != nil {
@@ -1157,7 +1160,7 @@ func TestDeleteLibraryRefusesLiveWorkAndRemovesEverythingElse(t *testing.T) {
 		if _, err := state.TransitionJob(ctx, leased.ID, held, now, ""); err != nil {
 			t.Fatal(err)
 		}
-		_, err = state.DeleteLibrary(ctx, "movies", nil)
+		_, err = state.DeleteLibrary(ctx, moviesID, nil)
 		wantBusy(err, 1, 0, "running job(s)")
 	}
 
@@ -1184,7 +1187,7 @@ INSERT INTO publish_operations (job_id, stage, operation_json, created_at, updat
 	}
 	for _, stage := range []replacepkg.PublishStage{replacepkg.PublishStagePrepared, replacepkg.PublishStagePublished, replacepkg.PublishStageSourceCleaned} {
 		setStage(stage)
-		_, err = state.DeleteLibrary(ctx, "movies", nil)
+		_, err = state.DeleteLibrary(ctx, moviesID, nil)
 		// The refusal says what resolves it, and that is not a plain retry.
 		wantBusy(err, 0, 1, "an interrupted publish finishes the next time its job runs")
 	}
@@ -1197,7 +1200,7 @@ INSERT INTO publish_operations (job_id, stage, operation_json, created_at, updat
 	// is asked inside the delete, and its word is enough. A job it names
 	// that the rows also count is counted once.
 	asked := 0
-	_, err = state.DeleteLibrary(ctx, "movies", func() []domain.JobID {
+	_, err = state.DeleteLibrary(ctx, moviesID, func() []domain.JobID {
 		asked++
 		return []domain.JobID{leased.ID, leased.ID}
 	})
@@ -1208,7 +1211,7 @@ INSERT INTO publish_operations (job_id, stage, operation_json, created_at, updat
 
 	// Two pending jobs and one waiting to retry: the library goes, and takes
 	// them and their history with it.
-	deleted, err := state.DeleteLibrary(ctx, "movies", func() []domain.JobID { return nil })
+	deleted, err := state.DeleteLibrary(ctx, moviesID, func() []domain.JobID { return nil })
 	if err != nil {
 		t.Fatalf("DeleteLibrary with waiting jobs: %v", err)
 	}
@@ -1277,7 +1280,7 @@ INSERT INTO publish_operations (job_id, stage, operation_json, created_at, updat
 			t.Fatalf("leased %+v, a job of the deleted library", next)
 		}
 	}
-	if _, err := state.DeleteLibrary(ctx, "movies", nil); !errors.Is(err, ErrNotFound) {
+	if _, err := state.DeleteLibrary(ctx, moviesID, nil); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("second delete = %v, want ErrNotFound", err)
 	}
 }
@@ -1357,9 +1360,10 @@ func TestUpdateLibraryPriorityReachesItsQueuedJobs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	raised := testLibrary("shows", flowID)
+	showsLib := storedLibrary(t, state, "shows")
+	raised := showsLib
 	raised.Priority = 10
-	if _, err := state.UpdateLibrary(ctx, raised, time.Now().Add(time.Hour)); err != nil {
+	if _, err := state.UpdateLibrary(ctx, showsLib.ID, raised, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	for path, job := range shows {
@@ -1405,7 +1409,7 @@ func TestEnqueueTakesThePriorityOfTheStoredLibrary(t *testing.T) {
 		t.Fatal(err)
 	}
 	library.Priority = 7
-	if _, err := state.UpdateLibrary(ctx, library, time.Now()); err != nil {
+	if _, err := state.UpdateLibrary(ctx, stored.ID, library, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	fingerprint := domain.FileFingerprint{SizeBytes: 10}
@@ -1479,6 +1483,252 @@ path = "/srv/media/shows"
 		}
 		if library.Paused != wantPaused {
 			t.Errorf("library %q paused = %t, want %t", name, library.Paused, wantPaused)
+		}
+	}
+}
+
+func TestRenameLibraryUpdatesReferencesAndFlows(t *testing.T) {
+	ctx := context.Background()
+	state := openTestStore(t)
+	graph := flow.Graph{
+		Nodes: []flow.Node{
+			{ID: "in", Type: "input", Label: "Input"},
+			{ID: "check", Type: "check.library", Label: "Library", Options: map[string]any{"libraries": []any{"movies", "shows"}}},
+			{ID: "yes", Type: "output.replace", Label: "Replace"},
+			{ID: "no", Type: "output.skip", Label: "Skip"},
+		},
+		Edges: []flow.Edge{
+			{From: "in", Port: 0, To: "check"},
+			{From: "check", Port: 0, To: "yes"},
+			{From: "check", Port: 1, To: "no"},
+		},
+	}
+	createdFlow, err := state.CreateFlow(ctx, FlowInput{Name: "Branch by library", Graph: graph}, time.Unix(100, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := state.CreateLibrary(ctx, testLibrary("movies", createdFlow.ID), time.Unix(100, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := state.BeginLibraryScan(ctx, created.LibraryConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := state.ApplyLibraryScan(ctx, token, ApplyScanInput{
+		LibraryName: "movies",
+		Entries:     []ScanEntry{scanTestEntry(1)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := state.db.ExecContext(ctx, `
+INSERT INTO source_scans (library_name, relative_path, applied_token)
+VALUES ('movies', 'a.mkv', 1)
+`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := state.db.ExecContext(ctx, `
+INSERT INTO published_outputs (job_id, library_name, path, size_bytes, content_sample, published_at)
+VALUES (1, 'movies', '/media/movies/a.mkv', 1024, 'abc', '2026-01-01T00:00:00Z')
+`); err != nil {
+		t.Fatal(err)
+	}
+
+	renamedCfg := created.LibraryConfig
+	renamedCfg.Name = "My Movies (4K)"
+	updated, err := state.UpdateLibrary(ctx, created.ID, renamedCfg, time.Unix(200, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.ID != created.ID || updated.Name != "My Movies (4K)" {
+		t.Fatalf("updated = %+v, want id=%d name=%q", updated, created.ID, "My Movies (4K)")
+	}
+	if _, err := state.GetLibrary(ctx, "movies"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("GetLibrary(old name) = %v, want ErrNotFound", err)
+	}
+	if byCase, err := state.GetLibrary(ctx, "my movies (4k)"); err != nil || byCase.ID != created.ID {
+		t.Fatalf("GetLibrary(case-insensitive) = %+v, %v", byCase, err)
+	}
+	for _, table := range []string{"jobs", "media_sources", "library_scans", "source_scans", "published_outputs"} {
+		var oldCount, newCount int
+		if err := state.db.QueryRowContext(ctx, fmt.Sprintf(`SELECT count(*) FROM %s WHERE library_name = 'movies'`, table)).Scan(&oldCount); err != nil {
+			t.Fatalf("%s old count: %v", table, err)
+		}
+		if err := state.db.QueryRowContext(ctx, fmt.Sprintf(`SELECT count(*) FROM %s WHERE library_name = 'My Movies (4K)'`, table)).Scan(&newCount); err != nil {
+			t.Fatalf("%s new count: %v", table, err)
+		}
+		if oldCount != 0 || newCount == 0 {
+			t.Errorf("%s: old=%d new=%d, want old=0 new>0", table, oldCount, newCount)
+		}
+	}
+	reloadedFlow, err := state.GetFlow(ctx, createdFlow.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloadedFlow.Revision != createdFlow.Revision+1 {
+		t.Fatalf("flow revision = %d, want %d", reloadedFlow.Revision, createdFlow.Revision+1)
+	}
+	var gotLibraries []string
+	for _, node := range reloadedFlow.Graph.Nodes {
+		if node.ID == "check" {
+			raw, _ := node.Options["libraries"].([]any)
+			for _, item := range raw {
+				if s, ok := item.(string); ok {
+					gotLibraries = append(gotLibraries, s)
+				}
+			}
+		}
+	}
+	if !slices.Equal(gotLibraries, []string{"My Movies (4K)", "shows"}) {
+		t.Fatalf("check.library options = %v, want [My Movies (4K) shows]", gotLibraries)
+	}
+
+	// Case-only rename on the same library succeeds.
+	caseOnly := updated.LibraryConfig
+	caseOnly.Name = "my movies (4k)"
+	if _, err := state.UpdateLibrary(ctx, created.ID, caseOnly, time.Unix(300, 0)); err != nil {
+		t.Fatalf("case-only rename: %v", err)
+	}
+
+	// Renaming onto another library's name (ignoring case) fails with ErrNameTaken.
+	other := testLibrary("Series", createdFlow.ID)
+	other.Path = "/media/series"
+	if _, err := state.CreateLibrary(ctx, other, time.Unix(300, 0)); err != nil {
+		t.Fatal(err)
+	}
+	clash := caseOnly
+	clash.Name = "series"
+	if _, err := state.UpdateLibrary(ctx, created.ID, clash, time.Unix(400, 0)); !errors.Is(err, ErrNameTaken) {
+		t.Fatalf("rename clash = %v, want ErrNameTaken", err)
+	}
+}
+
+func TestInFlightScanFollowsRenameAndStopsWhenDisabled(t *testing.T) {
+	ctx := context.Background()
+	state := openTestStore(t)
+	flowID := defaultFlowID(t, state)
+	created, err := state.CreateLibrary(ctx, testLibrary("movies", flowID), time.Unix(100, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	token, err := state.BeginLibraryScan(ctx, created.LibraryConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renamedCfg := created.LibraryConfig
+	renamedCfg.Name = "Films"
+	renamed, err := state.UpdateLibrary(ctx, created.ID, renamedCfg, time.Unix(200, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := state.ApplyLibraryScan(ctx, token, ApplyScanInput{
+		LibraryName: "movies",
+		Entries:     []ScanEntry{scanTestEntry(1)},
+	})
+	if err != nil || !result.Applied || result.EnqueuedJobs != 1 {
+		t.Fatalf("ApplyLibraryScan across rename = %+v, %v", result, err)
+	}
+	jobs, err := state.ListJobs(ctx, JobListFilter{LibraryName: "Films"})
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("jobs under renamed library = %+v, %v", jobs, err)
+	}
+
+	// A scan started before the library was disabled is dropped when applied.
+	token2, err := state.BeginLibraryScan(ctx, renamed.LibraryConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	disabledCfg := renamed.LibraryConfig
+	disabledCfg.Disabled = true
+	if _, err := state.UpdateLibrary(ctx, created.ID, disabledCfg, time.Unix(300, 0)); err != nil {
+		t.Fatal(err)
+	}
+	entry2 := scanTestEntry(2)
+	entry2.SourceRelativePath = "b.mkv"
+	entry2.AssetRelativePath = "b.mkv"
+	dropped, err := state.ApplyLibraryScan(ctx, token2, ApplyScanInput{
+		LibraryName: "Films",
+		Entries:     []ScanEntry{entry2},
+	})
+	if err != nil || dropped.Applied {
+		t.Fatalf("ApplyLibraryScan after disable = %+v, %v; want dropped", dropped, err)
+	}
+	jobsAfter, err := state.ListJobs(ctx, JobListFilter{LibraryName: "Films"})
+	if err != nil || len(jobsAfter) != 1 {
+		t.Fatalf("jobs after dropped scan = %d, %v; want 1", len(jobsAfter), err)
+	}
+}
+
+func TestMigrationToVersion11(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "anvil.db")
+	state, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flowID := defaultFlowID(t, state)
+	alpha := testLibrary("alpha", flowID)
+	alpha.Path = "/media/alpha"
+	beta := testLibrary("beta", flowID)
+	beta.Path = "/media/beta"
+	if _, err := state.CreateLibrary(ctx, alpha, time.Unix(100, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := state.CreateLibrary(ctx, beta, time.Unix(200, 0)); err != nil {
+		t.Fatal(err)
+	}
+	// Roll libraries back to the version 10 shape (name PK, no id or disabled).
+	for _, statement := range []string{
+		`CREATE TABLE libraries_v10 (
+			name TEXT PRIMARY KEY,
+			path TEXT NOT NULL,
+			flow_id INTEGER NOT NULL REFERENCES flows(id) ON DELETE RESTRICT,
+			arr_name TEXT REFERENCES arrs(name) ON DELETE RESTRICT,
+			paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+			settings_json BLOB NOT NULL,
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL
+		)`,
+		`INSERT INTO libraries_v10 (name, path, flow_id, arr_name, paused, settings_json, created_at, updated_at)
+			SELECT name, path, flow_id, arr_name, paused, settings_json, created_at, updated_at FROM libraries`,
+		`DROP TABLE libraries`,
+		`ALTER TABLE libraries_v10 RENAME TO libraries`,
+		`CREATE INDEX libraries_flow_idx ON libraries(flow_id)`,
+		`CREATE INDEX libraries_arr_idx ON libraries(arr_name) WHERE arr_name IS NOT NULL`,
+		`UPDATE schema_migrations SET version = 10 WHERE version = 11`,
+	} {
+		if _, err := state.db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	if err := state.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	state, err = Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := state.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	libraries, err := state.ListLibraries(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(libraries) != 2 {
+		t.Fatalf("libraries = %+v, want 2", libraries)
+	}
+	for _, lib := range libraries {
+		if lib.ID <= 0 || lib.Disabled {
+			t.Fatalf("migrated library = %+v, want positive ID and disabled=false", lib)
+		}
+		byID, err := state.GetLibraryByID(ctx, lib.ID)
+		if err != nil || byID.Name != lib.Name {
+			t.Fatalf("GetLibraryByID(%d) = %+v, %v", lib.ID, byID, err)
 		}
 	}
 }

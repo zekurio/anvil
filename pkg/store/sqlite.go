@@ -82,11 +82,11 @@ type EnqueueJobInput struct {
 // ScanToken is what BeginLibraryScan hands out: the library row the scan was
 // planned against and the scan's place in that row's sequence.
 type ScanToken struct {
+	LibraryID   int64
 	LibraryName domain.LibraryName
 	// LibraryCreatedAt is the identity of the row (see
-	// config.LibraryConfig.CreatedAt). A library deleted and created again
-	// under the same name starts a new sequence, so the sequence alone cannot
-	// tell a scan of the old row from one of the new.
+	// config.LibraryConfig.CreatedAt). Together with LibraryID it tells a scan
+	// of an old library apart from one of a library recreated later.
 	LibraryCreatedAt time.Time
 	Sequence         int64
 }
@@ -137,10 +137,11 @@ type ApplyScanResult struct {
 }
 
 type ForceOccurrenceInput struct {
+	LibraryID   int64
 	LibraryName domain.LibraryName
 	// LibraryCreatedAt is the identity of the library row the path was
 	// planned against (config.LibraryConfig.CreatedAt). A library deleted and
-	// created again under the same name since is not that library.
+	// created again since is not that library.
 	LibraryCreatedAt   time.Time
 	SourceKind         domain.SourceKind
 	SourceRelativePath string

@@ -189,6 +189,9 @@ func (m *Monitor) reconcileSchedules(schedules map[domain.LibraryName]time.Time,
 	}
 
 	for name, library := range cfg.Libraries {
+		if library.Disabled {
+			continue
+		}
 		libraryName := domain.LibraryName(name)
 		seen[libraryName] = struct{}{}
 		next := now.Add(cfg.ScanIntervalForLibrary(libraryName))
@@ -262,7 +265,7 @@ func (m *Monitor) scheduleTrigger(cfg config.Config, schedules map[domain.Librar
 		return
 	}
 	library, ok := cfg.FindLibrary(trigger.LibraryName)
-	if !ok {
+	if !ok || library.Disabled {
 		return
 	}
 	if m.pending != nil {
@@ -304,7 +307,7 @@ func (m *Monitor) scanDue(ctx context.Context, cfg config.Config, schedules map[
 
 	for _, name := range names {
 		library, ok := cfg.FindLibrary(name)
-		if !ok {
+		if !ok || library.Disabled {
 			delete(schedules, name)
 			delete(reasons, name)
 			delete(m.pending, name)

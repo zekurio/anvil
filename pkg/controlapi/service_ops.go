@@ -199,6 +199,9 @@ func (s Service) ScanLibraries(ctx context.Context, request control.LibraryScanR
 		if !ok {
 			return control.LibraryScanResponse{}, notFoundf("library %q is not configured", name)
 		}
+		if library.Disabled {
+			return control.LibraryScanResponse{}, invalidArgumentf("library %q is disabled; enable it before scanning", library.Name)
+		}
 		result, err = s.Scanner.ScanLibrary(ctx, library)
 	} else {
 		result, err = s.Scanner.Scan(ctx, cfg)
@@ -262,6 +265,9 @@ func (s Service) ForceOccurrence(ctx context.Context, request control.ForceOccur
 	library, ok := s.runtimeConfig().FindLibrary(domain.LibraryName(name))
 	if !ok {
 		return control.ForceOccurrenceResponse{}, notFoundf("library %q is not configured", name)
+	}
+	if library.Disabled {
+		return control.ForceOccurrenceResponse{}, invalidArgumentf("library %q is disabled; enable it before queueing files", library.Name)
 	}
 	plan, err := s.Scanner.PlanLibrary(ctx, library)
 	if err != nil {
@@ -331,6 +337,9 @@ func (s Service) ForceOccurrences(ctx context.Context, libraryName string, paths
 	if !ok {
 		return nil, notFoundf("library %q is not configured", name)
 	}
+	if library.Disabled {
+		return nil, invalidArgumentf("library %q is disabled; enable it before queueing files", library.Name)
+	}
 	plan, err := s.Scanner.PlanLibrary(ctx, library)
 	if err != nil {
 		return nil, fmt.Errorf("plan library %q for forced occurrence: %w", library.Name, err)
@@ -363,6 +372,7 @@ func (s Service) forcePlannedOccurrence(ctx context.Context, library config.Libr
 		return control.ForceOccurrenceResponse{}, err
 	}
 	result, err := s.Store.ForceOccurrence(ctx, store.ForceOccurrenceInput{
+		LibraryID:          library.ID,
 		LibraryName:        domain.LibraryName(library.Name),
 		LibraryCreatedAt:   library.CreatedAt,
 		SourceKind:         candidate.SourceKind,

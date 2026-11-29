@@ -131,7 +131,7 @@ func (s *SQLiteStore) DeleteArr(ctx context.Context, name string) error {
 // ArrLibraries maps every Arr connection in use to the names of the libraries
 // using it, sorted.
 func (s *SQLiteStore) ArrLibraries(ctx context.Context) (usage map[string][]string, err error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT arr_name, name FROM libraries WHERE arr_name IS NOT NULL ORDER BY name`)
+	rows, err := s.db.QueryContext(ctx, `SELECT arr_name, name FROM libraries WHERE arr_name IS NOT NULL ORDER BY name COLLATE NOCASE, id`)
 	if err != nil {
 		return nil, fmt.Errorf("list arr usage: %w", err)
 	}

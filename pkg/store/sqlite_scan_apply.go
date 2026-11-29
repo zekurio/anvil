@@ -38,7 +38,7 @@ type rowsQuerier interface {
 // refused with ErrNotFound.
 func (s *SQLiteStore) BeginLibraryScan(ctx context.Context, library config.LibraryConfig) (ScanToken, error) {
 	libraryName := domain.LibraryName(library.Name)
-	if strings.TrimSpace(library.Name) == "" {
+	if library.ID <= 0 && strings.TrimSpace(library.Name) == "" {
 		return ScanToken{}, errors.New("scan library name is required")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -46,17 +46,19 @@ func (s *SQLiteStore) BeginLibraryScan(ctx context.Context, library config.Libra
 		return ScanToken{}, fmt.Errorf("begin library scan: %w", err)
 	}
 	defer rollback(tx)
-	if _, err := requireLibraryRowTx(ctx, tx, libraryName, library.CreatedAt); err != nil {
+	stored, err := requireLibraryRowTx(ctx, tx, library.ID, libraryName, library.CreatedAt)
+	if err != nil {
 		return ScanToken{}, fmt.Errorf("begin library scan: %w", err)
 	}
-	token, err := issueScanToken(ctx, tx, libraryName)
+	resolvedName := domain.LibraryName(stored.Name)
+	token, err := issueScanToken(ctx, tx, resolvedName)
 	if err != nil {
 		return ScanToken{}, fmt.Errorf("begin library scan: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return ScanToken{}, fmt.Errorf("begin library scan: %w", err)
 	}
-	return ScanToken{LibraryName: libraryName, LibraryCreatedAt: library.CreatedAt, Sequence: token}, nil
+	return ScanToken{LibraryID: stored.ID, LibraryName: resolvedName, LibraryCreatedAt: stored.CreatedAt, Sequence: token}, nil
 }
 
 // requireLibraryTx refuses to record anything for a library that is not in
@@ -66,8 +68,16 @@ func (s *SQLiteStore) BeginLibraryScan(ctx context.Context, library config.Libra
 // nothing owns and nothing removes. The same snapshot can carry a priority
 // the operator has changed since, which is why a new job takes the priority
 // of the row read here, never the caller's.
-func requireLibraryTx(ctx context.Context, tx *sql.Tx, libraryName domain.LibraryName) (Library, error) {
-	library, err := getLibrary(ctx, tx, string(libraryName))
+func requireLibraryTx(ctx context.Context, tx *sql.Tx, libraryID int64, libraryName domain.LibraryName) (Library, error) {
+	var (
+		library Library
+		err     error
+	)
+	if libraryID > 0 {
+		library, err = getLibraryByID(ctx, tx, libraryID)
+	} else {
+		library, err = getLibrary(ctx, tx, string(libraryName))
+	}
 	if errors.Is(err, ErrNotFound) {
 		return Library{}, fmt.Errorf("library %q: %w", libraryName, ErrNotFound)
 	}
@@ -80,8 +90,8 @@ func requireLibraryTx(ctx context.Context, tx *sql.Tx, libraryName domain.Librar
 // requireLibraryRowTx is requireLibraryTx for work planned from one row: a
 // library created again under the same name since is a different library,
 // planned with other folders and rules, and is reported as not found.
-func requireLibraryRowTx(ctx context.Context, tx *sql.Tx, libraryName domain.LibraryName, createdAt time.Time) (Library, error) {
-	library, err := requireLibraryTx(ctx, tx, libraryName)
+func requireLibraryRowTx(ctx context.Context, tx *sql.Tx, libraryID int64, libraryName domain.LibraryName, createdAt time.Time) (Library, error) {
+	library, err := requireLibraryTx(ctx, tx, libraryID, libraryName)
 	if err != nil {
 		return Library{}, err
 	}
@@ -133,17 +143,31 @@ func (s *SQLiteStore) ApplyLibraryScan(ctx context.Context, token ScanToken, inp
 	}
 	defer rollback(tx)
 
-	library, err := requireLibraryTx(ctx, tx, input.LibraryName)
+	library, err := requireLibraryTx(ctx, tx, token.LibraryID, input.LibraryName)
 	if err != nil {
+		if token.LibraryID > 0 && errors.Is(err, ErrNotFound) {
+			// The library row this scan was planned from was deleted. If a new
+			// library now holds the same name, treat the scan as superseded
+			// rather than failing as missing.
+			if _, nameErr := getLibrary(ctx, tx, string(input.LibraryName)); nameErr == nil {
+				return ApplyScanResult{}, nil
+			} else if !errors.Is(nameErr, ErrNotFound) {
+				return ApplyScanResult{}, fmt.Errorf("apply library scan: %w", nameErr)
+			}
+		}
 		return ApplyScanResult{}, fmt.Errorf("apply library scan: %w", err)
 	}
 	// A library created again under the same name has its own sequence,
 	// which may already have reached this token's number. The scan was
 	// planned with the old library's folders and rules, so it is superseded
-	// like one a newer scan overtook.
-	if !library.CreatedAt.Equal(token.LibraryCreatedAt) {
+	// like one a newer scan overtook. A library disabled while this scan ran
+	// also drops the scan so no work sneaks into the queue.
+	if !library.CreatedAt.Equal(token.LibraryCreatedAt) || library.Disabled {
 		return ApplyScanResult{}, nil
 	}
+	// Follow a rename that committed while the scan was walking disk.
+	token.LibraryName = domain.LibraryName(library.Name)
+	input.LibraryName = token.LibraryName
 	superseded, err := scanSupersededTx(ctx, tx, token)
 	if err != nil {
 		return ApplyScanResult{}, err

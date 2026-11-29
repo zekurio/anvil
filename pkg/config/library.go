@@ -114,7 +114,7 @@ func LibraryPathConflicts(tempDir string, others map[string]LibraryConfig, moveD
 	}
 	for _, name := range sortedKeys(others) {
 		other := others[name]
-		if name == candidate.Name {
+		if (candidate.ID != 0 && other.ID == candidate.ID) || name == candidate.Name {
 			continue
 		}
 		otherRoot := filepath.Clean(other.Path)

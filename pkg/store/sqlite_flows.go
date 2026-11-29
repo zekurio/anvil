@@ -241,7 +241,7 @@ func (s *SQLiteStore) FlowNames(ctx context.Context) (map[int64]string, error) {
 // FlowLibraries maps every flow in use to the names of the libraries assigned
 // to it, sorted.
 func (s *SQLiteStore) FlowLibraries(ctx context.Context) (usage map[int64][]string, err error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT flow_id, name FROM libraries ORDER BY name`)
+	rows, err := s.db.QueryContext(ctx, `SELECT flow_id, name FROM libraries ORDER BY name COLLATE NOCASE, id`)
 	if err != nil {
 		return nil, fmt.Errorf("list flow usage: %w", err)
 	}

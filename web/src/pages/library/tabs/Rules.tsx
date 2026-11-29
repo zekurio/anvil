@@ -39,9 +39,9 @@ export function RulesTab(props: { library: Library }) {
   const save = async () => {
     setSaving(true);
     clearErrors();
-    const saved = await run(() => api.libraries.update(props.library.name, { ...toWrite(props.library), ...draft.value() }), {
+    const saved = await run(() => api.libraries.update(props.library.id, { ...toWrite(props.library), ...draft.value() }), {
       invalidate: [keys.libraries],
-      success: `Saved the rules of ${props.library.name}. A scan starts now.`,
+      success: props.library.disabled ? `Saved the rules of ${props.library.name}.` : `Saved the rules of ${props.library.name}. A scan starts now.`,
       failure: "The rules could not be saved.",
       onError: (error: ApiError) => {
         // The daemon names the rule at fault as "rules.<index>.<field>".

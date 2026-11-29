@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/zekurio/anvil/pkg/config"
@@ -43,6 +44,7 @@ func (s *Server) listLibraries(_ http.ResponseWriter, r *http.Request) (int, any
 
 func libraryOf(stored store.Library, flowName string, overview store.LibraryOverview) Library {
 	return Library{
+		ID:           stored.ID,
 		LibraryWrite: libraryWrite(stored.LibraryConfig),
 		FlowName:     flowName,
 		Stats:        libraryStats(overview),
@@ -65,7 +67,24 @@ func (s *Server) libraryResponse(ctx context.Context, stored store.Library) (Lib
 	return libraryOf(stored, flows[stored.FlowID], overviews[stored.Name]), nil
 }
 
-func (s *Server) storedLibrary(ctx context.Context, name string) (store.Library, error) {
+// libraryID reads the {id} of a library route.
+func libraryID(r *http.Request) (int64, error) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return 0, notFoundf("There is no library %q.", r.PathValue("id"))
+	}
+	return id, nil
+}
+
+func (s *Server) storedLibrary(ctx context.Context, id int64) (store.Library, error) {
+	stored, err := s.Store.GetLibraryByID(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return store.Library{}, notFoundf("There is no library %d.", id)
+	}
+	return stored, err
+}
+
+func (s *Server) storedLibraryByName(ctx context.Context, name string) (store.Library, error) {
 	stored, err := s.Store.GetLibrary(ctx, name)
 	if errors.Is(err, store.ErrNotFound) {
 		return store.Library{}, notFoundf("There is no library %q.", name)
@@ -74,7 +93,11 @@ func (s *Server) storedLibrary(ctx context.Context, name string) (store.Library,
 }
 
 func (s *Server) getLibrary(_ http.ResponseWriter, r *http.Request) (int, any, error) {
-	stored, err := s.storedLibrary(r.Context(), r.PathValue("name"))
+	id, err := libraryID(r)
+	if err != nil {
+		return fail(err)
+	}
+	stored, err := s.storedLibrary(r.Context(), id)
 	if err != nil {
 		return fail(err)
 	}
@@ -98,13 +121,17 @@ func fieldProblem(problems []config.FieldProblem) error {
 // the other libraries, and what it refers to. current is the stored library on
 // an update and nil on a create.
 func (s *Server) checkLibrary(ctx context.Context, library config.LibraryConfig, current *store.Library) error {
+	if problem := config.LibraryNameProblem(library.Name); problem != "" {
+		return invalidf("name", "%s", sentence(problem))
+	}
 	if err := fieldProblem(library.Problems()); err != nil {
 		return err
 	}
 	if roots := s.Config().Daemon.MediaRoots; len(roots) > 0 {
 		// A folder the update leaves alone is not checked again. The one-time
 		// import of anvil.toml may store a library outside the media roots,
-		// and it must stay possible to pause it or give it another flow.
+		// and it must stay possible to pause it, disable it, rename it, or
+		// give it another flow.
 		kept := config.LibraryConfig{}
 		if current != nil {
 			kept = current.LibraryConfig
@@ -122,12 +149,13 @@ func (s *Server) checkLibrary(ctx context.Context, library config.LibraryConfig,
 	// The folder is compared against the stored libraries and flows, not the
 	// runtime snapshot: the store is what this write is about to change. An
 	// update that leaves the folder alone is not checked again, so a library
-	// can always be paused or given another flow. Resuming is the exception:
-	// the one-time import of anvil.toml pauses a library whose folder
-	// conflicts, and it must not run again until that is fixed.
+	// can always be paused, disabled, renamed, or given another flow.
+	// Activating it is the exception: the one-time import of anvil.toml pauses
+	// a library whose folder conflicts, and it must not run again until that
+	// is fixed.
 	moved := current == nil || current.Path != library.Path
-	resumed := current != nil && current.Paused && !library.Paused
-	if moved || resumed {
+	activated := current != nil && (current.Paused || current.Disabled) && !library.Paused && !library.Disabled
+	if moved || activated {
 		stored, err := s.Store.ListLibraries(ctx)
 		if err != nil {
 			return err
@@ -176,24 +204,19 @@ func (s *Server) createLibrary(_ http.ResponseWriter, r *http.Request) (int, any
 	if err := decodeBody(r, &write); err != nil {
 		return fail(err)
 	}
-	if !config.ValidLibraryName(write.Name) {
-		return fail(invalidf("name", "A library name has 1 to 64 characters out of a-z, 0-9, \"-\", and \"_\"."))
-	}
 	library, err := libraryConfig(write)
 	if err != nil {
 		return fail(err)
 	}
 	s.mutations.Lock()
 	defer s.mutations.Unlock()
-	if _, err := s.Store.GetLibrary(r.Context(), library.Name); err == nil {
-		return fail(nameTakenf("A library named %q already exists. Choose another name.", library.Name))
-	} else if !errors.Is(err, store.ErrNotFound) {
-		return fail(err)
-	}
 	if err := s.checkLibrary(r.Context(), library, nil); err != nil {
 		return fail(err)
 	}
 	stored, err := s.Store.CreateLibrary(r.Context(), library, s.now())
+	if errors.Is(err, store.ErrNameTaken) {
+		return fail(nameTakenf("A library named %q already exists. Choose another name.", library.Name))
+	}
 	if err != nil {
 		return fail(err)
 	}
@@ -208,13 +231,13 @@ func (s *Server) createLibrary(_ http.ResponseWriter, r *http.Request) (int, any
 }
 
 func (s *Server) updateLibrary(_ http.ResponseWriter, r *http.Request) (int, any, error) {
-	name := r.PathValue("name")
+	id, err := libraryID(r)
+	if err != nil {
+		return fail(err)
+	}
 	var write LibraryWrite
 	if err := decodeBody(r, &write); err != nil {
 		return fail(err)
-	}
-	if write.Name != name {
-		return fail(invalidf("name", "The name in the request (%q) must be the library the URL names (%q). A library cannot be renamed.", write.Name, name))
 	}
 	library, err := libraryConfig(write)
 	if err != nil {
@@ -222,15 +245,21 @@ func (s *Server) updateLibrary(_ http.ResponseWriter, r *http.Request) (int, any
 	}
 	s.mutations.Lock()
 	defer s.mutations.Unlock()
-	current, err := s.storedLibrary(r.Context(), name)
+	current, err := s.storedLibrary(r.Context(), id)
 	if err != nil {
 		return fail(err)
 	}
+	library.ID = current.ID
 	if err := s.checkLibrary(r.Context(), library, &current); err != nil {
 		return fail(err)
 	}
-	stored, err := s.Store.UpdateLibrary(r.Context(), library, s.now())
-	if err != nil {
+	stored, err := s.Store.UpdateLibrary(r.Context(), id, library, s.now())
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return fail(notFoundf("There is no library %d.", id))
+	case errors.Is(err, store.ErrNameTaken):
+		return fail(nameTakenf("Another library is already named %q. Choose another name.", library.Name))
+	case err != nil:
 		return fail(err)
 	}
 	if err := s.refresh(r.Context()); err != nil {
@@ -244,10 +273,14 @@ func (s *Server) updateLibrary(_ http.ResponseWriter, r *http.Request) (int, any
 }
 
 func (s *Server) deleteLibrary(_ http.ResponseWriter, r *http.Request) (int, any, error) {
-	name := r.PathValue("name")
+	id, err := libraryID(r)
+	if err != nil {
+		return fail(err)
+	}
 	s.mutations.Lock()
 	defer s.mutations.Unlock()
-	if _, err := s.storedLibrary(r.Context(), name); err != nil {
+	current, err := s.storedLibrary(r.Context(), id)
+	if err != nil {
 		return fail(err)
 	}
 	// Jobs that only wait go with the library, and so does a job whose
@@ -257,13 +290,15 @@ func (s *Server) deleteLibrary(_ http.ResponseWriter, r *http.Request) (int, any
 	// delete's transaction, so no attempt can start between the answer and
 	// the delete; the same transaction reads where the deleted jobs staged,
 	// so a job that stages or fails meanwhile cannot be missed either.
-	deleted, err := s.Store.DeleteLibrary(r.Context(), name, func() []domain.JobID {
-		return s.Jobs.AttemptsInFlight(name)
+	deleted, err := s.Store.DeleteLibrary(r.Context(), id, func() []domain.JobID {
+		return s.Jobs.AttemptsInFlight(current.Name)
 	})
 	var busy *store.LibraryBusyError
 	switch {
 	case errors.As(err, &busy):
 		return fail(conflictf("%s", libraryBusy(busy)))
+	case errors.Is(err, store.ErrNotFound):
+		return fail(notFoundf("There is no library %d.", id))
 	case err != nil:
 		return fail(err)
 	}
@@ -283,7 +318,7 @@ func (s *Server) deleteLibrary(_ http.ResponseWriter, r *http.Request) (int, any
 		scratch = append(scratch, staging.Job{ID: int64(job.ID), Slug: job.Slug})
 	}
 	if err := staging.RemoveJobScratch(s.Config().Daemon.TempDir, scratch); err != nil {
-		slog.Warn("scratch of a deleted library could not be removed", "library", name, "jobs", len(deleted), "error", err)
+		slog.Warn("scratch of a deleted library could not be removed", "library", current.Name, "jobs", len(deleted), "error", err)
 	}
 	if refreshErr != nil {
 		return fail(refreshErr)
@@ -312,11 +347,18 @@ func libraryBusy(busy *store.LibraryBusyError) string {
 }
 
 func (s *Server) scanLibrary(_ http.ResponseWriter, r *http.Request) (int, any, error) {
-	name := r.PathValue("name")
-	if _, err := s.storedLibrary(r.Context(), name); err != nil {
+	id, err := libraryID(r)
+	if err != nil {
 		return fail(err)
 	}
-	scanned, err := s.Jobs.ScanLibraries(r.Context(), control.LibraryScanRequest{Library: name})
+	stored, err := s.storedLibrary(r.Context(), id)
+	if err != nil {
+		return fail(err)
+	}
+	if stored.Disabled {
+		return fail(conflictf("Library %q is disabled. Enable it before scanning.", stored.Name))
+	}
+	scanned, err := s.Jobs.ScanLibraries(r.Context(), control.LibraryScanRequest{Library: stored.Name})
 	if err != nil {
 		return fail(err)
 	}
@@ -332,7 +374,11 @@ func (s *Server) scanLibrary(_ http.ResponseWriter, r *http.Request) (int, any, 
 }
 
 func (s *Server) listFiles(_ http.ResponseWriter, r *http.Request) (int, any, error) {
-	library, err := s.storedLibrary(r.Context(), r.PathValue("name"))
+	id, err := libraryID(r)
+	if err != nil {
+		return fail(err)
+	}
+	library, err := s.storedLibrary(r.Context(), id)
 	if err != nil {
 		return fail(err)
 	}
@@ -428,7 +474,10 @@ func (s *Server) attachProgress(ctx context.Context, library store.Library, file
 // file the rules deny, one still being written, and one with a job in flight
 // are each left alone and reported.
 func (s *Server) requeueFiles(_ http.ResponseWriter, r *http.Request) (int, any, error) {
-	name := r.PathValue("name")
+	id, err := libraryID(r)
+	if err != nil {
+		return fail(err)
+	}
 	var request RequeueRequest
 	if err := decodeBody(r, &request); err != nil {
 		return fail(err)
@@ -439,10 +488,14 @@ func (s *Server) requeueFiles(_ http.ResponseWriter, r *http.Request) (int, any,
 	case len(request.Paths) > maxRequeuePaths:
 		return fail(invalidf("paths", "At most %d files can be requeued in one request.", maxRequeuePaths))
 	}
-	if _, err := s.storedLibrary(r.Context(), name); err != nil {
+	stored, err := s.storedLibrary(r.Context(), id)
+	if err != nil {
 		return fail(err)
 	}
-	forced, err := s.Jobs.ForceOccurrences(r.Context(), name, request.Paths)
+	if stored.Disabled {
+		return fail(conflictf("Library %q is disabled. Enable it before queueing files.", stored.Name))
+	}
+	forced, err := s.Jobs.ForceOccurrences(r.Context(), stored.Name, request.Paths)
 	if err != nil {
 		return fail(err)
 	}

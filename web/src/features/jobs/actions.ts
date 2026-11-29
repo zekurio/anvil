@@ -40,4 +40,4 @@ export async function jobAction(kind: JobActionKind, work: () => Promise<JobActi
 
 export const retryJobs = (ids: number[]) => jobAction("retry", () => api.jobs.retry({ ids }));
 export const cancelJobs = (ids: number[]) => jobAction("cancel", () => api.jobs.cancel({ ids }));
-export const requeueFiles = (library: string, paths: string[]) => jobAction("requeue", () => api.libraries.requeue(library, paths));
+export const requeueFiles = (libraryId: number, paths: string[]) => jobAction("requeue", () => api.libraries.requeue(libraryId, paths));

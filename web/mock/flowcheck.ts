@@ -89,8 +89,18 @@ function cleanPath(text: string): string {
   return absolute ? `/${joined}` : joined || ".";
 }
 
-/** config.ValidLibraryName. */
-const LIBRARY_NAME = /^[a-z0-9_-]{1,64}$/;
+/** config.LibraryNameProblem. */
+export function libraryNameProblem(name: string): string | undefined {
+  const trimmed = name.trim();
+  if (trimmed === "") return "A library needs a name.";
+  if (trimmed !== name) return "Library name must not start or end with whitespace.";
+  if ([...name].length > 80) return "A library name can have at most 80 characters.";
+  for (const ch of name) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) return "Library name must not contain control characters.";
+  }
+  return undefined;
+}
 
 function decodeValue(field: Field, value: unknown): { value?: OptionValue; message?: string } {
   switch (field.type) {
@@ -133,8 +143,8 @@ function decodeValue(field: Field, value: unknown): { value?: OptionValue; messa
       return isStringList(value) ? { value: [...value] } : { message: "Must be a list of text values." };
     case "library_list": {
       if (!isStringList(value)) return { message: "Must be a list of library names." };
-      const bad = value.find((name) => !LIBRARY_NAME.test(name));
-      if (bad !== undefined) return { message: `"${bad}" is not a library name. A name has 1 to 64 characters out of a-z, 0-9, "-", and "_".` };
+      const bad = value.find((name) => libraryNameProblem(name) !== undefined);
+      if (bad !== undefined) return { message: `"${bad}" is not a library name: ${libraryNameProblem(bad)}` };
       // A set: sorted, no repeats.
       return { value: unique(value).sort() };
     }

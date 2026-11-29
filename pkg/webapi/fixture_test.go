@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -335,6 +336,20 @@ func (f *fixture) mediaLibrary(name string, flowID int64) Library {
 	return want[Library](f.t, f.send(http.MethodPost, "/api/v1/libraries", LibraryWrite{
 		Name: name, Path: f.media, FlowID: flowID,
 	}), http.StatusCreated)
+}
+
+func (f *fixture) libraryID(name string) int64 {
+	f.t.Helper()
+	stored, err := f.state.GetLibrary(context.Background(), name)
+	if err != nil {
+		f.t.Fatalf("GetLibrary(%q): %v", name, err)
+	}
+	return stored.ID
+}
+
+func (f *fixture) libraryPath(name string) string {
+	f.t.Helper()
+	return fmt.Sprintf("/api/v1/libraries/%d", f.libraryID(name))
 }
 
 func pointer[T any](value T) *T {
