@@ -40,6 +40,10 @@
   `pkg/process/kill_unix.go`, `cmd/anvild/ownership_*`), with inotify stubbed
   out off Linux and `flake.nix` exposing `devShells` for darwin while
   `packages`/`apps` stay Linux-only.
+- `README.md` is the introduction and quick start. Operator documentation
+  lives in `docs/`, one guide per topic, indexed by `docs/README.md` and the
+  table in `README.md`. Update the guide when the behavior it describes
+  changes, and put new detail there, not in the README.
 - The default branch is `main` and it is the only long-lived branch; use `main`
   or `origin/main` for diffs.
 - Go `1.26.4` with a deliberately small dependency set: `BurntSushi/toml`,
