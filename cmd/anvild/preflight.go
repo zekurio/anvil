@@ -65,9 +65,8 @@ type preflightCandidate struct {
 }
 
 type preflightLibrary struct {
-	Name      string `json:"name"`
-	Root      string `json:"root"`
-	Reprocess bool   `json:"reprocess"`
+	Name string `json:"name"`
+	Root string `json:"root"`
 }
 
 type preflightSource struct {
@@ -352,9 +351,8 @@ func buildPreflightCandidate(ctx context.Context, cfg config.Config, state prefl
 
 	item := preflightCandidate{
 		Library: preflightLibrary{
-			Name:      string(library.Name),
-			Root:      library.Path,
-			Reprocess: library.Reprocess,
+			Name: string(library.Name),
+			Root: library.Path,
 		},
 		Source: preflightSource{
 			RelativePath: candidate.SourceRelativePath,
@@ -621,7 +619,7 @@ func writePreflightReport(out io.Writer, report preflightReport) error {
 				item.Asset.SizeBytes,
 				item.Asset.ModTime.Format(time.RFC3339),
 			)
-			w.Printf("  library: root=%s reprocess=%t\n", item.Library.Root, item.Library.Reprocess)
+			w.Printf("  library: root=%s\n", item.Library.Root)
 			w.Printf("  source: %s kind=%s size=%d mod=%s asset: %s\n",
 				item.Source.RelativePath,
 				item.Source.Kind,

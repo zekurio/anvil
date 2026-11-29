@@ -17,14 +17,6 @@ type Library struct {
 	// FlowID is the flow assigned when the attempt started.
 	FlowID   int64
 	Metadata MetadataProviderPolicy
-	// Reprocess queues a file a scan finds changed, or written again at a
-	// path the library has seen before, as a download folder needs. Off,
-	// such a file is recorded as processed and only a requeue runs it. An
-	// unchanged file is never queued twice either way. A library that
-	// reprocesses also skips every input that carries anvil's processed
-	// marker, so its own output never loops; without Reprocess only a first
-	// generation is skipped, and a forced requeue runs again.
-	Reprocess bool
 	// IgnorableGlobs are the residue patterns of the library: excluded from
 	// discovery, and removable when a move prunes the emptied folders.
 	IgnorableGlobs []string

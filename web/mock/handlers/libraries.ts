@@ -102,7 +102,6 @@ function parse(write: Partial<LibraryWrite>, existing?: StoredLibrary): LibraryW
     arr,
     rules: rules(write.rules),
     rule_fallback: oneOf(write.rule_fallback ?? "allow", ["allow", "deny"] as const, "rule_fallback"),
-    reprocess: write.reprocess === true,
     stable_for: duration(write.stable_for, "stable_for") || DEFAULT_STABLE_FOR,
     package_mode: oneOf(write.package_mode || "file", ["auto", "directory", "file"] as const, "package_mode"),
     ignorable_globs: globs(write.ignorable_globs),
@@ -126,6 +125,7 @@ function queue(file: MockFile): void {
   file.job_id = db.nextJobId++;
   file.attempt_count = 0;
   file.last_error = undefined;
+  file.video_result = undefined;
   file.output_size_bytes = undefined;
   file.completed_at = undefined;
   file.started_at = undefined;

@@ -144,6 +144,7 @@ export function jobRoutes(router: Router): void {
       file.status = "queued";
       file.job_state = "pending";
       file.last_error = undefined;
+      file.video_result = undefined;
       file.completed_at = undefined;
       file.updated_at = Date.now();
       result.changed += 1;

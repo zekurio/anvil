@@ -227,9 +227,8 @@ stable_for = "90s"
 	if got := cfg.ScanIntervalForLibrary("downloads"); got != 5*time.Minute {
 		t.Fatalf("ScanIntervalForLibrary = %v", got)
 	}
-	// A download library keeps its intake settings and reprocesses what a
-	// scan finds again.
-	if !runtime.Reprocess || runtime.StableFor.Duration != 90*time.Second || runtime.PackageMode != DefaultPackageMode || len(runtime.IgnorableGlobs) == 0 {
+	// A download library keeps its intake settings.
+	if runtime.StableFor.Duration != 90*time.Second || runtime.PackageMode != DefaultPackageMode || len(runtime.IgnorableGlobs) == 0 {
 		t.Fatalf("Runtime() = %+v", runtime)
 	}
 	if got := cfg.Legacy.Sections; len(got) != 1 || got[0] != "libraries" {
@@ -242,7 +241,7 @@ func TestLibraryProblemsAndPathConflicts(t *testing.T) {
 	if problems := valid.Problems(); len(problems) != 0 {
 		t.Fatalf("valid library has problems: %+v", problems)
 	}
-	if valid.PackageMode != DefaultLibraryPackageMode || valid.RuleFallback != RuleAllow || !slices.Equal(valid.IgnorableGlobs, DefaultIgnorableGlobs) || valid.Reprocess {
+	if valid.PackageMode != DefaultLibraryPackageMode || valid.RuleFallback != RuleAllow || !slices.Equal(valid.IgnorableGlobs, DefaultIgnorableGlobs) {
 		t.Fatalf("defaults = %+v", valid)
 	}
 

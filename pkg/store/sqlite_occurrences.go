@@ -77,7 +77,8 @@ func (s *SQLiteStore) ForceOccurrence(ctx context.Context, input ForceOccurrence
 		return ForceOccurrenceResult{}, err
 	}
 	job, _, err := enqueueJobTx(ctx, tx, EnqueueJobInput{
-		SourceID: source.ID, AssetID: asset.ID, LibraryName: input.LibraryName, Priority: library.Priority, Now: now,
+		SourceID: source.ID, AssetID: asset.ID, LibraryName: input.LibraryName, Priority: library.Priority,
+		Forced: true, Now: now,
 	})
 	if err != nil {
 		return ForceOccurrenceResult{}, err
@@ -119,14 +120,6 @@ func currentSourceTx(ctx context.Context, tx *sql.Tx, libraryName domain.Library
 		return domain.MediaSource{}, false, fmt.Errorf("get current source occurrence: %w", err)
 	}
 	return source, true, nil
-}
-
-func sourcePathKnownTx(ctx context.Context, tx *sql.Tx, libraryName domain.LibraryName, relativePath string) (bool, error) {
-	var known bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM media_sources WHERE library_name = ? AND relative_path = ?)`, string(libraryName), relativePath).Scan(&known); err != nil {
-		return false, fmt.Errorf("check source path history: %w", err)
-	}
-	return known, nil
 }
 
 func currentAssetTx(ctx context.Context, tx *sql.Tx, sourceID domain.MediaSourceID, relativePath string) (domain.MediaAsset, bool, error) {
@@ -271,10 +264,10 @@ func enqueueJobTx(ctx context.Context, tx *sql.Tx, input EnqueueJobInput) (domai
 			return domain.Job{}, false, err
 		}
 		result, err := tx.ExecContext(ctx, `
-INSERT OR IGNORE INTO jobs (slug, source_id, asset_id, library_name, priority, state, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+INSERT OR IGNORE INTO jobs (slug, source_id, asset_id, library_name, priority, state, forced, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 `, slug, int64(input.SourceID), nullableAssetID(input.AssetID), string(input.LibraryName), input.Priority,
-			string(domain.JobStatePending), encodeTime(now), encodeTime(now))
+			string(domain.JobStatePending), input.Forced, encodeTime(now), encodeTime(now))
 		if err != nil {
 			return domain.Job{}, false, fmt.Errorf("enqueue occurrence job: %w", err)
 		}
@@ -295,9 +288,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 
 func getJobForTargetTx(ctx context.Context, tx *sql.Tx, sourceID domain.MediaSourceID, assetID domain.MediaAssetID) (domain.Job, error) {
 	row := tx.QueryRowContext(ctx, `
-SELECT id, slug, source_id, asset_id, library_name, priority, state, lease_owner,
-	lease_deadline, heartbeat_at, attempt_count, last_error, input_size_bytes,
-	output_size_bytes, created_at, updated_at, completed_at
+SELECT `+jobColumns("")+`
 FROM jobs WHERE source_id = ? AND ifnull(asset_id, 0) = ? ORDER BY id DESC LIMIT 1
 `, int64(sourceID), int64(assetID))
 	return scanJob(row)

@@ -1,9 +1,8 @@
 // The library settings the Add library dialog and the Settings tab share:
-// whether a file is queued again, and how a scan takes in what a downloader
-// writes. The daemon checks the values (pkg/config LibraryConfig.Problems).
+// how a scan takes in what a downloader writes. The daemon checks the values (pkg/config LibraryConfig.Problems).
 
 import type { LibraryWrite, PackageMode } from "../../api";
-import { Field, Input, Select, Switch, TokenInput } from "../../ui";
+import { Field, Input, Select, TokenInput } from "../../ui";
 
 export type IntakeValues = Pick<LibraryWrite, "stable_for" | "package_mode" | "ignorable_globs">;
 export type IntakeField = keyof IntakeValues;
@@ -13,14 +12,6 @@ const PACKAGE_MODES: { value: PackageMode; label: string }[] = [
   { value: "directory", label: "Each top-level folder" },
   { value: "auto", label: "Auto" },
 ];
-
-export function ReprocessField(props: { id: string; checked: boolean; error?: string; onChange: (checked: boolean) => void }) {
-  return (
-    <Field inline label="Reprocess files" htmlFor={props.id} hint="Queues a file that changed or was written again at a path seen before. Download folders need this." error={props.error}>
-      <Switch id={props.id} label="Reprocess files" checked={props.checked} onChange={(checked) => props.onChange(checked)} />
-    </Field>
-  );
-}
 
 /** Quiet period, package mode and ignorable globs. `ids` names the control of each request field. */
 export function IntakeFields(props: { ids: Record<IntakeField, string>; value: IntakeValues; errors: Partial<Record<string, string>>; onChange: (change: Partial<IntakeValues>, field: IntakeField) => void }) {

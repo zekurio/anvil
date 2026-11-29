@@ -1,15 +1,15 @@
 import { Show } from "solid-js";
 
-import type { FileStatus, Progress as LiveProgress } from "../../api";
+import type { FileStatus, Progress as LiveProgress, VideoResult } from "../../api";
 import { formatProgressDetail } from "../../lib/format";
 import { Button, Progress, Spinner, StatusBadge, toast } from "../../ui";
 import { badgeOf } from "./labels";
 
 /* ---------- JobBadge ---------- */
 
-/** The StatusBadge of a file or job: its grouped status, worded by the exact state, the live percentage, or the rule that denied the file. `message` is the job's last error. */
-export function JobBadge(props: { status: FileStatus; state?: string; progress?: LiveProgress; message?: string }) {
-  const badge = () => badgeOf(props.status, props.state, props.progress, props.message);
+/** The StatusBadge of a file or job: its grouped status, worded by the exact state, the live percentage, the rule that denied the file, or what a finished job did with the video. `message` is the job's last error. */
+export function JobBadge(props: { status: FileStatus; state?: string; progress?: LiveProgress; message?: string; videoResult?: VideoResult }) {
+  const badge = () => badgeOf(props.status, props.state, props.progress, props.message, props.videoResult);
   return <StatusBadge status={badge().status}>{badge().label}</StatusBadge>;
 }
 

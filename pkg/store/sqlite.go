@@ -74,7 +74,9 @@ type EnqueueJobInput struct {
 	AssetID     domain.MediaAssetID
 	LibraryName domain.LibraryName
 	Priority    int
-	Now         time.Time
+	// Forced marks a job an operator asked for (domain.Job.Forced).
+	Forced bool
+	Now    time.Time
 }
 
 // ScanToken is what BeginLibraryScan hands out: the library row the scan was
@@ -107,11 +109,10 @@ type ScanEntry struct {
 
 type ApplyScanInput struct {
 	// SourcePaths limits replacement to these exact paths. Nil selects the full library.
-	SourcePaths     []string
-	LibraryName     domain.LibraryName
-	RequeueExisting bool
-	Entries         []ScanEntry
-	CompletedAt     time.Time
+	SourcePaths []string
+	LibraryName domain.LibraryName
+	Entries     []ScanEntry
+	CompletedAt time.Time
 }
 
 type ApplyScanResult struct {
@@ -157,7 +158,11 @@ type CompleteJobOccurrenceInput struct {
 	OutputSizeBytes       int64
 	SourceMediaRemoved    bool
 	FinalInputFingerprint *domain.FileFingerprint
-	CompletedAt           time.Time
+	// VideoResult is what the encode did with the video; empty when the
+	// attempt that completed the job did not plan the encode, as one that
+	// only finished an interrupted publish.
+	VideoResult domain.VideoResult
+	CompletedAt time.Time
 }
 
 type JobListFilter struct {

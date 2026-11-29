@@ -188,6 +188,11 @@ export type JobState =
 
 export type AttemptState = "running" | "succeeded" | "failed" | "canceled";
 
+/* ---------- pkg/domain/media_info.go ---------- */
+
+/** What an encode did with the video, and when it kept the source video, what made it. */
+export type VideoResult = "encoded" | "copied_by_flow" | "copied_dolby_vision" | "copied_no_fit";
+
 export type AttemptEventType = "block_started" | "block_finished" | "block_failed" | "artifact";
 
 /* ---------- pkg/domain/selection.go ---------- */
@@ -281,6 +286,8 @@ export interface JobResponse {
   last_error?: string;
   destination_path?: string;
   publish_stage?: string;
+  /** What the completed job did with the video. Absent until it completes, and for a job that completed before it was recorded. */
+  video_result?: VideoResult;
   matched_on?: PathMatchSide[];
   stream_selection?: StreamSelectionResponse[];
 }
@@ -313,6 +320,7 @@ export interface JobShowJob {
   asset_role: string;
   path: string;
   last_error: string;
+  video_result?: VideoResult;
 }
 
 export interface AttemptStreamSelection {
@@ -716,8 +724,6 @@ export interface LibraryWrite {
   /** Run top to bottom; the first match decides. */
   rules: Rule[];
   rule_fallback: RuleAction;
-  /** Queues a file a scan finds changed, or written again at a path the library has seen before, as a download folder needs. Off, such a file is recorded as processed and only a requeue runs it. */
-  reprocess: boolean;
   /** Quiet period before a file is queued when no completion event was seen. "" means the default of 5m, "0s" queues at once. */
   stable_for: string;
   /** "file" by default. */
@@ -814,6 +820,8 @@ export interface LibraryFile {
   /** The exact job state behind status. */
   job_state?: JobState;
   last_error?: string;
+  /** As JobResponse.video_result. */
+  video_result?: VideoResult;
   /** From the job's last probe; empty until one has run. */
   container: string;
   video_codec: string;

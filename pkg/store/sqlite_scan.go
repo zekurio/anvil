@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"strings"
 
 	"github.com/zekurio/anvil/pkg/domain"
 )
@@ -75,6 +76,26 @@ func scanMediaAsset(row scanner) (domain.MediaAsset, error) {
 	return asset, nil
 }
 
+// jobColumnNames are the columns scanJob reads, in its order.
+var jobColumnNames = []string{
+	"id", "slug", "source_id", "asset_id", "library_name", "priority", "state", "lease_owner",
+	"lease_deadline", "heartbeat_at", "attempt_count", "last_error", "input_size_bytes",
+	"output_size_bytes", "created_at", "updated_at", "completed_at", "forced", "video_result",
+}
+
+// jobColumns lists jobColumnNames for a SELECT, each qualified with alias
+// when there is one.
+func jobColumns(alias string) string {
+	if alias == "" {
+		return strings.Join(jobColumnNames, ", ")
+	}
+	qualified := make([]string, len(jobColumnNames))
+	for i, name := range jobColumnNames {
+		qualified[i] = alias + "." + name
+	}
+	return strings.Join(qualified, ", ")
+}
+
 func scanJob(row scanner) (domain.Job, error) {
 	var job domain.Job
 	var assetID sql.NullInt64
@@ -101,6 +122,8 @@ func scanJob(row scanner) (domain.Job, error) {
 		&createdAt,
 		&updatedAt,
 		&completedAt,
+		&job.Forced,
+		&job.VideoResult,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Job{}, ErrNotFound
@@ -147,6 +170,8 @@ func scanJobSummary(row scanner) (JobSummary, error) {
 		&createdAt,
 		&updatedAt,
 		&completedAt,
+		&summary.Job.Forced,
+		&summary.Job.VideoResult,
 		&summary.SourceKind,
 		&summary.SourcePath,
 		&assetPath,

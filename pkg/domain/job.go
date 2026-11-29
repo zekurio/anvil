@@ -55,6 +55,13 @@ type Job struct {
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
 	CompletedAt     *time.Time
+	// Forced is set on a job an operator asked for by requeueing the file.
+	// It runs even when the input is a file anvil already produced, which
+	// every other job skips.
+	Forced bool
+	// VideoResult is what the completed job did with the video, empty until
+	// it completes and for a job that completed before it was recorded.
+	VideoResult VideoResult
 }
 
 func (j Job) Label() string {

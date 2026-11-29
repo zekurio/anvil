@@ -2,7 +2,7 @@ import { createSignal, createStore, Show } from "solid-js";
 
 import { api, keys, type ApiError, type LibraryWrite } from "../api";
 import { scanLibrary } from "../features/libraries/library";
-import { IntakeFields, ReprocessField, type IntakeField, type IntakeValues } from "../features/libraries/LibraryFields";
+import { IntakeFields, type IntakeField, type IntakeValues } from "../features/libraries/LibraryFields";
 import { useAppNavigate } from "../lib/base";
 import { run } from "../lib/mutate";
 import { Banner, Button, Dialog, Field, FolderPicker, Input, Select, Switch } from "../ui";
@@ -23,13 +23,12 @@ interface Draft extends IntakeValues {
   path: string;
   /** "" until the person chooses; the first flow is used then. */
   flow_id: string;
-  reprocess: boolean;
   /** Off by default: a new library starts paused, so nothing is rewritten before the operator has looked at it. */
   start: boolean;
 }
 
 // The daemon's defaults: a stable_for of "" is 5m, and an empty glob list is the built-in one.
-const EMPTY: Draft = { name: "", path: "", flow_id: "", reprocess: false, stable_for: "", package_mode: "file", ignorable_globs: [], start: false };
+const EMPTY: Draft = { name: "", path: "", flow_id: "", stable_for: "", package_mode: "file", ignorable_globs: [], start: false };
 
 const START_HINT = {
   off: "Starts paused. Files are queued, but nothing changes until you resume.",
@@ -49,7 +48,6 @@ function toWrite(draft: Draft, flowId: number): LibraryWrite {
     arr: "",
     rules: [],
     rule_fallback: "allow",
-    reprocess: draft.reprocess,
     stable_for: draft.stable_for,
     package_mode: draft.package_mode,
     ignorable_globs: [...draft.ignorable_globs],
@@ -153,7 +151,6 @@ function AddLibraryForm() {
         <Field label="Flow" htmlFor={FIELD_IDS.flow_id} hint="Also decides whether each result replaces its file or moves to another folder." error={errors.flow_id}>
           <Select id={FIELD_IDS.flow_id} value={String(flowId() ?? "")} invalid={!!errors.flow_id} options={flows().map((flow) => ({ value: String(flow.id), label: flow.name }))} onChange={(event) => edit("flow_id", (d) => void (d.flow_id = event.currentTarget.value))} />
         </Field>
-        <ReprocessField id={FIELD_IDS.reprocess} checked={draft.reprocess} error={errors.reprocess} onChange={(reprocess) => edit("reprocess", (d) => void (d.reprocess = reprocess))} />
         <Field inline label="Start processing right away" htmlFor="add-library-start" hint={START_HINT[draft.start ? "on" : "off"]}>
           <Switch id="add-library-start" label="Start processing right away" checked={draft.start} onChange={(start) => edit("paused", (d) => void (d.start = start))} />
         </Field>
@@ -197,7 +194,6 @@ const FIELD_IDS = {
   name: "add-library-name",
   path: "add-library-path",
   flow_id: "add-library-flow",
-  reprocess: "add-library-reprocess",
   stable_for: "add-library-stable-for",
   package_mode: "add-library-package-mode",
   ignorable_globs: "add-library-globs",

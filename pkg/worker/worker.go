@@ -50,6 +50,7 @@ type Store interface {
 	RecordAttemptEvent(ctx context.Context, event domain.AttemptEvent) (domain.AttemptEvent, error)
 	GetJobPipelineContext(ctx context.Context, jobID domain.JobID) (domain.JobPipelineContext, bool, error)
 	SaveJobPipelineContext(ctx context.Context, jobID domain.JobID, snapshot domain.JobPipelineContext, now time.Time) error
+	FindPublishedOutput(ctx context.Context, sample marker.Sample) (store.PublishedOutput, bool, error)
 }
 
 type ConfigProvider func() config.Config
@@ -65,7 +66,10 @@ type Runner struct {
 	ConfigProvider    ConfigProvider
 	MetadataResolver  MetadataResolver
 	VerifyFingerprint func(string, domain.FileFingerprint) error
-	Pipeline          pipeline.Runner
+	// SampleInput reads the content sample of the input; nil reads the file
+	// (marker.SampleFile).
+	SampleInput func(string) (marker.Sample, error)
+	Pipeline    pipeline.Runner
 	// Progress receives live progress of running jobs; nil disables tracking.
 	Progress          *ProgressTracker
 	TempDir           string
@@ -157,9 +161,21 @@ func (r Runner) Run(ctx context.Context, assignment scheduler.Assignment) error 
 	// original language (flowstep.DisableUnsafeStreamCleanup).
 	initialMetadata := metadata
 	jobContext.Metadata = metadata
+	// Whether the input is a file anvil produced is decided once, from the
+	// probe and the file's content, before the flow: nothing after it may
+	// run for such a file. The flow step is never resumed from a checkpoint,
+	// so the check runs on every attempt.
+	checkedProcessed := false
 	pipelineRunner.BeforeStep = func(ctx context.Context, step string, job *pipeline.JobContext) error {
-		if step != "probe" && shouldSkipProcessed(job) {
-			return errAlreadyProcessed
+		if step != "probe" && !checkedProcessed {
+			checkedProcessed = true
+			reason, err := r.alreadyProcessed(ctx, job)
+			if err != nil {
+				return err
+			}
+			if reason != "" {
+				return &processedInputError{reason: reason}
+			}
 		}
 		if step == "publish" {
 			return r.verifyCurrentOccurrence(ctx, job)
@@ -186,8 +202,9 @@ func (r Runner) Run(ctx context.Context, assignment scheduler.Assignment) error 
 		now:       r.now,
 	})
 	if err := pipelineRunner.Run(pipelineCtx, jobContext); err != nil {
-		if errors.Is(err, errAlreadyProcessed) {
-			return r.skipProcessed(context.WithoutCancel(ctx), assignment.Job, attempt)
+		var processed *processedInputError
+		if errors.As(err, &processed) {
+			return r.skipProcessed(context.WithoutCancel(ctx), assignment.Job, attempt, processed.reason)
 		}
 		if errors.Is(err, flowstep.ErrSkipped) {
 			return r.skipByFlow(context.WithoutCancel(ctx), jobContext)
@@ -237,30 +254,67 @@ func flowFingerprint(graph flow.Graph) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-var errAlreadyProcessed = errors.New("input has Anvil processed marker")
+// processedInputError stops the pipeline of a job whose input anvil already
+// produced. reason becomes the skipped job's last error, which the web UI
+// reads: it starts with "already processed", and names the job that
+// published the file when the ledger knows it.
+type processedInputError struct {
+	reason string
+}
+
+func (e *processedInputError) Error() string {
+	return e.reason
+}
 
 func processedInput(job *pipeline.JobContext) bool {
 	return job != nil && job.Probe != nil && marker.Processed(*job.Probe)
 }
 
-func shouldSkipProcessed(job *pipeline.JobContext) bool {
-	if !processedInput(job) {
-		return false
+// alreadyProcessed says why job's input is a file anvil produced, or returns
+// "" when it is not, or when an operator forced the job. Rerunning a flow on
+// its own output would encode the file a second time and lose quality for
+// nothing, so every other job skips such a file: a download folder whose
+// flow replaces in place, and a library that a renamed, upgraded, or
+// imported file reaches after another flow processed it.
+//
+// The published outputs ledger is asked first, by the file's content
+// sample: it still knows the file after a tool rewrote its tags, and it
+// names the job. The processed marker on the video stream covers what the
+// ledger cannot, a file published before the ledger existed or recorded in
+// another database.
+func (r Runner) alreadyProcessed(ctx context.Context, job *pipeline.JobContext) (string, error) {
+	if job.Job.Forced {
+		return "", nil
 	}
-	// A library that reprocesses what it finds again would loop on its own
-	// output, so it skips every marked input. Otherwise only a first
-	// generation is skipped: a forced requeue starts a new one and runs.
-	return job.Library.Reprocess || job.Source.Generation <= 1
+	sampleInput := r.SampleInput
+	if sampleInput == nil {
+		sampleInput = marker.SampleFile
+	}
+	sample, err := sampleInput(job.InputPath)
+	if err != nil {
+		return "", fmt.Errorf("check whether anvil produced the input: %w", err)
+	}
+	published, found, err := r.Store.FindPublishedOutput(ctx, sample)
+	if err != nil {
+		return "", fmt.Errorf("check whether anvil produced the input: %w", err)
+	}
+	if found {
+		return fmt.Sprintf("already processed: anvil published this file as job %d", published.JobID), nil
+	}
+	if processedInput(job) {
+		return "already processed: the file carries anvil's processed marker", nil
+	}
+	return "", nil
 }
 
-func (r Runner) skipProcessed(ctx context.Context, job domain.Job, attempt domain.Attempt) error {
+func (r Runner) skipProcessed(ctx context.Context, job domain.Job, attempt domain.Attempt, reason string) error {
 	if _, err := r.Store.FinishAttempt(ctx, attempt.ID, domain.AttemptStateSucceeded, "", r.now()); err != nil {
 		return fmt.Errorf("finish skipped attempt: %w", err)
 	}
-	if _, err := r.Store.TransitionJob(ctx, job.ID, domain.JobStateSkipped, r.now(), errAlreadyProcessed.Error()); err != nil {
+	if _, err := r.Store.TransitionJob(ctx, job.ID, domain.JobStateSkipped, r.now(), reason); err != nil {
 		return fmt.Errorf("transition processed input job to skipped: %w", err)
 	}
-	slog.Info("worker skipped processed input", "worker", attempt.WorkerID, "job", job.Label(), "attempt", attempt.Number, "library", string(job.LibraryName))
+	slog.Info("worker skipped processed input", "worker", attempt.WorkerID, "job", job.Label(), "attempt", attempt.Number, "library", string(job.LibraryName), "reason", reason)
 	return nil
 }
 
@@ -504,11 +558,21 @@ func (r Runner) complete(ctx context.Context, job *pipeline.JobContext) error {
 		// pipeline.JobContext.SourceMediaRemoved.
 		SourceMediaRemoved:    job.SourceMediaRemoved,
 		FinalInputFingerprint: finalInputFingerprint(job),
+		VideoResult:           jobVideoResult(job),
 		CompletedAt:           r.now(),
 	}); err != nil {
 		return fmt.Errorf("complete job occurrence: %w", err)
 	}
 	return nil
+}
+
+// jobVideoResult is what the encode planned for the video, or empty for an
+// attempt that only finished a journaled publish and planned nothing.
+func jobVideoResult(job *pipeline.JobContext) domain.VideoResult {
+	if job.EncodePlan == nil {
+		return ""
+	}
+	return job.EncodePlan.VideoResult
 }
 
 func finalInputFingerprint(job *pipeline.JobContext) *domain.FileFingerprint {

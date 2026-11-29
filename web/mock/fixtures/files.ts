@@ -1,7 +1,7 @@
 // Seeded generators for the mock libraries' files. Everything is derived from
 // one PRNG so a restart shows the same library.
 
-import type { FileStatus, HDRKind, JobState, StreamFacts } from "../../src/api/types.ts";
+import type { FileStatus, HDRKind, JobState, StreamFacts, VideoResult } from "../../src/api/types.ts";
 
 export interface MockFile {
   source_id: number;
@@ -23,6 +23,8 @@ export interface MockFile {
   attempt_count: number;
   output_size_bytes?: number;
   last_error?: string;
+  /** Set once the job completed. */
+  video_result?: VideoResult;
   created_at: number;
   updated_at: number;
   completed_at?: number;
@@ -164,7 +166,9 @@ function settle(file: MockFile, rand: () => number, now: number, weights: readon
     case "done":
       file.job_state = "complete";
       file.attempt_count = rand() < 0.1 ? 2 : 1;
-      file.output_size_bytes = Math.round(file.size_bytes * (0.3 + rand() * 0.35));
+      // Now and then no quality setting fits and the encode keeps the source video.
+      file.video_result = rand() < 0.08 ? "copied_no_fit" : "encoded";
+      file.output_size_bytes = Math.round(file.size_bytes * (file.video_result === "encoded" ? 0.3 + rand() * 0.35 : 0.97));
       file.updated_at = file.completed_at = Math.max(file.created_at, age(20));
       break;
     case "queued":
@@ -180,7 +184,9 @@ function settle(file: MockFile, rand: () => number, now: number, weights: readon
     case "skipped":
       file.job_state = rand() < 0.15 && file.video_codec !== "av1" ? "canceled" : "skipped";
       file.attempt_count = 1;
-      file.last_error = file.job_state === "canceled" ? "canceled by operator" : file.video_codec === "av1" ? "skipped by flow: Already AV1" : "skipped: the encode was larger than the source";
+      // What anvil produced itself, found again after a rename or an import, is skipped by the worker.
+      file.last_error =
+        file.job_state === "canceled" ? "canceled by operator" : file.video_codec === "av1" ? (rand() < 0.5 ? "already processed: the file carries anvil's processed marker" : "skipped by flow: Already AV1") : "skipped: the encode was larger than the source";
       file.updated_at = file.completed_at = Math.max(file.created_at, age(25));
       break;
   }
