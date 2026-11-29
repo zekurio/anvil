@@ -462,7 +462,7 @@ stable_for = "90s"
 	}
 	wantRules, wantFallback := config.LegacyRules([]string{"Films/**"}, []string{"**/Extras/**"}, []string{`\.sample\.`})
 	if movies.FlowID != byName[DefaultFlowName].ID || movies.Arr != "radarr" || movies.Priority != 3 ||
-		movies.RuleFallback != wantFallback || len(movies.Rules) != len(wantRules) || movies.Reprocess || movies.PackageMode != config.DefaultLibraryPackageMode {
+		movies.RuleFallback != wantFallback || len(movies.Rules) != len(wantRules) || movies.PackageMode != config.DefaultLibraryPackageMode {
 		t.Fatalf("movies = %+v", movies)
 	}
 	for i := range wantRules {
@@ -474,7 +474,7 @@ stable_for = "90s"
 	if err != nil {
 		t.Fatal(err)
 	}
-	if inbox.FlowID != byName["fast"].ID || !inbox.Reprocess || inbox.PackageMode != config.DefaultPackageMode ||
+	if inbox.FlowID != byName["fast"].ID || inbox.PackageMode != config.DefaultPackageMode ||
 		inbox.StableFor.Duration != 90*time.Second || len(inbox.IgnorableGlobs) == 0 {
 		t.Fatalf("inbox = %+v", inbox)
 	}
@@ -725,14 +725,14 @@ func TestMigratesVersion8LibrariesWithoutTheirKind(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if movies.Reprocess || movies.StableFor.Duration != 0 || movies.PackageMode != "file" || len(movies.IgnorableGlobs) != 0 || movies.Priority != 2 {
+	if movies.StableFor.Duration != 0 || movies.PackageMode != "file" || len(movies.IgnorableGlobs) != 0 || movies.Priority != 2 {
 		t.Errorf("movies after migration = %+v", movies)
 	}
 	inbox, err := state.GetLibrary(ctx, "inbox")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !inbox.Reprocess || inbox.StableFor.Duration != 90*time.Second || inbox.PackageMode != "directory" ||
+	if inbox.StableFor.Duration != 90*time.Second || inbox.PackageMode != "directory" ||
 		!slices.Equal(inbox.IgnorableGlobs, []string{"**/*.nfo"}) || !inbox.Paused || inbox.ConcurrencyLimit != 1 {
 		t.Errorf("inbox after migration = %+v", inbox)
 	}
@@ -938,7 +938,7 @@ func TestLibraryRoundTrip(t *testing.T) {
 		ScanInterval: config.Duration{Duration: 10 * time.Minute}, Priority: 5, ConcurrencyLimit: 2,
 		Rules:        []config.Rule{{Action: config.RuleDeny, Field: config.RuleFieldSize, Op: config.RuleOpLess, Value: "200 MB"}},
 		RuleFallback: config.RuleAllow,
-		Reprocess:    true, StableFor: config.Duration{Duration: 45 * time.Second}, PackageMode: "auto",
+		StableFor:    config.Duration{Duration: 45 * time.Second}, PackageMode: "auto",
 		IgnorableGlobs: []string{"**/*.nfo"},
 	}
 	created, err := state.CreateLibrary(ctx, download, time.Now())
@@ -949,7 +949,7 @@ func TestLibraryRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !loaded.Reprocess || !loaded.Paused || loaded.ScanInterval.Duration != 10*time.Minute ||
+	if !loaded.Paused || loaded.ScanInterval.Duration != 10*time.Minute ||
 		loaded.Priority != 5 || loaded.ConcurrencyLimit != 2 || len(loaded.Rules) != 1 || loaded.Rules[0] != download.Rules[0] ||
 		loaded.StableFor.Duration != 45*time.Second || loaded.PackageMode != "auto" ||
 		len(loaded.IgnorableGlobs) != 1 || loaded.CreatedAt.IsZero() || !loaded.CreatedAt.Equal(created.CreatedAt) {

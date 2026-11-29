@@ -105,13 +105,17 @@ replaces the source or moves the result to another folder (see
 replaces. A download folder has one that moves each result to the folder your
 importer watches.
 
-Anvil queues a file once. When a later scan finds the file changed, or a new
-file at a path the library already handled, it records the file as processed
-and leaves it alone, since a replace in place is itself such a change. Turn on
-Reprocess for a folder a downloader writes into, where a new download can
-arrive under an earlier one's name, and Anvil queues those files again. A
-library that reprocesses skips every file that carries Anvil's processed tag,
-so it never loops on its own output.
+Anvil queues every new or changed file, also one at a path the library has
+seen before, such as a download that replaced an earlier one under the same
+name. A file Anvil wrote itself is never processed twice. Its own replace in
+place does not count as a change, and a job whose input Anvil produced is
+skipped as already processed, wherever the file turns up: renamed by Radarr or
+Sonarr, imported into another library, or written back into the download
+folder by a flow that replaces. Anvil recognizes such a file by the content
+sample it recorded when it published the file, which still holds after a tool
+rewrote the tags, and by the `anvil.processed` tag on its video stream, which
+covers files published before the sample was recorded. The skipped job names
+the job that published the file when Anvil knows it.
 
 The intake settings matter for download folders: whether each top-level folder
 is one package or every file stands alone (the default), the quiet period that
@@ -200,8 +204,13 @@ A flow cannot change what the engine does itself. Anvil always probes the
 input, writes the output as MKV on the destination filesystem, validates it,
 and publishes through the journal. It never overwrites an existing
 destination. It tags the video stream of what it publishes with
-`anvil.processed=true`, and a later job that finds the tag is skipped.
-Requeueing a file runs it again anyway, unless its library reprocesses.
+`anvil.processed=true` and records a sample of the file's content, and a later
+job whose input has either is skipped. Requeueing a file runs it again anyway.
+
+A completed job says what it did with the video: Done for an encode, Remuxed
+when the flow copies the video, and Video kept when the encode had to copy it,
+because no quality setting met the target within the size limit or because a
+Dolby Vision profile has no base layer that plays without the RPU.
 
 There is no per-file flow override, no scaling node, and no tone mapping.
 
@@ -774,7 +783,7 @@ On that first start the daemon imports the `[libraries]`, `[profiles]`, and
   exceptions. A library whose imported flow does not validate is imported
   paused, and so is one whose folders overlap another library's or
   `temp_dir`. Fix the flow or the folders, then resume it. A library of kind
-  `download` is imported paused with Reprocess on and keeps its
+  `download` is imported paused and keeps its
   `stable_for`, `package_mode`, and `ignorable_globs`. Its flow replaces in
   place, so change the flow's output to Move file with the old `handoff_path`
   as its destination before you resume it. The handoff settings and a media

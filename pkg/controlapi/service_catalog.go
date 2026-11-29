@@ -35,7 +35,6 @@ func (s Service) ListLibraries(ctx context.Context) (control.LibraryListResponse
 		overview := overviews[library.Name]
 		entry := control.LibraryEntry{
 			Name:             library.Name,
-			Reprocess:        library.Reprocess,
 			Path:             library.Path,
 			FlowID:           library.FlowID,
 			FlowName:         flows[library.FlowID],

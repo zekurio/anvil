@@ -234,10 +234,19 @@ process output goes to per-attempt log files plus artifact events
   `output.move` with its destination, keep-source, structure, and prune
   options), and the publish block reads it. A move is the journal's
   `handoff`, with mode `move` or, when it keeps the source, `copy`. A library
-  has no kind; `Reprocess` (requeue a changed file at a known path, and skip
-  every input with the processed marker) is what a download folder needs from
-  it. Staging, validation, and the journaled publish are engine-owned: no
-  flow node may skip or weaken them.
+  has no kind and no setting for what it queues again. Staging, validation,
+  and the journaled publish are engine-owned: no flow node may skip or weaken
+  them.
+- A scan queues every new or changed file, also at a path the library has
+  seen before. Whether the input is anvil's own output is the worker's call
+  (`worker.alreadyProcessed`), right after `probe` and before `flow`: a
+  match in the published outputs ledger by `marker.Sample`, or the
+  `anvil.processed` tag on the video stream, skips the job with a reason that
+  starts with `already processed` and names the publishing job when the
+  ledger knows it. The web UI reads that prefix. A forced job
+  (`domain.Job.Forced`, set only by `ForceOccurrence`, the requeue) skips the
+  check. anvil's own replace in place is not a change to a scan, because
+  `CompleteJobOccurrence` records the new fingerprint.
 - Part-file cleanup and the job detail rebuild where an attempt staged from
   what that attempt recorded: its library snapshot and resolved profile
   (`replace.StagedDestinations`, used by `controlapi` and by the worker when
@@ -273,6 +282,15 @@ process output goes to per-attempt log files plus artifact events
   settings JSON with `reprocess` on; its handoff settings and a media
   library's replacement mode were dropped. A legacy TOML download library is
   imported paused, because the flow its profile becomes replaces in place.
+- Schema version 10 added the `published_outputs` ledger and the jobs
+  columns `forced` and `video_result` (rebuilt ahead of the checkpoint, as
+  version 8 did), and dropped `reprocess` from the library settings. The
+  publish journal records the artifact's `marker.Sample` when it prepares an
+  operation (`PublishOperation.ContentSample`), from the artifact because an
+  importer may take a handed-off file before the job completes, and
+  `CompleteJobOccurrence` copies it into the ledger in its transaction. The
+  ledger has no foreign key: it outlives pruning and library deletion.
+  `video_result` (`domain.VideoResult`) names what decided a copied video.
 - A scan that finds a file denied skips every job of it that only waits
   (`pending` or `retrying`, whatever its attempt count) and has no unresolved
   publish journal. A job a worker holds is left alone. The skipped ids go

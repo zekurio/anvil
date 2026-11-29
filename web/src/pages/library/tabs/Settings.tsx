@@ -4,7 +4,7 @@ import { api, createQuery, errorMessage, invalidate, keys, type ApiError, type A
 import { FormBar, FormSection } from "../../../features/layout/Form";
 import { homeTarget } from "../../../features/libraries/home";
 import { flowReplacesInPlace, resumeConsequence, toWrite } from "../../../features/libraries/library";
-import { IntakeFields, ReprocessField, type IntakeField } from "../../../features/libraries/LibraryFields";
+import { IntakeFields, type IntakeField } from "../../../features/libraries/LibraryFields";
 import { useAppNavigate } from "../../../lib/base";
 import { createDraft } from "../../../lib/draft";
 import { formatCount, formatGoDuration, plural } from "../../../lib/format";
@@ -22,7 +22,7 @@ function toDraft(library: Library): SettingsDraft {
 }
 
 /** The fields this form can show an error on, by the path the daemon reports (webapi.Error.Field). */
-const SHOWN_FIELDS = new Set(["path", "flow_id", "paused", "priority", "concurrency_limit", "scan_interval", "arr", "reprocess", "stable_for", "package_mode", "ignorable_globs"]);
+const SHOWN_FIELDS = new Set(["path", "flow_id", "paused", "priority", "concurrency_limit", "scan_interval", "arr", "stable_for", "package_mode", "ignorable_globs"]);
 
 const INTAKE_IDS: Record<IntakeField, string> = {
   stable_for: "library-stable-for",
@@ -129,7 +129,6 @@ function SettingsForm(props: { library: Library; daemon: Settings; arrs: Arr[] }
           <Show when={pathChanged()}>
             <Banner tone="warning">The new folder is scanned from scratch. The job history keeps the old paths. No file is moved.</Banner>
           </Show>
-          <ReprocessField id="library-reprocess" checked={form().reprocess} error={errors().reprocess} onChange={(reprocess) => set({ reprocess }, "reprocess")} />
         </FormSection>
 
         <FormSection title="Processing">

@@ -24,7 +24,6 @@ export function toWrite(library: Library): LibraryWrite {
     arr: library.arr,
     rules: library.rules,
     rule_fallback: library.rule_fallback,
-    reprocess: library.reprocess,
     stable_for: library.stable_for,
     package_mode: library.package_mode,
     ignorable_globs: library.ignorable_globs,

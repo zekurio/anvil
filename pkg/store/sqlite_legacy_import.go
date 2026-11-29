@@ -60,7 +60,7 @@ type LegacyImportedLibrary struct {
 // profile maps onto the seeded default flow. Library names stay as they are,
 // so existing sources and jobs keep belonging to them, and imported libraries
 // are not paused: they were already running. There are three exceptions. A
-// download library is imported paused with Reprocess on: its flow would
+// download library is imported paused: its flow would
 // replace the downloader's files in place, where the TOML handed them off,
 // and only the operator can give it a flow that moves them. Another is a
 // library whose flow does not validate, for example because a rule stricter

@@ -2,7 +2,7 @@
 // steps, job states, stream-selection reasons, and the reasons an action left
 // a job alone. Anything not listed here is shown as the daemon wrote it.
 
-import type { FileStatus, JobActionSkip, JobState, PipelineContextDetail, Progress, SkipReason, StreamDecision, StreamSelectionDecision } from "../../api";
+import type { FileStatus, JobActionSkip, JobState, PipelineContextDetail, Progress, SkipReason, StreamDecision, StreamSelectionDecision, VideoResult } from "../../api";
 import { formatBitrate, formatPercent, joinDot, plural } from "../../lib/format";
 import type { JobStatus } from "../../ui";
 
@@ -62,12 +62,14 @@ export function cancelable(status: FileStatus): boolean {
 
 /**
  * What pkg/store lets a retry start from: failed, skipped, canceled, and
- * retrying. A job the rules took off the queue is the exception: a retry
- * would go around the rules, and a scan queues it again by itself once they
- * allow the file. `message` is the job's last error, which names the rule.
+ * retrying. Two skips are the exception. A job the rules took off the queue:
+ * a retry would go around the rules, and a scan queues it again by itself
+ * once they allow the file. And a file anvil produced: a retry would skip it
+ * again, and requeueing the file is what processes it anyway. `message` is
+ * the job's last error, which says which.
  */
 export function retryable(status: FileStatus, state?: string, message?: string): boolean {
-  if (state === "skipped" && deniedLabel(message)) return false;
+  if (state === "skipped" && (deniedLabel(message) || alreadyProcessed(message))) return false;
   return status === "failed" || status === "skipped" || state === "retrying";
 }
 
@@ -82,8 +84,44 @@ export function deniedLabel(message: string | undefined): string | undefined {
   return message === "no rule allows it" ? "Denied: no rule allows it" : undefined;
 }
 
-/** The badge for a file or job: the grouped status, with the exact state, the percentage or the denying rule as its word where that says more. */
-export function badgeOf(status: FileStatus, state?: string, progress?: Progress, message?: string): { status: JobStatus; label?: string } {
+/**
+ * Whether a skipped job's message is the worker's: the input is a file anvil
+ * produced (pkg/worker alreadyProcessed).
+ */
+export function alreadyProcessed(message: string | undefined): boolean {
+  return (message ?? "").startsWith("already processed:");
+}
+
+/** The job that published the file a skipped job found already processed, when the published outputs ledger named it. */
+export function processedByJob(message: string | undefined): number | undefined {
+  const id = /^already processed: anvil published this file as job (\d+)$/.exec(message ?? "")?.[1];
+  return id ? Number(id) : undefined;
+}
+
+/** The badge word of a completed job that kept the source video; an encode needs none. */
+const VIDEO_RESULT_LABELS: Record<VideoResult, string | undefined> = {
+  encoded: undefined,
+  copied_by_flow: "Remuxed",
+  copied_dolby_vision: "Video kept",
+  copied_no_fit: "Video kept",
+};
+
+/** What a completed job did with the video, as a sentence. */
+export function videoResultSentence(result: VideoResult): string {
+  switch (result) {
+    case "encoded":
+      return "Encoded.";
+    case "copied_by_flow":
+      return "Copied. The flow keeps the source video.";
+    case "copied_dolby_vision":
+      return "Copied. This Dolby Vision profile has no base layer that plays without the RPU, so a re-encode would show wrong colors.";
+    case "copied_no_fit":
+      return "Copied. No quality setting met the target within the size limit, so the source video was kept.";
+  }
+}
+
+/** The badge for a file or job: the grouped status, with the exact state, the percentage, the denying rule, or what a finished job did as its word where that says more. */
+export function badgeOf(status: FileStatus, state?: string, progress?: Progress, message?: string, videoResult?: VideoResult): { status: JobStatus; label?: string } {
   switch (status) {
     case "none":
       return { status: "skipped", label: "Not queued" };
@@ -92,7 +130,9 @@ export function badgeOf(status: FileStatus, state?: string, progress?: Progress,
     case "queued":
       return { status: "queued", label: state === "retrying" ? "Retrying" : undefined };
     case "skipped":
-      return { status: "skipped", label: state === "canceled" ? "Canceled" : deniedLabel(message) };
+      return { status: "skipped", label: state === "canceled" ? "Canceled" : alreadyProcessed(message) ? "Already processed" : deniedLabel(message) };
+    case "done":
+      return { status: "done", label: videoResult ? VIDEO_RESULT_LABELS[videoResult] : undefined };
     default:
       return { status };
   }

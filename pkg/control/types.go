@@ -72,6 +72,11 @@ type JobResponse struct {
 	LastError       string              `json:"last_error,omitempty"`
 	DestinationPath string              `json:"destination_path,omitempty"`
 	PublishStage    string              `json:"publish_stage,omitempty"`
+	// VideoResult is what the completed job did with the video: "encoded",
+	// or why it kept the source video ("copied_by_flow",
+	// "copied_dolby_vision", "copied_no_fit"). Absent until the job
+	// completes, and for a job that completed before it was recorded.
+	VideoResult string `json:"video_result,omitempty"`
 	// MatchedOn reports every path of this job the absolute_path selector
 	// matched. It is empty when the query did not select by absolute path, so
 	// it never implies a match that was not asked for.

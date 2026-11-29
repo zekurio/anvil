@@ -168,6 +168,7 @@ func jobDetailFromSummary(summary store.JobSummary) control.JobDetail {
 		AssetRole:    string(summary.AssetRole),
 		Path:         jobPath(summary),
 		LastError:    summary.Job.LastError,
+		VideoResult:  string(summary.Job.VideoResult),
 	}
 }
 

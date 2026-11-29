@@ -41,8 +41,9 @@ import (
 // need for stream state, request ids, or pipelining rules.
 //
 // Version 2 added library.list and flow.list. Version 3 replaced a library's
-// kind and handoff path with reprocess.
-const ProtocolVersion uint16 = 3
+// kind and handoff path with reprocess. Version 4 dropped reprocess and added
+// a job's video_result.
+const ProtocolVersion uint16 = 4
 
 const (
 	// FrameHeaderSize is the fixed magic+version+length prefix of every frame.

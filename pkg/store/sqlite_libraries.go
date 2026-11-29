@@ -31,7 +31,6 @@ type librarySettings struct {
 	ConcurrencyLimit int           `json:"concurrency_limit"`
 	Rules            []config.Rule `json:"rules"`
 	RuleFallback     string        `json:"rule_fallback"`
-	Reprocess        bool          `json:"reprocess"`
 	StableFor        string        `json:"stable_for"`
 	PackageMode      string        `json:"package_mode"`
 	IgnorableGlobs   []string      `json:"ignorable_globs"`
@@ -550,7 +549,6 @@ func encodeLibrarySettings(library config.LibraryConfig) ([]byte, error) {
 		ConcurrencyLimit: library.ConcurrencyLimit,
 		Rules:            library.Rules,
 		RuleFallback:     config.NormalizeRuleFallback(library.RuleFallback),
-		Reprocess:        library.Reprocess,
 		PackageMode:      library.PackageMode,
 		IgnorableGlobs:   library.IgnorableGlobs,
 	}
@@ -606,7 +604,6 @@ func scanLibrary(row scanner) (Library, error) {
 		item.Rules = []config.Rule{}
 	}
 	item.RuleFallback = config.NormalizeRuleFallback(settings.RuleFallback)
-	item.Reprocess = settings.Reprocess
 	item.StableFor = config.Duration{Duration: stableFor}
 	item.PackageMode = settings.PackageMode
 	item.IgnorableGlobs = settings.IgnorableGlobs

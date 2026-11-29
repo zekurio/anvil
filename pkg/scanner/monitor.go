@@ -66,7 +66,6 @@ type scanIdentity struct {
 	Path           string
 	Rules          []config.Rule
 	RuleFallback   string
-	Reprocess      bool
 	StableFor      config.Duration
 	PackageMode    string
 	IgnorableGlobs []string
@@ -77,7 +76,6 @@ func scanIdentityOf(library config.LibraryConfig) scanIdentity {
 		Path:           library.Path,
 		Rules:          library.Rules,
 		RuleFallback:   config.NormalizeRuleFallback(library.RuleFallback),
-		Reprocess:      library.Reprocess,
 		StableFor:      library.StableFor,
 		PackageMode:    library.PackageMode,
 		IgnorableGlobs: library.IgnorableGlobs,

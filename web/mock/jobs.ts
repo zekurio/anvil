@@ -32,6 +32,7 @@ export function jobView(file: MockFile): Job {
     ...(file.status === "running" ? { lease_owner: "worker-1", heartbeat_at: iso(Date.now()) } : {}),
     ...(file.last_error ? { last_error: file.last_error } : {}),
     ...(file.status === "done" ? { destination_path: destinationOf(file), publish_stage: "committed" } : {}),
+    ...(file.video_result ? { video_result: file.video_result } : {}),
     status: file.status,
     path: file.path,
     input_size_bytes: file.size_bytes,
@@ -275,6 +276,7 @@ export function jobDetail(file: MockFile): JobDetail {
       asset_role: "primary",
       path: file.path,
       last_error: file.last_error ?? "",
+      ...(file.video_result ? { video_result: file.video_result } : {}),
     },
     ...(done || file.status === "running"
       ? { pipeline_context: { version: 7, crop_evaluated: true, crop_no_op: file.height !== 2160, ...(file.height === 2160 ? { crop_filter: "crop=3840:1600:0:280", crop_source_width: 3840, crop_source_height: 2160, crop_output_width: 3840, crop_output_height: 1600, crop_retained_area_percent: 74.1 } : {}), ...(done ? searchContext(quality(file, flow)) : {}) } }

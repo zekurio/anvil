@@ -43,6 +43,8 @@ type JobDetail struct {
 	AssetRole    string     `json:"asset_role"`
 	Path         string     `json:"path"`
 	LastError    string     `json:"last_error"`
+	// VideoResult is as JobResponse.VideoResult.
+	VideoResult string `json:"video_result,omitempty"`
 }
 
 // AttemptStreamSelection reports one stream-selection decision together with

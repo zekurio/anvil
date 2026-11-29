@@ -530,6 +530,7 @@ func (s Service) jobResponse(ctx context.Context, cfg config.Config, summary sto
 		CreatedAt: summary.Job.CreatedAt, UpdatedAt: summary.Job.UpdatedAt, CompletedAt: summary.Job.CompletedAt,
 		LeaseOwner: summary.Job.LeaseOwner, LeaseDeadline: summary.Job.LeaseDeadline,
 		HeartbeatAt: summary.Job.HeartbeatAt, LastError: summary.Job.LastError,
+		VideoResult: string(summary.Job.VideoResult),
 		Source: control.OccurrenceResponse{
 			Path: source.RelativePath, AbsolutePath: sourceAbsolute, Generation: source.Generation,
 			Current: source.Current, Status: string(source.Status),

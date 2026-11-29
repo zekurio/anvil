@@ -51,7 +51,7 @@ func (f *fixture) queueDownload(name string) (string, string) {
 	source := f.writeMedia("film.mp4")
 	moves := want[Flow](f.t, f.send(http.MethodPost, "/api/v1/flows", FlowWrite{Name: "Hand off " + name, Graph: moveTo(handoff)}), http.StatusCreated)
 	want[Library](f.t, f.send(http.MethodPost, "/api/v1/libraries", LibraryWrite{
-		Name: name, Path: f.media, FlowID: moves.ID, Reprocess: true,
+		Name: name, Path: f.media, FlowID: moves.ID,
 	}), http.StatusCreated)
 	if scan := want[ScanResult](f.t, f.send(http.MethodPost, "/api/v1/libraries/"+name+"/scan", nil), http.StatusOK); scan.EnqueuedJobs != 1 {
 		f.t.Fatalf("scan = %+v, want one job", scan)

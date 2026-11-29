@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/zekurio/anvil/pkg/domain"
+	"github.com/zekurio/anvil/pkg/marker"
 	"github.com/zekurio/anvil/pkg/pipeline"
 )
 
@@ -50,33 +51,41 @@ type CleanupEntry struct {
 }
 
 type PublishOperation struct {
-	JobID               domain.JobID   `json:"job_id"`
-	Kind                string         `json:"kind"`
-	Mode                string         `json:"mode"`
-	Stage               PublishStage   `json:"stage"`
-	ArtifactPath        string         `json:"artifact_path"`
-	ArtifactStagingDir  string         `json:"artifact_staging_dir,omitempty"`
-	DestinationPath     string         `json:"destination_path"`
-	BackupPath          string         `json:"backup_path,omitempty"`
-	CleanupSourcePath   string         `json:"cleanup_source_path,omitempty"`
-	PruneRoot           string         `json:"prune_root,omitempty"`
-	PruneStart          string         `json:"prune_start,omitempty"`
-	IgnorableGlobs      []string       `json:"ignorable_globs,omitempty"`
-	CleanupEntries      []CleanupEntry `json:"cleanup_entries,omitempty"`
-	CleanupDirectories  []CleanupEntry `json:"cleanup_directories,omitempty"`
-	ArtifactIdentity    FileIdentity   `json:"artifact_identity"`
-	CleanupIdentity     *FileIdentity  `json:"cleanup_identity,omitempty"`
-	DigestAlgorithm     string         `json:"digest_algorithm,omitempty"`
-	DigestValue         string         `json:"digest_value,omitempty"`
-	CleanupArtifact     bool           `json:"cleanup_artifact"`
-	CleanupSource       bool           `json:"cleanup_source"`
-	CleanupBackup       bool           `json:"cleanup_backup"`
-	PruneEmptyDirs      bool           `json:"prune_empty_dirs"`
-	SetHandoffModes     bool           `json:"set_handoff_modes"`
-	HandoffRoot         string         `json:"handoff_root,omitempty"`
-	ConflictDescription string         `json:"conflict_description,omitempty"`
-	CreatedAt           time.Time      `json:"created_at"`
-	UpdatedAt           time.Time      `json:"updated_at"`
+	JobID              domain.JobID   `json:"job_id"`
+	Kind               string         `json:"kind"`
+	Mode               string         `json:"mode"`
+	Stage              PublishStage   `json:"stage"`
+	ArtifactPath       string         `json:"artifact_path"`
+	ArtifactStagingDir string         `json:"artifact_staging_dir,omitempty"`
+	DestinationPath    string         `json:"destination_path"`
+	BackupPath         string         `json:"backup_path,omitempty"`
+	CleanupSourcePath  string         `json:"cleanup_source_path,omitempty"`
+	PruneRoot          string         `json:"prune_root,omitempty"`
+	PruneStart         string         `json:"prune_start,omitempty"`
+	IgnorableGlobs     []string       `json:"ignorable_globs,omitempty"`
+	CleanupEntries     []CleanupEntry `json:"cleanup_entries,omitempty"`
+	CleanupDirectories []CleanupEntry `json:"cleanup_directories,omitempty"`
+	ArtifactIdentity   FileIdentity   `json:"artifact_identity"`
+	CleanupIdentity    *FileIdentity  `json:"cleanup_identity,omitempty"`
+	DigestAlgorithm    string         `json:"digest_algorithm,omitempty"`
+	DigestValue        string         `json:"digest_value,omitempty"`
+	// ContentSample is the marker.Sample hash of the artifact, taken when
+	// the operation is prepared; its size is ArtifactIdentity.SizeBytes.
+	// The completed job copies it into the published outputs ledger, which
+	// is how anvil recognizes the file wherever it turns up later. It is
+	// taken from the artifact rather than the destination because an
+	// importer may take a handed-off file before the job completes. A
+	// journal written before it existed has none.
+	ContentSample       string    `json:"content_sample,omitempty"`
+	CleanupArtifact     bool      `json:"cleanup_artifact"`
+	CleanupSource       bool      `json:"cleanup_source"`
+	CleanupBackup       bool      `json:"cleanup_backup"`
+	PruneEmptyDirs      bool      `json:"prune_empty_dirs"`
+	SetHandoffModes     bool      `json:"set_handoff_modes"`
+	HandoffRoot         string    `json:"handoff_root,omitempty"`
+	ConflictDescription string    `json:"conflict_description,omitempty"`
+	CreatedAt           time.Time `json:"created_at"`
+	UpdatedAt           time.Time `json:"updated_at"`
 }
 
 type PublishJournal interface {
@@ -207,6 +216,11 @@ func (m Manager) execute(ctx context.Context, job *pipeline.JobContext, intended
 		return m.resume(ctx, job, op)
 	}
 
+	sample, err := marker.SampleFile(intended.ArtifactPath)
+	if err != nil {
+		return "", fmt.Errorf("sample publish artifact: %w", err)
+	}
+	intended.ContentSample = sample.Hash
 	now := m.now()
 	intended.Stage = PublishStagePrepared
 	intended.CreatedAt = now
@@ -688,6 +702,8 @@ func samePublishIntent(existing, intended PublishOperation) bool {
 	intended.DigestAlgorithm = ""
 	existing.DigestValue = ""
 	intended.DigestValue = ""
+	existing.ContentSample = ""
+	intended.ContentSample = ""
 	existing.ConflictDescription = ""
 	intended.ConflictDescription = ""
 	existing.CreatedAt = time.Time{}
