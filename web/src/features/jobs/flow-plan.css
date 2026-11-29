@@ -1,0 +1,32 @@
+/* anvil: structured flow plan and condition decisions, shared by the job sheet and flow test sheet. */
+
+.av-plan,
+.av-decisions { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
+
+.av-plan-row { display: grid; grid-template-columns: 108px minmax(0, 1fr); align-items: start; gap: var(--space-3); padding: var(--space-2) var(--space-3); border-top: 1px solid var(--line); }
+.av-plan-row:first-child { border-top: 0; }
+.av-plan-row-plain { grid-template-columns: minmax(0, 1fr); }
+.av-plan-row-danger { background: var(--danger-soft); }
+.av-plan-row-danger .av-plan-aspect,
+.av-plan-row-danger .av-plan-aspect > .av-icon { color: var(--danger); }
+.av-plan-aspect { display: inline-flex; align-items: center; gap: var(--space-2); padding-top: 1px; font: var(--text-label); color: var(--text-muted); white-space: nowrap; }
+.av-plan-aspect > .av-icon { flex: none; color: var(--text-muted); }
+.av-plan-detail { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
+.av-plan-primary { font: var(--text-small); color: var(--text); overflow-wrap: anywhere; }
+.av-plan-primary.av-mono { font: var(--text-mono-small); }
+.av-plan-clauses { display: flex; flex-wrap: wrap; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
+.av-plan-clause { padding: 1px 6px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-sunken); font: var(--text-caption); color: var(--text-muted); overflow-wrap: anywhere; }
+
+.av-decision { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: start; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-top: 1px solid var(--line); }
+.av-decision:first-child { border-top: 0; }
+.av-decision > .av-icon { margin-top: 2px; color: var(--text-muted); }
+.av-decision-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.av-decision-label { font: var(--text-small); color: var(--text); overflow-wrap: anywhere; }
+.av-decision-reason { font: var(--text-caption); color: var(--text-muted); overflow-wrap: anywhere; }
+.av-decision-result { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: var(--radius-sm); font: 500 12px/16px var(--font-mono); white-space: nowrap; }
+.av-decision-true { background: var(--accent-soft); color: var(--accent); }
+.av-decision-false { background: var(--neutral-soft); color: var(--text-muted); }
+
+@media (max-width: 480px) {
+  .av-plan-row { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+}

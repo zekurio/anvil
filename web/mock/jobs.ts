@@ -139,7 +139,7 @@ function quality(file: MockFile, flow: JobFlow | undefined): Quality {
 
 function searchContext(chosen: Quality) {
   if (chosen.skip_reason) return { search_metric: chosen.metric, search_skip_reason: chosen.skip_reason };
-  return { search_crf: chosen.crf, ...(chosen.metric ? { search_metric: chosen.metric, search_vmaf: chosen.score } : {}) };
+  return { search_crf: chosen.crf, quality_mode: chosen.mode, ...(chosen.metric ? { search_metric: chosen.metric, search_vmaf: chosen.score } : {}) };
 }
 
 const jsonPayload = (json: unknown): EventPayload => ({ kind: "json", size_bytes: JSON.stringify(json).length, json });
@@ -252,7 +252,8 @@ export function jobDetail(file: MockFile): JobDetail {
   let flow: JobFlow | undefined;
   if (stored && probed) {
     const run = testGraph(stored.graph, factsOf(file), placeOf(file));
-    flow = { flow_id: stored.id, flow_name: stored.name, revision: stored.revision, graph: stored.graph, outcome: run.outcome, path: run.path, decisions: run.decisions, plan: run.plan };
+    const summaries = Object.fromEntries(Object.entries(run.check.nodes).map(([id, node]) => [id, node.summary]));
+    flow = { flow_id: stored.id, flow_name: stored.name, revision: stored.revision, graph: stored.graph, summaries, outcome: run.outcome, path: run.path, decisions: run.decisions, plan: run.plan };
   }
   const history = attempts(file, flow);
   const done = file.status === "done";

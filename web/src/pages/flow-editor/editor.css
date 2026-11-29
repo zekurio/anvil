@@ -66,7 +66,6 @@
 
 /* test result */
 .fe-outcome { display: flex; align-items: center; gap: var(--space-2); font: var(--text-small); }
-.fe-lines { display: flex; flex-direction: column; gap: var(--space-2); margin: 0; padding: 0; list-style: none; font: var(--text-small); overflow-wrap: anywhere; }
 .fe-test-path { font: var(--text-mono-small); }
 .fe-facts { display: flex; flex-direction: column; gap: var(--space-2); margin: 0; }
 .fe-fact { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: var(--space-3); }

@@ -139,7 +139,9 @@ func (f *flowFixture) queue(path string) {
 	}
 }
 
-func (f *flowFixture) attempt(codec string) (domain.Job, domain.Attempt, error) {
+// attempt leases the next job and runs one attempt of it. Each adjust may
+// change the runner first.
+func (f *flowFixture) attempt(codec string, adjust ...func(*Runner)) (domain.Job, domain.Attempt, error) {
 	f.t.Helper()
 	ctx := context.Background()
 	now := time.Now()
@@ -165,6 +167,9 @@ func (f *flowFixture) attempt(codec string) (domain.Job, domain.Attempt, error) 
 			flowstep.Block{},
 			recordingBlock{name: "after-flow", reached: &f.reached, profiles: &f.profiles, err: f.failAfterFlow},
 		}},
+	}
+	for _, change := range adjust {
+		change(&runner)
 	}
 	runErr := runner.Run(ctx, scheduler.Assignment{Job: *leased, WorkerID: "w1"})
 	job, err := f.state.GetJob(ctx, leased.ID)
@@ -262,9 +267,9 @@ func TestFlowProcessResolvesTheProfileForLaterSteps(t *testing.T) {
 	}
 }
 
-// The flow keeps the original language, and nobody could say what it is, so
-// the language rules are switched off, as they were when the profile was
-// known before the pipeline started.
+// The flow keeps the original language, and nobody could say what it is.
+// The reason is recorded, but cleanup as a whole stays on: the audio and
+// subtitle selectors each switch off only their own original-language rules.
 func TestFlowStepDisablesCleanupWithoutAnOriginalLanguage(t *testing.T) {
 	job := &pipeline.JobContext{
 		Flow:  domain.FlowSnapshot{ID: 1, Name: "f", Revision: 1, Graph: mustJSON(skipHEVC())},
@@ -273,7 +278,7 @@ func TestFlowStepDisablesCleanupWithoutAnOriginalLanguage(t *testing.T) {
 	if err := (flowstep.Block{}).Run(context.Background(), job); err != nil {
 		t.Fatal(err)
 	}
-	if !job.Metadata.StreamCleanupDisabled || job.Metadata.StreamCleanupDisabledReason != "original language metadata is unavailable" {
+	if job.Metadata.StreamCleanupDisabled || job.Metadata.StreamCleanupDisabledReason != "original language metadata is unavailable" {
 		t.Fatalf("metadata = %+v", job.Metadata)
 	}
 

@@ -112,7 +112,7 @@ export function tidy(nodes: readonly GraphNode[], edges: readonly GraphEdge[], o
       const node = byId.get(id) as GraphNode;
       const ports = Math.max(outputs(node), 1);
       const kids = (branches.get(id) ?? []).sort((a, b) => a.port - b.port).map((kid) => ({ ...kid, contour: shape(kid.id), x: 0 }));
-      const shared = (joins.get(id) ?? []).map((kid) => ({ id: kid, contour: shape(kid) }));
+      const shared = (joins.get(id) ?? []).map((kid) => ({ id: kid, contour: shape(kid), x: 0 }));
 
       // Ports spread 2 * BRANCH apart around the node, wider where the subtrees need it.
       kids.forEach((kid, i) => {
@@ -126,11 +126,22 @@ export function tidy(nodes: readonly GraphNode[], edges: readonly GraphEdge[], o
         const shift = snap((first.x + last.x) / 2);
         for (const kid of kids) kid.x -= shift;
       }
-      // A shared node sits in this node's column; a branch that reaches down to its row moves aside.
+      // Shared nodes spread side by side under this node, centred on its column.
+      shared.forEach((kid, i) => {
+        const before = shared[i - 1];
+        if (before) kid.x = before.x + Math.max(2 * BRANCH, ceilTo(clearance(before.contour, kid.contour), 2 * GRID));
+      });
+      const firstShared = shared[0];
+      const lastShared = shared[shared.length - 1];
+      if (firstShared && lastShared && firstShared !== lastShared) {
+        const shift = snap((firstShared.x + lastShared.x) / 2);
+        for (const kid of shared) kid.x -= shift;
+      }
+      // A branch that reaches down to their row moves aside.
       for (const kid of kids) {
         for (const below of shared) {
-          if (kid.x < 0) kid.x = Math.min(kid.x, -ceilTo(clearance(kid.contour, below.contour), GRID));
-          else if (kid.x > 0) kid.x = Math.max(kid.x, ceilTo(clearance(below.contour, kid.contour), GRID));
+          if (kid.x < 0) kid.x = Math.min(kid.x, below.x - ceilTo(clearance(kid.contour, below.contour), GRID));
+          else if (kid.x > 0) kid.x = Math.max(kid.x, below.x + ceilTo(clearance(below.contour, kid.contour), GRID));
         }
       }
 
@@ -139,16 +150,16 @@ export function tidy(nodes: readonly GraphNode[], edges: readonly GraphEdge[], o
         merge(contour, kid.contour, snap(kid.x));
       }
       for (const below of shared) {
-        offset.set(below.id, 0);
-        merge(contour, below.contour, 0);
+        offset.set(below.id, snap(below.x));
+        merge(contour, below.contour, snap(below.x));
       }
       return contour;
     };
     const contour = shape(root.id);
 
-    // The first tree keeps its root where it is; the others line up to its right.
+    // The first tree keeps its root where it is; the others line up to its right, on the grid.
     const extent = [...contour.values()].reduce(([left, right], [l, r]) => [Math.min(left, l), Math.max(right, r)], [0, 0]);
-    const centre = root === anchor ? snap(anchor.x) + HALF : nextLeft - snap(extent[0]);
+    const centre = root === anchor ? snap(anchor.x) + HALF : snap(nextLeft - snap(extent[0]) - HALF) + HALF;
     nextLeft = ceilTo(centre + extent[1] + TREE_GAP, GRID);
 
     const centres = new Map<string, number>([[root.id, centre]]);

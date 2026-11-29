@@ -133,3 +133,22 @@ const publishInFlightCondition = `EXISTS (
 func settledPublishStages() []any {
 	return []any{string(replacepkg.PublishStageCommitted), string(replacepkg.PublishStageConflict)}
 }
+
+// jobOwnsUnresolvedPublishSQL selects, inside a query over jobs, a job whose
+// publish journal is not committed. Such a job keeps working even after its
+// occurrence was retired: the journal names files on disk that only the job's
+// own recovery (worker.recoverPendingPublish) can resolve, so the job must
+// stay leasable, recoverable, and retryable.
+const jobOwnsUnresolvedPublishSQL = `EXISTS (
+	SELECT 1 FROM publish_operations p
+	WHERE p.job_id = jobs.id AND p.stage != 'committed'
+)`
+
+// jobPublishInFlightSQL selects, inside a query over jobs, a job whose publish
+// stopped part-way and that its next attempt resumes: the journal is neither
+// committed nor in conflict. Recovery never makes such a job terminal. A
+// conflict has stopped for good and waits for the operator, so it may end.
+const jobPublishInFlightSQL = `EXISTS (
+	SELECT 1 FROM publish_operations p
+	WHERE p.job_id = jobs.id AND p.stage NOT IN ('committed', 'conflict')
+)`

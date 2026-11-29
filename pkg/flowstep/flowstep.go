@@ -12,6 +12,7 @@ import (
 	"github.com/zekurio/anvil/pkg/domain"
 	"github.com/zekurio/anvil/pkg/ffmpeg"
 	"github.com/zekurio/anvil/pkg/flow"
+	"github.com/zekurio/anvil/pkg/language"
 	"github.com/zekurio/anvil/pkg/pipeline"
 	"github.com/zekurio/anvil/pkg/subtitle"
 	"github.com/zekurio/anvil/pkg/video"
@@ -79,10 +80,16 @@ func (b Block) Run(_ context.Context, job *pipeline.JobContext) error {
 	}
 
 	profile := resolution.Profile
+	source, found := domain.PrimaryVideoStream(job.Probe.Streams)
+	settings := domain.EffectiveVideoProfile(profile, job.Metadata, source.Codec)
+	copyVideo, _ := ffmpeg.VideoCopyState(settings, source, nil)
+	// A copied video is never cropped, so crop detection would only spend
+	// time decoding it. This covers a Dolby Vision profile 5 or 10.0 source,
+	// which is copied whatever the flow resolved.
+	if found && copyVideo {
+		profile.Crop.Disabled = true
+	}
 	if b.EncoderCapabilities != nil {
-		source, found := domain.PrimaryVideoStream(job.Probe.Streams)
-		settings := domain.EffectiveVideoProfile(profile, job.Metadata, source.Codec)
-		copyVideo, _ := ffmpeg.VideoCopyState(settings, source, nil)
 		capabilities := b.EncoderCapabilities()
 		if found && !copyVideo && capabilities.RenderDevice == job.RenderDevice {
 			encoder := video.ResolveEncoder(settings.Codec, settings.Accelerator)
@@ -144,29 +151,23 @@ func DecodeResolution(payload []byte) (domain.FlowResolution, error) {
 	return resolution, nil
 }
 
-// DisableUnsafeStreamCleanup turns the language rules off when the profile
-// keeps the original language but nobody could say what that language is.
+// DisableUnsafeStreamCleanup records why the original-language rules cannot
+// run when the profile depends on an original language nobody could name.
 // Dropping tracks on a guess is how the only useful audio track gets lost.
+// It never turns cleanup off for the whole job: the audio and subtitle
+// selectors each guard only the rules of their own kind, so an "orig" among
+// the audio languages leaves an explicit subtitle filter in force, and the
+// reverse. Subtitles that are all removed need no language at all.
 func DisableUnsafeStreamCleanup(profile domain.Profile, metadata *domain.JobMetadata) {
-	if metadata == nil || !usesOriginalLanguage(profile) || metadata.OriginalLanguage != "" {
+	if metadata == nil || language.Normalize(metadata.OriginalLanguage) != "" || !usesOriginalLanguage(profile) {
 		return
 	}
-	metadata.StreamCleanupDisabled = true
 	if metadata.StreamCleanupDisabledReason == "" {
 		metadata.StreamCleanupDisabledReason = "original language metadata is unavailable"
 	}
 }
 
 func usesOriginalLanguage(profile domain.Profile) bool {
-	for _, value := range profile.Audio.LanguagesToKeep {
-		if strings.EqualFold(strings.TrimSpace(value), audio.OriginalLanguageToken) {
-			return true
-		}
-	}
-	for _, value := range profile.Subtitles.LanguagesToKeep {
-		if strings.EqualFold(strings.TrimSpace(value), subtitle.OriginalLanguageToken) {
-			return true
-		}
-	}
-	return false
+	return audio.NeedsOriginalLanguage(profile.Audio) ||
+		(!profile.Subtitles.RemoveAll && subtitle.NeedsOriginalLanguage(profile.Subtitles))
 }

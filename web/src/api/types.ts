@@ -432,6 +432,7 @@ export interface PipelineContextDetail {
   search_vmaf?: number;
   search_xpsnr?: number;
   search_skip_reason?: string;
+  quality_mode?: string;
 }
 
 /* ---------- pkg/webapi/types.go ---------- */
@@ -887,6 +888,8 @@ export interface JobFlow {
   flow_name: string;
   revision: number;
   graph: Graph;
+  /** Generated one-line summary per node id, from flow.Summaries. */
+  summaries?: Record<string, string>;
   outcome: Outcome;
   path: string[];
   decisions: string[];

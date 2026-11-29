@@ -78,3 +78,17 @@ func TestSampleFileRefusesDirectory(t *testing.T) {
 		t.Fatal("SampleFile accepted a directory")
 	}
 }
+
+// A file truncated between the stat and the read must not yield a hash of
+// fewer bytes under the size it had.
+func TestSampleWindowsRefusesShortContent(t *testing.T) {
+	data := patterned(4 * sampleWindow)
+	if _, err := sampleWindows(bytes.NewReader(data), int64(len(data))); err != nil {
+		t.Fatal(err)
+	}
+	for _, kept := range []int{len(data) - 1, len(data) / 2, sampleWindow / 2, 0} {
+		if sample, err := sampleWindows(bytes.NewReader(data[:kept]), int64(len(data))); err == nil {
+			t.Errorf("content cut to %d of %d bytes sampled as %+v", kept, len(data), sample)
+		}
+	}
+}

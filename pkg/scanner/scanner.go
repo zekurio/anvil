@@ -41,8 +41,28 @@ type ScanResult struct {
 	// DeniedJobs lists the waiting jobs the scan skipped because the rules
 	// now deny their files. Their part files are the caller's to reclaim
 	// (controlapi.Service.ReclaimEndedJobs).
-	DeniedJobs   []domain.JobID
-	NextStableAt time.Time
+	DeniedJobs []domain.JobID
+	// RetiredJobs lists the waiting jobs the scan skipped because their
+	// files were removed, renamed, or pruned by a directory rule. Their part
+	// files are also the caller's to reclaim.
+	RetiredJobs []domain.JobID
+	// LibraryNextStableAt records the earliest stability deadline per library
+	// when Scan runs across multiple libraries, so Monitor.InitialStableAt
+	// can seed each library's rescan schedule.
+	LibraryNextStableAt map[string]time.Time
+	NextStableAt        time.Time
+}
+
+// ReclaimJobs returns every job ID skipped by this scan whose part files the
+// caller should reclaim.
+func (r ScanResult) ReclaimJobs() []domain.JobID {
+	if len(r.DeniedJobs) == 0 && len(r.RetiredJobs) == 0 {
+		return nil
+	}
+	ids := make([]domain.JobID, 0, len(r.DeniedJobs)+len(r.RetiredJobs))
+	ids = append(ids, r.DeniedJobs...)
+	ids = append(ids, r.RetiredJobs...)
+	return ids
 }
 
 type LibraryPlan struct {
@@ -86,6 +106,12 @@ func (s Scanner) Scan(ctx context.Context, cfg config.Config) (ScanResult, error
 		libraryResult, err := s.ScanLibrary(ctx, library)
 		if err != nil {
 			return result, fmt.Errorf("scan library %q: %w", library.Name, err)
+		}
+		if !libraryResult.NextStableAt.IsZero() {
+			if result.LibraryNextStableAt == nil {
+				result.LibraryNextStableAt = make(map[string]time.Time)
+			}
+			result.LibraryNextStableAt[library.Name] = libraryResult.NextStableAt
 		}
 		result.add(libraryResult)
 	}
@@ -220,6 +246,7 @@ func (s Scanner) applyPlan(ctx context.Context, plan LibraryPlan) (ScanResult, e
 	result.EnqueuedJobs = applied.EnqueuedJobs
 	result.ExistingJobs = applied.ExistingJobs
 	result.DeniedJobs = applied.DeniedJobs
+	result.RetiredJobs = applied.RetiredJobs
 
 	return result, nil
 }
@@ -239,6 +266,7 @@ func (r *ScanResult) add(other ScanResult) {
 	r.ExistingJobs += other.ExistingJobs
 	r.SkippedIgnored += other.SkippedIgnored
 	r.DeniedJobs = append(r.DeniedJobs, other.DeniedJobs...)
+	r.RetiredJobs = append(r.RetiredJobs, other.RetiredJobs...)
 	r.SkippedUnstable += other.SkippedUnstable
 	if !other.NextStableAt.IsZero() && (r.NextStableAt.IsZero() || other.NextStableAt.Before(r.NextStableAt)) {
 		r.NextStableAt = other.NextStableAt
@@ -271,8 +299,15 @@ func discoverCandidates(ctx context.Context, root string, library config.Library
 // discovery is one walk over a library tree. It classifies every file it
 // visits as a candidate, an ignored candidate, or a source-size contribution.
 type discovery struct {
-	ctx        context.Context
-	root       string
+	ctx context.Context
+	// root is the configured library root. Relative paths and the paths
+	// recorded in candidates are relative to it, so completion marks line up
+	// with the paths the filesystem event source reports.
+	root string
+	// walkRoot is the physical directory the walk starts at. It differs from
+	// root only when root itself is a symlink, which is followed on purpose.
+	// Symlinks below the root are still never followed.
+	walkRoot   string
 	library    config.LibraryConfig
 	completion *CompletionTracker
 	rules      config.RuleSet
@@ -290,9 +325,19 @@ func discoverPaths(ctx context.Context, root string, library config.LibraryConfi
 	if err != nil {
 		return nil, nil, 0, err
 	}
+	root = filepath.Clean(root)
+	// A library root may itself be a symlink to a directory. WalkDir uses
+	// Lstat on the root and would treat it as a single file, so resolve the
+	// top-level target and walk that. Symlinks below the root are entries the
+	// walk visits but never descends into.
+	walkRoot := root
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		walkRoot = filepath.Clean(resolved)
+	}
 	d := &discovery{
 		ctx:        ctx,
 		root:       root,
+		walkRoot:   walkRoot,
 		library:    library,
 		completion: completion,
 		rules:      rules,
@@ -300,21 +345,21 @@ func discoverPaths(ctx context.Context, root string, library config.LibraryConfi
 		stats:      make(map[string]sourceStat),
 	}
 	if paths == nil {
-		if err := filepath.WalkDir(root, d.visit); err != nil {
+		if err := filepath.WalkDir(d.walkRoot, d.visit); err != nil {
 			return nil, nil, d.skipped, err
 		}
 		return d.candidates, d.stats, d.skipped, nil
 	}
 	for _, rel := range paths {
-		walkRoot := filepath.Join(root, filepath.FromSlash(rel))
-		skip, err := d.skipScopedRoot(walkRoot)
+		walkPath := filepath.Join(d.walkRoot, filepath.FromSlash(rel))
+		skip, err := d.skipScopedRoot(walkPath)
 		if err != nil {
 			return nil, nil, d.skipped, err
 		}
 		if skip {
 			continue
 		}
-		if err := filepath.WalkDir(walkRoot, d.visit); err != nil {
+		if err := filepath.WalkDir(walkPath, d.visit); err != nil {
 			return nil, nil, d.skipped, err
 		}
 	}
@@ -325,8 +370,8 @@ func discoverPaths(ctx context.Context, root string, library config.LibraryConfi
 // sits below a pruned directory a full walk would never have entered, or it
 // no longer exists.
 func (d *discovery) skipScopedRoot(walkRoot string) (bool, error) {
-	if parent := filepath.Dir(walkRoot); parent != d.root && parent != filepath.Dir(parent) {
-		rel, err := filepath.Rel(d.root, parent)
+	if parent := filepath.Dir(walkRoot); parent != d.walkRoot && parent != filepath.Dir(parent) {
+		rel, err := filepath.Rel(d.walkRoot, parent)
 		if err != nil {
 			return false, err
 		}
@@ -359,10 +404,10 @@ func (d *discovery) visit(absPath string, entry fs.DirEntry, walkErr error) erro
 	if err := d.ctx.Err(); err != nil {
 		return err
 	}
-	if absPath == d.root {
+	if absPath == d.walkRoot {
 		return nil
 	}
-	rel, err := filepath.Rel(d.root, absPath)
+	rel, err := filepath.Rel(d.walkRoot, absPath)
 	if err != nil {
 		return err
 	}
@@ -370,7 +415,7 @@ func (d *discovery) visit(absPath string, entry fs.DirEntry, walkErr error) erro
 	if entry.IsDir() {
 		return d.visitDir(rel)
 	}
-	return d.visitFile(absPath, rel, entry)
+	return d.visitFile(filepath.Join(d.root, filepath.FromSlash(rel)), rel, entry)
 }
 
 func (d *discovery) visitDir(rel string) error {
@@ -593,6 +638,7 @@ func (s Scanner) ScanPaths(ctx context.Context, library config.LibraryConfig, pa
 	if err != nil {
 		return ScanResult{}, err
 	}
+	root = filepath.Clean(root)
 	info, err := os.Stat(root)
 	if err != nil {
 		return ScanResult{}, fmt.Errorf("stat library root: %w", err)
@@ -600,9 +646,22 @@ func (s Scanner) ScanPaths(ctx context.Context, library config.LibraryConfig, pa
 	if !info.IsDir() {
 		return ScanResult{}, fmt.Errorf("library path is not a directory")
 	}
+	// Event paths carry the configured root. If a caller reports the physical
+	// path of a symlinked root instead, match that too rather than falling
+	// back to a full scan.
+	resolvedRoot := root
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		resolvedRoot = filepath.Clean(resolved)
+	}
 	sources := make(map[string]struct{})
 	for _, eventPath := range paths {
 		rel, err := filepath.Rel(root, eventPath)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			if resolvedRoot == root {
+				return s.ScanLibrary(ctx, library)
+			}
+			rel, err = filepath.Rel(resolvedRoot, eventPath)
+		}
 		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return s.ScanLibrary(ctx, library)
 		}

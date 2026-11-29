@@ -637,3 +637,17 @@ func TestEvaluateVAAPIWithEncoderDefaults(t *testing.T) {
 		t.Errorf("unexpected plan: %v", result.Plan)
 	}
 }
+
+// The last node on the path wins: a keep after a remove-all keeps subtitles.
+func TestSubtitlesKeepOverridesAnEarlierRemoveAll(t *testing.T) {
+	g := chain(
+		newNode("in", typeInput, nil),
+		newNode("remove", typeSubtitlesRemoveAll, nil),
+		newNode("keep", typeSubtitlesKeep, map[string]any{"languages": []string{"eng"}}),
+		newNode("out", typeOutputReplace, nil),
+	)
+	subtitles := mustEvaluate(t, viaJSON(t, g), probeOf()).Profile.Subtitles
+	if subtitles.RemoveAll || !slices.Equal(subtitles.LanguagesToKeep, []string{"eng"}) {
+		t.Errorf("Subtitles = %+v", subtitles)
+	}
+}

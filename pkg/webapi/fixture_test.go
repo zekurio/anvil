@@ -36,6 +36,10 @@ type fixture struct {
 	media string
 	// codec is the video codec the fake probe reports.
 	codec string
+	// streams, when set, replaces the streams the fake probe reports.
+	streams []domain.MediaStream
+	// probing, when set, runs inside every probe.
+	probing func()
 	// cookie is sent with every request once set.
 	cookie *http.Cookie
 
@@ -151,6 +155,12 @@ func (f *fixture) configure(change func(*config.Config)) {
 
 // Probe stands in for ffprobe: a 1080p file with one stereo English track.
 func (f *fixture) Probe(_ context.Context, path string) (domain.ProbeResult, error) {
+	if f.probing != nil {
+		f.probing()
+	}
+	if f.streams != nil {
+		return domain.ProbeResult{Path: path, FormatName: "matroska,webm", SizeBytes: 6_000_000, DurationSeconds: 60, Streams: f.streams}, nil
+	}
 	return domain.ProbeResult{
 		Path: path, FormatName: "matroska,webm", SizeBytes: 6_000_000, DurationSeconds: 60,
 		Streams: []domain.MediaStream{

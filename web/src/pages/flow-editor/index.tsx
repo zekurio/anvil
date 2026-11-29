@@ -13,7 +13,7 @@ import { Banner, Button, confirm, Dialog, Field, FlowNode, FolderPicker, Input, 
 import { EditorCanvas } from "./Canvas";
 import { createEditor } from "./editor";
 import { EditorTopbar } from "./EditorTopbar";
-import type { Doc } from "./graph";
+import { sameGraph, type Doc } from "./graph";
 import { carryOver, graphOf, loadEditor, type Loaded } from "./load";
 import { NodeSheet, type FieldFocus } from "./NodeSheet";
 import { TestSheet } from "./TestSheet";
@@ -120,7 +120,7 @@ function Editor(props: { data: Loaded; onReload: () => void }) {
     if (agreed) props.onReload();
   };
 
-  const refused = (error: ApiError): boolean => {
+  const refused = (error: ApiError, submitted: Doc): boolean => {
     if (error.field === "name") {
       setNameError(error.message);
       document.querySelector<HTMLInputElement>(".fe-name-input")?.focus();
@@ -132,8 +132,12 @@ function Editor(props: { data: Loaded; onReload: () => void }) {
       return true;
     }
     if (error.code === "invalid_flow" && error.issues.length > 0) {
-      editor.check.report(error.issues);
-      setIssuesOpen(true);
+      // An answer to a graph the person has already edited away would dim the
+      // canvas over problems that may no longer exist. The next save asks again.
+      if (sameGraph(draft.current(), submitted)) {
+        editor.check.report(error.issues);
+        setIssuesOpen(true);
+      }
       toast.error("The flow could not be saved", { description: error.message });
       return true;
     }
@@ -144,7 +148,12 @@ function Editor(props: { data: Loaded; onReload: () => void }) {
   const write = async (asNew: boolean) => {
     if (saving()) return;
     const doc: Doc = draft.current();
-    const body: FlowWrite = { name: (asNew && !isNew ? `${doc.name} copy` : doc.name).trim(), description: doc.description, graph: graphOf(doc), revision };
+    // Only a still-default name gets the suffix: a name the person typed is their own.
+    const copy = asNew && !isNew && doc.name.trim() === (draft.saved()?.name.trim() ?? "");
+    const submitted: Doc = { ...doc, name: (copy ? `${doc.name.trim()} copy` : doc.name).trim(), description: doc.description.trim() };
+    const body: FlowWrite = { name: submitted.name, description: submitted.description, graph: graphOf(submitted), revision };
+    // A reported save issue may have been fixed elsewhere; this attempt asks the daemon again.
+    editor.check.clearReported();
     setSaving(true);
     setNameError(null);
     const users = usedBy();
@@ -152,7 +161,7 @@ function Editor(props: { data: Loaded; onReload: () => void }) {
       invalidate: [keys.flows],
       success: (saved) => (users.length > 0 && !asNew ? `Saved "${saved.name}". New jobs in ${users.join(", ")} use it.` : `Saved "${saved.name}"`),
       failure: "The flow could not be saved",
-      onError: refused,
+      onError: (error) => refused(error, submitted),
     });
     setSaving(false);
     if (!flow) return;
@@ -160,18 +169,18 @@ function Editor(props: { data: Loaded; onReload: () => void }) {
       // The stored flow lives at another address. Its editor takes over what this one holds,
       // under the name the daemon gave the flow unless it was changed again meanwhile.
       const current = draft.current();
-      const adopted = current.name === doc.name ? { ...current, name: flow.name } : current;
-      carryOver(flow, { ...doc, name: flow.name }, { ...editor.handoff(), draft: { ...draft.snapshot(), doc: adopted } });
+      const adopted = current.name.trim() === doc.name.trim() ? { ...current, name: flow.name } : current;
+      carryOver(flow, { ...submitted, name: flow.name }, { ...editor.handoff(), draft: { ...draft.snapshot(), doc: adopted } });
       setLeaving(true);
       flush();
       navigate(`/flows/${flow.id}`, { replace: true });
       return;
     }
     revision = flow.revision;
-    draft.markSaved(doc);
+    draft.markSaved(submitted);
   };
 
-  const blocked = () => editor.check.errors().length > 0;
+  const blocked = () => editor.check.blockingErrors().length > 0;
   const save = () => {
     if (blocked() || outdated() || !(isNew || draft.changes() > 0)) return;
     void write(isNew);
@@ -258,8 +267,8 @@ function Editor(props: { data: Loaded; onReload: () => void }) {
         event.preventDefault();
         return save();
       }
-      // Undo covers every field that writes to the draft; the palette filter keeps the browser's own.
-      if (mod && (key === "z" || key === "y") && !target.closest(".av-palette")) {
+      // Undo covers every field that writes to the draft; text fields and the palette keep the browser's own.
+      if (mod && (key === "z" || key === "y") && !target.closest(".av-palette, textarea, .av-tokens")) {
         event.preventDefault();
         return key === "y" || event.shiftKey ? draft.redo() : draft.undo();
       }
@@ -277,13 +286,14 @@ function Editor(props: { data: Loaded; onReload: () => void }) {
       }
       if (mod || event.altKey) return;
 
-      // The rest acts on the canvas, so not while a control of the sheet has focus. The sheet closes itself on Escape.
-      if (target.closest(".av-sheet")) return;
+      // A non-modal sheet has no dialog of its own to close it. A focused field keeps Escape first.
       if (event.key === "Escape") {
         if (editor.selection()) editor.select(null);
         else if (editor.test()) editor.clearTest();
         return;
       }
+      // The rest acts on the canvas, so not while a control of the sheet has focus.
+      if (target.closest(".av-sheet")) return;
       if (event.key === "Delete" || event.key === "Backspace") {
         if (editor.removeSelection()) event.preventDefault();
         return;

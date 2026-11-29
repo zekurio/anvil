@@ -427,3 +427,86 @@ func TestFixedCRFEncodeWithFFmpeg(t *testing.T) {
 		t.Fatalf("CRF 20 output (%d bytes) is not larger than CRF 55 (%d bytes): the fixed CRF was not applied", sizes[20], sizes[55])
 	}
 }
+
+// Run with ANVIL_MEDIA_TEST=1 inside nix develop. Stripping metadata must
+// neither break the Matroska attachments (filename and mimetype are stream
+// tags) nor drop the titles a profile preserves, and a re-encoded stream
+// must not keep the source's language-suffixed statistics.
+func TestStripMetadataWithAttachmentsWithFFmpeg(t *testing.T) {
+	if os.Getenv("ANVIL_MEDIA_TEST") != "1" {
+		t.Skip("set ANVIL_MEDIA_TEST=1 to run real FFmpeg encodes")
+	}
+	ctx := context.Background()
+	root := t.TempDir()
+	fonts := []string{filepath.Join(root, "a.ttf"), filepath.Join(root, "b.otf")}
+	for _, font := range fonts {
+		if err := os.WriteFile(font, []byte("font "+font), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	input := filepath.Join(root, "source.mkv")
+	if _, err := (process.OSRunner{}).Run(ctx, process.Command{Name: "ffmpeg", Args: []string{
+		"-hide_banner", "-nostdin", "-n",
+		"-f", "lavfi", "-i", "testsrc2=size=192x128:rate=12:duration=2",
+		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2",
+		"-map", "0:v", "-map", "1:a", "-c:v", "ffv1", "-c:a", "flac",
+		"-metadata", "title=Source title",
+		"-metadata:s:v:0", "title=Picture", "-metadata:s:v:0", "BPS-eng=999", "-metadata:s:v:0", "BPS-deu=888", "-metadata:s:v:0", "vendor=junk",
+		"-metadata:s:a:0", "title=Main", "-metadata:s:a:0", "language=jpn",
+		"-attach", fonts[0], "-metadata:s:2", "mimetype=font/ttf", "-metadata:s:2", "filename=a.ttf",
+		"-attach", fonts[1], "-metadata:s:3", "mimetype=font/otf", "-metadata:s:3", "filename=b.otf",
+		input,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	source, err := (probe.FFProbe{}).Probe(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, attachments := range []domain.MetadataMode{domain.MetadataModePreserve, domain.MetadataModeStrip} {
+		t.Run(string(attachments), func(t *testing.T) {
+			profile := domain.Profile{
+				Container:   "mkv",
+				Video:       domain.VideoProfile{Codec: "av1", QualityMode: domain.VideoQualityFixed, CRF: 50, Preset: "12", BitDepth: 8},
+				Metadata:    domain.MetadataPolicy{Mode: domain.MetadataModeStrip, TrackTitles: domain.TrackTitleModePreserve},
+				Attachments: domain.AttachmentPolicy{Mode: attachments},
+			}
+			plan, err := ffmpeg.BuildPlanFromRequest(ffmpeg.BuildPlanRequest{
+				Profile: profile, InputPath: input, OutputPath: filepath.Join(root, "out-"+string(attachments)+".anvil-part"), Probe: &source,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("ffmpeg %q", ffmpeg.Args(plan))
+			if _, err := (ffmpeg.Encoder{}).Encode(ctx, plan); err != nil {
+				t.Fatal(err)
+			}
+			output, err := (probe.FFProbe{}).Probe(ctx, plan.OutputPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			video, _ := domain.PrimaryVideoStream(output.Streams)
+			if video.Title != "Picture" || video.Tags["BPS-eng"] != "" || video.Tags["BPS-deu"] != "" {
+				t.Errorf("video tags = %v", video.Tags)
+			}
+			audioStreams := streamsOf(output.Streams, "audio")
+			if len(audioStreams) != 1 || audioStreams[0].Title != "Main" || audioStreams[0].Language != "jpn" {
+				t.Errorf("audio = %+v", audioStreams)
+			}
+			var names []string
+			for _, stream := range streamsOf(output.Streams, "attachment") {
+				names = append(names, stream.Tags["filename"]+" "+stream.Tags["mimetype"])
+			}
+			want := []string{"a.ttf font/ttf", "b.otf font/otf"}
+			if attachments == domain.MetadataModeStrip {
+				want = nil
+			}
+			if !reflect.DeepEqual(names, want) {
+				t.Errorf("attachments = %q, want %q", names, want)
+			}
+			if video.Tags["VENDOR"] != "" {
+				t.Errorf("stripped stream tags survived: %v", video.Tags)
+			}
+		})
+	}
+}

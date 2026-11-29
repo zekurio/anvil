@@ -84,11 +84,14 @@ function SettingsForm(props: { library: Library; daemon: Settings; arrs: Arr[] }
   };
 
   const save = async () => {
-    const next: LibraryWrite = { ...toWrite(props.library), ...form() };
+    // Only for the question about replacing in place; the write is built after the awaits,
+    // from the form as it is then, so a concurrent rule edit is not overwritten.
+    const candidate: LibraryWrite = { ...toWrite(props.library), ...form() };
     setSaving(true);
-    const asks = await startsReplacing(next);
+    const asks = await startsReplacing(candidate);
     setSaving(false);
     if (asks && !(await confirm({ title: `Save and start processing ${props.library.name}?`, description: resumeConsequence(props.library.stats.pending), confirmLabel: "Save settings", cancelLabel: "Keep editing" }))) return;
+    const next: LibraryWrite = { ...toWrite(props.library), ...form() };
     setSaving(true);
     setErrors({});
     const saved = await run(() => api.libraries.update(props.library.name, next), {

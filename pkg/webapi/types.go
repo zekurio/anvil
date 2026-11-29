@@ -374,7 +374,9 @@ type FlowTest struct {
 	Plan []string `json:"plan"`
 	// Command is the ffmpeg argument list the encode step would run, with
 	// "{crf}" in place of a CRF the search has yet to pick and "{output}"
-	// for the artifact path. Empty when Outcome is skip.
+	// for the artifact path. Empty when Outcome is skip, and when a job of
+	// this file would fail before it encodes: the plan's last line then says
+	// why, starting "Encode: a job would fail here:".
 	Command []string `json:"command"`
 }
 
@@ -640,11 +642,13 @@ type JobDetail struct {
 
 // JobFlow records the flow a job ran and the path its file took.
 type JobFlow struct {
-	FlowID   int64        `json:"flow_id"`
-	FlowName string       `json:"flow_name"`
-	Revision int          `json:"revision"`
-	Graph    flow.Graph   `json:"graph"`
-	Outcome  flow.Outcome `json:"outcome"`
+	FlowID   int64      `json:"flow_id"`
+	FlowName string     `json:"flow_name"`
+	Revision int        `json:"revision"`
+	Graph    flow.Graph `json:"graph"`
+	// Summaries maps each node ID in Graph to its generated canvas summary.
+	Summaries map[string]string `json:"summaries,omitempty"`
+	Outcome   flow.Outcome      `json:"outcome"`
 	// Path lists the IDs of the nodes the file passed through, in order.
 	Path      []string `json:"path"`
 	Decisions []string `json:"decisions"`

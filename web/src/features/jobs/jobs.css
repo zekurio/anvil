@@ -15,9 +15,16 @@
 .av-pre { margin: 0; max-height: 240px; padding: var(--space-2) var(--space-3); overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-sunken); color: var(--text); font: var(--text-mono-small); white-space: pre-wrap; overflow-wrap: anywhere; }
 .av-pre-danger { border-color: var(--danger); }
 
-/* flow map: a read-only canvas scaled to the sheet */
+/* flow map: a read-only canvas scaled to the sheet, with optional zoom */
 .av-flowmap { min-height: 48px; border: 1px solid var(--line); border-radius: var(--radius-md); overflow: hidden; background: var(--surface-sunken); }
 .av-flowmap-loading { height: 160px; }
+.av-flowmap-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: 32px; padding: 2px var(--space-2) 2px var(--space-3); border-bottom: 1px solid var(--line); background: var(--surface); }
+.av-flowmap-meta { display: inline-flex; align-items: center; gap: var(--space-2); font: var(--text-caption); color: var(--text); }
+.av-flowmap-swatch { width: 10px; height: 2px; border-radius: 1px; background: var(--edge-active); }
+.av-flowmap-tools { display: inline-flex; align-items: center; gap: 2px; }
+.av-flowmap-zoom { min-width: 38px; text-align: center; font: var(--text-mono-small); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.av-flowmap-view { width: 100%; overflow: hidden; }
+.av-flowmap-scroll { max-height: 540px; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--line-control) transparent; }
 
 /* stream decisions */
 .av-streams { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: var(--radius-md); }

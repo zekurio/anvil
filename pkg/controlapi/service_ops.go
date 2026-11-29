@@ -90,8 +90,13 @@ func (s Service) RecoverJobs(ctx context.Context) (control.JobRecoverResponse, e
 // way a canceled job's is: only its own part, and never while a publish
 // journal exists for it.
 //
-// The daemon's start-up recovery, its recovery loop, and the control command
-// all go through here.
+// A worker can still be running a job whose lease expired, one stuck long
+// enough to miss its heartbeats. It is told to stop (CancelLease), so the job
+// is never run by two attempts at once once another worker leases it. The
+// worker is named by its lease, not by the job: the job may already be
+// leased to a new worker, which must keep running.
+//
+// The daemon's recovery loop and the control command go through here.
 func (s Service) RecoverStaleJobs(ctx context.Context) (int64, error) {
 	if err := s.requireStore(); err != nil {
 		return 0, err
@@ -100,8 +105,36 @@ func (s Service) RecoverStaleJobs(ctx context.Context) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	s.ReclaimEndedJobs(ctx, recovery.Ended)
+	s.afterRecovery(ctx, recovery)
 	return recovery.Recovered, nil
+}
+
+// RecoverAllLeasedJobs releases every lease, whatever its deadline, the way
+// RecoverStaleJobs releases an expired one. It is the daemon's start-up
+// recovery: the daemon holds the store's ownership lock and runs no worker
+// yet, so every lease is left over from a process that is gone, and waiting
+// for its deadline would keep a crashed job stuck for the whole lease.
+func (s Service) RecoverAllLeasedJobs(ctx context.Context) (int64, error) {
+	if err := s.requireStore(); err != nil {
+		return 0, err
+	}
+	recovery, err := s.Store.RecoverAllLeasedJobs(ctx, s.runtimeConfig().Daemon.MaxAttempts, s.now())
+	if err != nil {
+		return 0, err
+	}
+	s.afterRecovery(ctx, recovery)
+	return recovery.Recovered, nil
+}
+
+func (s Service) afterRecovery(ctx context.Context, recovery store.StaleRecovery) {
+	if s.CancelLease != nil {
+		for _, lease := range recovery.Released {
+			if s.CancelLease(lease.WorkerID) {
+				slog.Warn("stopped a worker whose lease was recovered", "job", lease.JobID, "worker", lease.WorkerID)
+			}
+		}
+	}
+	s.ReclaimEndedJobs(ctx, recovery.Ended)
 }
 
 // PruneJobs deletes terminal jobs whose source occurrence is already missing.
@@ -171,8 +204,8 @@ func (s Service) ScanLibraries(ctx context.Context, request control.LibraryScanR
 		result, err = s.Scanner.Scan(ctx, cfg)
 	}
 	// A scan of several libraries that failed part-way has still skipped the
-	// denied jobs of the ones it applied.
-	s.ReclaimEndedJobs(ctx, result.DeniedJobs)
+	// denied or retired jobs of the ones it applied.
+	s.ReclaimEndedJobs(ctx, result.ReclaimJobs())
 	if err != nil {
 		return control.LibraryScanResponse{}, err
 	}

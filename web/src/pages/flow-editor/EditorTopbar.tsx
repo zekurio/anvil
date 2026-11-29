@@ -100,7 +100,7 @@ export function EditorTopbar(props: EditorTopbarProps) {
   const draft = editor.draft;
 
   const dirty = () => props.isNew || draft.changes() > 0;
-  const blocked = () => editor.check.errors().length > 0;
+  const blocked = () => editor.check.blockingErrors().length > 0;
   /** Why Save does nothing right now, as its tooltip. */
   const saveNote = () => {
     if (blocked()) return `${attention(editor)}.`;

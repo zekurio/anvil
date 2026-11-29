@@ -31,12 +31,19 @@ func TestArrKeyStaysWithItsOrigin(t *testing.T) {
 		t.Fatalf("a refused move changed the connection: %+v, %v", stored, err)
 	}
 
-	// The same origin, spelled differently and with another path, keeps it.
+	// The same origin, spelled differently and with a path below it, keeps it.
 	kept := want[Arr](t, f.send(http.MethodPut, "/api/v1/arrs/radarr", ArrWrite{
 		Name: "radarr", Type: "radarr", BaseURL: "HTTP://Radarr.LAN:7878/radarr",
 	}), http.StatusOK)
 	if !kept.APIKeySet {
 		t.Fatalf("a path change on the same origin dropped the key: %+v", kept)
+	}
+	// Another service behind the same proxy does not get it.
+	refused := wantError(t, f.send(http.MethodPut, "/api/v1/arrs/radarr", ArrWrite{
+		Name: "radarr", Type: "radarr", BaseURL: "http://radarr.lan:7878/other",
+	}), http.StatusBadRequest, CodeInvalid)
+	if refused.Field != "api_key" {
+		t.Fatalf("moving to another path without a key: error = %+v", refused)
 	}
 
 	moved := want[Arr](t, f.send(http.MethodPut, "/api/v1/arrs/radarr", ArrWrite{
@@ -50,17 +57,27 @@ func TestArrKeyStaysWithItsOrigin(t *testing.T) {
 	}
 }
 
-func TestArrDefaultPortIsTheSameOrigin(t *testing.T) {
+func TestArrKeyFollowsOnlyTheSameOriginAndPath(t *testing.T) {
 	for _, pair := range [][2]string{
-		{"http://radarr.lan", "http://radarr.lan:80/api"},
-		{"https://radarr.lan:443", "https://RADARR.lan"},
+		{"http://radarr.lan:80/api", "http://radarr.lan"},
+		{"https://RADARR.lan", "https://radarr.lan:443"},
+		{"https://proxy.example/radarr/", "https://proxy.example/radarr"},
+		{"https://proxy.example/radarr/api", "https://proxy.example/radarr"},
 	} {
-		if !sameOrigin(pair[0], pair[1]) {
-			t.Errorf("sameOrigin(%q, %q) = false", pair[0], pair[1])
+		if !keyFollows(pair[0], pair[1]) {
+			t.Errorf("keyFollows(%q, %q) = false", pair[0], pair[1])
 		}
 	}
-	if sameOrigin("http://radarr.lan", "https://radarr.lan:80") {
-		t.Error("http and https on one port are not the same origin")
+	for _, pair := range [][2]string{
+		{"https://radarr.lan:80", "http://radarr.lan"},
+		{"https://proxy.example/other", "https://proxy.example/radarr"},
+		{"https://proxy.example/radarr2", "https://proxy.example/radarr"},
+		{"https://proxy.example/radarr/../other", "https://proxy.example/radarr"},
+		{"https://proxy.example", "https://proxy.example/radarr"},
+	} {
+		if keyFollows(pair[0], pair[1]) {
+			t.Errorf("keyFollows(%q, %q) = true", pair[0], pair[1])
+		}
 	}
 }
 

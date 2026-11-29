@@ -152,8 +152,10 @@ func jobListWhere(filter JobListFilter) (string, []any) {
 		}
 	}
 	if query := strings.TrimSpace(filter.Query); query != "" {
-		where += ` AND (s.relative_path LIKE ? ESCAPE '\' OR a.relative_path LIKE ? ESCAPE '\')` + "\n"
-		args = append(args, likeContains(query), likeContains(query))
+		// The combined path lets a search for "Show.S01/ep01.mkv" find the
+		// asset of a package, whose two halves are stored apart.
+		where += ` AND (s.relative_path LIKE ? ESCAPE '\' OR a.relative_path LIKE ? ESCAPE '\' OR ` + filePathSQL + ` LIKE ? ESCAPE '\')` + "\n"
+		args = append(args, likeContains(query), likeContains(query), likeContains(query))
 	}
 	return where, args
 }

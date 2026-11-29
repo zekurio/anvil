@@ -24,7 +24,7 @@ function sameOrigin(a: string, b: string): boolean {
 
 function parse(write: Partial<ArrWrite>, existing?: StoredArr): StoredArr {
   const name = existing?.name ?? write.name;
-  if (typeof name !== "string" || !/^[a-z0-9_-]{1,64}$/.test(name)) throw invalid('Must be 1 to 64 characters of a-z, 0-9, "-" and "_".', "name");
+  if (typeof name !== "string" || !/^[A-Za-z0-9_.-]{1,64}$/.test(name)) throw invalid('An Arr connection name has 1 to 64 characters out of letters, digits, "-", "_", and ".".', "name");
   if (write.type !== "radarr" && write.type !== "sonarr") throw invalid("Must be radarr or sonarr.", "type");
   if (typeof write.base_url !== "string" || !/^https?:\/\/\S+$/.test(write.base_url)) throw invalid("Must be a URL starting with http:// or https://.", "base_url");
   // The stored key only follows the connection while it stays on the same

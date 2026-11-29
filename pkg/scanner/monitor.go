@@ -44,6 +44,11 @@ type EventSource interface {
 type Monitor struct {
 	pending map[domain.LibraryName]ScanTrigger
 	fullDue map[domain.LibraryName]time.Time
+	// stableDue is when a library needs its next stability rescan because its
+	// last scan left files younger than stable_for. It is kept apart from
+	// fullDue: an unrelated targeted scan must not postpone it back to the
+	// scan interval.
+	stableDue map[domain.LibraryName]time.Time
 	// known is what the monitor last saw of every library, so it can tell a
 	// library that was added or changed at runtime from one it already scans.
 	known          map[domain.LibraryName]scanIdentity
@@ -58,6 +63,10 @@ type Monitor struct {
 	Now               func() time.Time
 	OnScan            func(config.LibraryConfig, string, ScanResult, error)
 	OnEventError      func(error)
+	// InitialStableAt seeds the next stability rescan of libraries that were
+	// already scanned before the monitor started, such as the start-up scan.
+	// Keys are library names; Run reads it once and ignores unknown ones.
+	InitialStableAt map[string]time.Time
 }
 
 // scanIdentity is everything about a library that decides what a scan finds.
@@ -80,6 +89,23 @@ func scanIdentityOf(library config.LibraryConfig) scanIdentity {
 		PackageMode:    library.PackageMode,
 		IgnorableGlobs: library.IgnorableGlobs,
 	}
+}
+
+// resetState prepares the per-library scheduling state for Run. Stability
+// deadlines handed over from a scan that ran before the monitor, such as the
+// start-up scan, are adopted here so their rescan is not deferred to the scan
+// interval.
+func (m *Monitor) resetState() {
+	m.pending = make(map[domain.LibraryName]ScanTrigger)
+	m.fullDue = make(map[domain.LibraryName]time.Time)
+	m.stableDue = make(map[domain.LibraryName]time.Time)
+	for name, at := range m.InitialStableAt {
+		if at.IsZero() {
+			continue
+		}
+		m.stableDue[domain.LibraryName(name)] = at.UTC()
+	}
+	m.known = nil
 }
 
 func (m *Monitor) Run(ctx context.Context) error {
@@ -109,9 +135,7 @@ func (m *Monitor) Run(ctx context.Context) error {
 		watcherWG.Wait()
 	}()
 
-	m.pending = make(map[domain.LibraryName]ScanTrigger)
-	m.fullDue = make(map[domain.LibraryName]time.Time)
-	m.known = nil
+	m.resetState()
 	schedules := make(map[domain.LibraryName]time.Time)
 	reasons := make(map[domain.LibraryName]string)
 	cfg := m.reconcileSchedules(schedules, reasons)
@@ -174,6 +198,9 @@ func (m *Monitor) reconcileSchedules(schedules map[domain.LibraryName]time.Time,
 			}
 			m.fullDue[libraryName] = next
 		}
+		if deadline, ok := m.stableDue[libraryName]; ok && deadline.Before(next) {
+			next = deadline
+		}
 		current, exists := schedules[libraryName]
 		if !exists || current.IsZero() || current.After(next) {
 			schedules[libraryName] = next
@@ -196,6 +223,12 @@ func (m *Monitor) reconcileSchedules(schedules map[domain.LibraryName]time.Time,
 			delete(reasons, name)
 			delete(m.pending, name)
 			delete(m.fullDue, name)
+			delete(m.stableDue, name)
+		}
+	}
+	for name := range m.stableDue {
+		if _, ok := seen[name]; !ok {
+			delete(m.stableDue, name)
 		}
 	}
 	for name := range m.known {
@@ -274,14 +307,15 @@ func (m *Monitor) scanDue(ctx context.Context, cfg config.Config, schedules map[
 		if !ok {
 			delete(schedules, name)
 			delete(reasons, name)
+			delete(m.pending, name)
+			delete(m.fullDue, name)
+			delete(m.stableDue, name)
 			continue
 		}
 		reason := reasons[name]
 		if reason == "" {
 			reason = "timer"
 		}
-		var result ScanResult
-		var err error
 		trigger, pending := m.pending[name]
 		paths := triggerPaths(trigger)
 		targeted, supportsPaths := m.Scanner.(pathScanner)
@@ -289,12 +323,32 @@ func (m *Monitor) scanDue(ctx context.Context, cfg config.Config, schedules map[
 		if deadline, ok := m.fullDue[name]; !ok || !deadline.After(now) {
 			full = true
 		}
+		stableDue, stableScheduled := m.stableDue[name]
+		stableDueNow := stableScheduled && !stableDue.After(now)
+		var result ScanResult
+		var err error
 		if full {
 			result, err = m.Scanner.ScanLibrary(ctx, library)
 		} else {
 			result, err = targeted.ScanPaths(ctx, library, paths)
 		}
-		delete(m.pending, name)
+		switch {
+		case err != nil && !full:
+			// A failed targeted scan must not lose the paths the event source
+			// collected: the next scan of this library tries them again
+			// instead of waiting for the scan interval to rediscover them.
+			if m.pending != nil {
+				m.pending[name] = trigger
+			}
+		default:
+			delete(m.pending, name)
+		}
+		if err != nil && stableDueNow {
+			// The stability rescan ran and failed. Dropping the deadline keeps
+			// the monitor from retrying it in a tight loop; the next scan of
+			// the library computes it again from what it finds.
+			delete(m.stableDue, name)
+		}
 		if m.OnScan != nil {
 			m.OnScan(library, reason, result, err)
 		}
@@ -310,17 +364,41 @@ func (m *Monitor) scanDue(ctx context.Context, cfg config.Config, schedules map[
 		}
 		nextReason := ""
 		if err == nil {
-			if retryDue, ok := m.stabilityRetryDue(cfg, library, result); ok && retryDue.Before(nextDue) {
-				nextDue = retryDue
-				nextReason = "stability"
+			if retryDue, ok := m.stabilityRetryDue(cfg, library, result); ok {
+				// A targeted scan saw only its own paths, so keep the earliest
+				// deadline already known: another unstable file may become
+				// stable sooner than the one this scan saw. A full scan saw
+				// everything and its result is authoritative.
 				if !full {
+					if earlier, exists := m.stableDue[name]; exists && earlier.Before(retryDue) {
+						retryDue = earlier
+					}
+				}
+				if m.stableDue == nil {
+					m.stableDue = make(map[domain.LibraryName]time.Time)
+				}
+				m.stableDue[name] = retryDue
+				if retryDue.Before(nextDue) {
+					nextDue = retryDue
+					nextReason = "stability"
+					if filesystemReason(reason) {
+						nextReason = "filesystem-stability"
+					}
+					slog.Info("scheduled stability rescan", "library", library.Name, "reason", nextReason, "due", nextDue, "skipped_unstable", result.SkippedUnstable)
+				}
+				if !full && m.pending != nil {
 					m.pending[name] = trigger
 				}
-				if filesystemReason(reason) {
-					nextReason = "filesystem-stability"
-				}
-				slog.Info("scheduled stability rescan", "library", library.Name, "reason", nextReason, "due", nextDue, "skipped_unstable", result.SkippedUnstable)
+			} else if full || stableDueNow {
+				// Only a full scan that saw everything stable, or the stability
+				// rescan itself finishing clean, proves the deadline is met. An
+				// unrelated targeted scan must leave another file's deadline
+				// alone.
+				delete(m.stableDue, name)
 			}
+		}
+		if deadline, ok := m.stableDue[name]; ok && deadline.Before(nextDue) {
+			nextDue = deadline
 		}
 		schedules[name] = nextDue
 		if nextReason == "" {

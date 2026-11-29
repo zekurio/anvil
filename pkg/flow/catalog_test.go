@@ -350,3 +350,48 @@ func TestEncoderFieldVariants(t *testing.T) {
 		})
 	}
 }
+
+// VAAPI's preset default is "", which is a default all the same: the UI
+// must not fall back to the field's own default for it.
+func TestFieldVariantKeepsAnEmptyDefault(t *testing.T) {
+	data, err := json.Marshal(FieldVariant{When: []Visibility{}, Default: ""})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if value, set := decoded["default"]; !set || value != "" {
+		t.Errorf("variant JSON = %s, want an empty default", data)
+	}
+	data, err = json.Marshal(FieldVariant{When: []Visibility{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "default") {
+		t.Errorf("variant without a default = %s", data)
+	}
+
+	found := false
+	for _, section := range nodeDefsByID[typeVideoEncode].Sections {
+		for _, field := range section.Fields {
+			for _, variant := range field.Variants {
+				if field.Key != "preset" || variant.Default != "" {
+					continue
+				}
+				found = true
+				data, err := json.Marshal(variant)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(string(data), `"default":""`) {
+					t.Errorf("preset variant JSON = %s", data)
+				}
+			}
+		}
+	}
+	if !found {
+		t.Error("no preset variant has an empty default")
+	}
+}

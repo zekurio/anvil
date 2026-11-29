@@ -215,6 +215,11 @@ func (s *Server) updateFlow(_ http.ResponseWriter, r *http.Request) (int, any, e
 	if err != nil {
 		return fail(err)
 	}
+	// A stale edit is a conflict whatever else is wrong with it: the
+	// problems it has may be ones the newer revision already fixed.
+	if write.Revision != current.Revision {
+		return fail(flowChangedElsewhere())
+	}
 	if err := s.checkMoveTargets(r.Context(), input.Graph, flow.MoveDestinations(current.Graph)); err != nil {
 		return fail(err)
 	}
@@ -223,7 +228,7 @@ func (s *Server) updateFlow(_ http.ResponseWriter, r *http.Request) (int, any, e
 	case errors.Is(err, store.ErrNotFound):
 		return fail(notFoundf("There is no flow %d.", id))
 	case errors.Is(err, store.ErrRevisionConflict):
-		return fail(conflictf("This flow was changed elsewhere. Reload it and apply your changes again."))
+		return fail(flowChangedElsewhere())
 	case errors.Is(err, store.ErrNameTaken):
 		return fail(flowNameTaken(input.Name))
 	case err != nil:
@@ -236,6 +241,10 @@ func (s *Server) updateFlow(_ http.ResponseWriter, r *http.Request) (int, any, e
 		return fail(err)
 	}
 	return ok(response)
+}
+
+func flowChangedElsewhere() error {
+	return conflictf("This flow was changed elsewhere. Reload it and apply your changes again.")
 }
 
 func (s *Server) deleteFlow(_ http.ResponseWriter, r *http.Request) (int, any, error) {
@@ -281,9 +290,21 @@ func (s *Server) duplicateFlow(_ http.ResponseWriter, r *http.Request) (int, any
 	for _, name := range names {
 		taken[name] = true
 	}
-	name := source.Name + " copy"
+	// The copy is held to the rules a saved flow meets: its name fits, and
+	// its move destinations are checked as a new flow's are.
+	copyName := func(suffix string) string {
+		base := []rune(source.Name)
+		if keep := maxFlowNameLength - utf8.RuneCountInString(suffix); len(base) > keep {
+			base = []rune(strings.TrimSpace(string(base[:keep])))
+		}
+		return string(base) + suffix
+	}
+	name := copyName(" copy")
 	for copyNumber := 2; taken[name]; copyNumber++ {
-		name = fmt.Sprintf("%s copy %d", source.Name, copyNumber)
+		name = copyName(fmt.Sprintf(" copy %d", copyNumber))
+	}
+	if err := s.checkMoveTargets(r.Context(), source.Graph, nil); err != nil {
+		return fail(err)
 	}
 	stored, err := s.Store.CreateFlow(r.Context(), store.FlowInput{Name: name, Description: source.Description, Graph: source.Graph}, s.now())
 	if err != nil {

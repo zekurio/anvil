@@ -157,8 +157,8 @@ const maxDirectoryEntries = 2000
 // subdirectories, and with files=1 also the media files in it. Hidden entries
 // are left out.
 func (s *Server) listDirectory(_ http.ResponseWriter, r *http.Request) (int, any, error) {
-	requested := r.URL.Query().Get("path")
-	if strings.TrimSpace(requested) == "" {
+	requested := strings.TrimSpace(r.URL.Query().Get("path"))
+	if requested == "" {
 		requested = string(filepath.Separator)
 	}
 	if !filepath.IsAbs(requested) {
@@ -166,6 +166,8 @@ func (s *Server) listDirectory(_ http.ResponseWriter, r *http.Request) (int, any
 	}
 	directory := filepath.Clean(requested)
 	mediaRoots := s.Config().Daemon.MediaRoots
+	// A folder outside the roots, and the top, list the roots. One inside
+	// them that does not exist is an error below, as it is without roots.
 	if len(mediaRoots) > 0 {
 		allowed, err := pathWithinMediaRoots(directory, mediaRoots)
 		if err != nil || !allowed {
@@ -232,8 +234,18 @@ func (s *Server) listDirectory(_ http.ResponseWriter, r *http.Request) (int, any
 
 func mediaRootListing(roots []string) Directory {
 	listing := Directory{Entries: make([]DirEntry, 0, len(roots))}
+	bases := make(map[string]int, len(roots))
 	for _, root := range roots {
-		listing.Entries = append(listing.Entries, DirEntry{Name: filepath.Base(root), Path: root, Dir: true})
+		bases[filepath.Base(root)]++
+	}
+	for _, root := range roots {
+		// Two roots that end in the same folder name are told apart by
+		// their whole path.
+		name := filepath.Base(root)
+		if bases[name] > 1 {
+			name = root
+		}
+		listing.Entries = append(listing.Entries, DirEntry{Name: name, Path: root, Dir: true})
 	}
 	slices.SortFunc(listing.Entries, func(left, right DirEntry) int {
 		return cmp.Or(cmp.Compare(strings.ToLower(left.Name), strings.ToLower(right.Name)), cmp.Compare(left.Name, right.Name))
@@ -241,8 +253,12 @@ func mediaRootListing(roots []string) Directory {
 	return listing
 }
 
+// pathWithinMediaRoots reports whether an absolute path lies inside one of
+// the roots once links are resolved. The path need not exist yet, so a
+// library or move folder can be named before it is created: the deepest
+// part that exists is resolved, and the rest is taken as written.
 func pathWithinMediaRoots(path string, roots []string) (bool, error) {
-	resolvedPath, err := filepath.EvalSymlinks(path)
+	resolvedPath, err := resolveExisting(path)
 	if err != nil {
 		return false, err
 	}
@@ -257,6 +273,39 @@ func pathWithinMediaRoots(path string, roots []string) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// resolveExisting resolves the links of an absolute path whose last parts
+// may not exist yet: the deepest existing ancestor is resolved and the
+// missing parts are joined to it. Cleaning the absolute path first leaves no
+// ".." among them. A dangling link is refused, because creating the folder
+// would follow it wherever it points.
+func resolveExisting(path string) (string, error) {
+	if !filepath.IsAbs(path) {
+		return "", fmt.Errorf("%s is not an absolute path", path)
+	}
+	current := filepath.Clean(path)
+	var missing []string
+	for {
+		resolved, err := filepath.EvalSymlinks(current)
+		if err == nil {
+			return filepath.Join(append([]string{resolved}, missing...)...), nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		if _, statErr := os.Lstat(current); statErr == nil {
+			return "", fmt.Errorf("%s is a link to something that does not exist", current)
+		} else if !errors.Is(statErr, fs.ErrNotExist) {
+			return "", statErr
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return "", err
+		}
+		missing = append([]string{filepath.Base(current)}, missing...)
+		current = parent
+	}
 }
 
 // directoryProblem says in plain words why a directory cannot be listed.

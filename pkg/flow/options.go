@@ -94,9 +94,11 @@ func decodeOptionsWithWarnings(def nodeDef, raw map[string]any) (options, []opti
 			decoded[field.Key] = value
 		}
 	}
-	if def.check != nil {
-		// A field that failed to decode already has its message, and the rule
-		// would only be judging the default that stands in for it.
+	// A field that failed to decode already has its message, and its default
+	// stands in for it. A rule across fields would judge that default and
+	// blame a field that is fine (crf_min against a crf_max that is not a
+	// number), so the node's rules wait until every field decodes.
+	if def.check != nil && len(flagged) == 0 {
 		for _, problem := range def.check(decoded) {
 			if !flagged[problem.Field] {
 				problem.Message = nameFields(def, decoded, problem.Message)

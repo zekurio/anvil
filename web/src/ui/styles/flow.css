@@ -4,7 +4,9 @@
 .av-node { position: absolute; box-sizing: border-box; width: var(--node-width); height: 64px; border: 1px solid var(--line-control); border-radius: var(--radius-md); background: var(--surface-raised); color: var(--text); cursor: pointer; text-align: left; padding: 0; font: inherit; }
 .av-node-static { position: relative; }
 .av-node:hover { border-color: var(--text-muted); }
-.av-node[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.av-node-readonly { cursor: default; }
+.av-node-readonly:hover { border-color: var(--line-control); }
+.av-node[aria-pressed="true"], .av-node[data-selected="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .av-node-invalid { border-color: var(--danger); }
 .av-node-invalid .av-node-head { background: var(--danger-soft); }
 .av-node-running { border-color: var(--accent); }
@@ -15,7 +17,10 @@
 .av-node-body span { overflow: hidden; text-overflow: ellipsis; }
 .av-port { position: absolute; width: 10px; height: 10px; margin: -6px 0 0 -6px; border: 1px solid var(--line-control); border-radius: 50%; background: var(--surface-raised); }
 .av-port-on { background: var(--edge); border-color: var(--edge); }
-.av-port-label { position: absolute; margin-left: 8px; font: 400 12px/16px var(--font-mono); color: var(--text-muted); white-space: nowrap; }
+.av-port-active { background: var(--edge-active); border-color: var(--edge-active); }
+.av-port-label { position: absolute; margin-left: 8px; padding: 0 4px; border-radius: var(--radius-sm); background: var(--surface-sunken); font: 400 12px/16px var(--font-mono); color: var(--text-muted); white-space: nowrap; }
+.av-port-label-active { background: var(--accent-soft); color: var(--accent); font-weight: 500; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent); }
+.av-port-label-dim { opacity: 0.45; }
 .av-node-state { flex: none; display: inline-flex; }
 .av-node-state.is-running { color: var(--accent); }
 .av-node-state.is-done { color: var(--ok); }
@@ -26,13 +31,18 @@
 .av-canvas-layer { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .av-canvas-edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
 .av-edge { fill: none; stroke: var(--edge); stroke-width: 1.5; }
-.av-edge-active { stroke: var(--edge-active); stroke-width: 2; }
+.av-edge-dim { opacity: 0.35; }
+.av-edge-active { stroke: var(--edge-active); stroke-width: 2.25; opacity: 1; }
 .av-canvas-tools { position: absolute; left: var(--space-3); bottom: var(--space-3); display: flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
 .av-canvas-zoom { min-width: 44px; text-align: center; font: 400 12px/16px var(--font-mono); color: var(--text-muted); }
 
 /* side sheet */
 /* Modal, over the .av-scrim: the full height of the window on its right edge. */
 .av-sheet { box-sizing: border-box; position: fixed; top: 0; right: 0; bottom: 0; left: auto; width: min(var(--sheet), 100vw); height: auto; max-height: none; margin: 0; padding: 0; display: flex; flex-direction: column; background: var(--surface); color: var(--text); font: var(--text-body); border: 0; border-left: 1px solid var(--line); box-shadow: var(--shadow-overlay); }
+/* Non-modal: docked in the stage, which is positioned, so the canvas around it stays live. */
+.av-sheet-panel { position: absolute; z-index: 2; width: min(var(--sheet), 100%); }
+.av-sheet-wide { width: min(var(--sheet-wide), 100vw); }
+.av-sheet-panel.av-sheet-wide { width: min(var(--sheet-wide), 100%); }
 .av-sheet::backdrop { background: transparent; }
 .av-sheet-head { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4); border-bottom: 1px solid var(--line); }
 .av-sheet-head > .av-icon { margin-top: 4px; color: var(--text-muted); }

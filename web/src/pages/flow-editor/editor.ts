@@ -50,7 +50,7 @@ const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 2;
 const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.8, 1, 1.25, 1.5, 2];
 /** Width of the side sheet (token `sheet`), which covers the right of the canvas while open. */
-const SHEET = 400;
+const SHEET = 480;
 const EMPTY: ReadonlySet<string> = new Set();
 
 const clampZoom = (k: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, k));
@@ -127,13 +127,30 @@ export function createEditor(init: EditorInit) {
     const state = test();
     if (state?.status !== "done" || testStale()) return null;
     const path = state.result.path;
+    const decisions = state.result.decisions;
     const edges = new Set<string>();
+    const inputs = new Set<string>();
+    let conditionIndex = 0;
     path.forEach((id, index) => {
       const next = path[index + 1];
-      const edge = next && state.doc.edges.find((candidate) => candidate.from === id && candidate.to === next);
-      if (edge) edges.add(`${edge.from}:${edge.port}`);
+      if (!next) return;
+      const node = state.doc.nodes.find((candidate) => candidate.id === id);
+      const isCondition = node ? types.get(node.type)?.kind === "condition" : false;
+      let preferredPort: number | undefined;
+      if (isCondition) {
+        const decision = decisions[conditionIndex++];
+        if (decision?.includes(" → true (")) preferredPort = 0;
+        else if (decision?.includes(" → false (")) preferredPort = 1;
+      }
+      const edge =
+        (preferredPort !== undefined ? state.doc.edges.find((candidate) => candidate.from === id && candidate.port === preferredPort && candidate.to === next) : undefined) ??
+        state.doc.edges.find((candidate) => candidate.from === id && candidate.to === next);
+      if (edge) {
+        edges.add(`${edge.from}:${edge.port}`);
+        inputs.add(edge.to);
+      }
     });
-    return { nodes: new Set(path), edges };
+    return { nodes: new Set(path), edges, inputs };
   });
 
   /* ---------- view ---------- */
@@ -400,7 +417,14 @@ export function createEditor(init: EditorInit) {
     }
     api.flows.test({ nodes: [...doc.nodes], edges: [...doc.edges] }, path).then(
       (result) => {
-        if (run === testRun) setTest({ status: "done", path, result, doc });
+        if (run !== testRun) return;
+        // An invalid flow has no outcome; the file was never looked at.
+        if (!result.check.valid) {
+          check.report(result.check.issues);
+          setTest({ status: "failed", path, message: "Fix the problems in the flow before testing it." });
+          return;
+        }
+        setTest({ status: "done", path, result, doc });
       },
       (err: unknown) => {
         if (run !== testRun) return;

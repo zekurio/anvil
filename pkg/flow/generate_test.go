@@ -348,7 +348,7 @@ func TestFromProfileRoundTripsWhatAFlowResolves(t *testing.T) {
 		CRFMin: 18, CRFMax: 40, SampleDuration: 20 * time.Second, Metric: domain.QualityMetricVMAF, Target: 95, MinSavingsPercent: 20,
 	}
 	profile.Crop.Disabled = false
-	profile.Crop.SeekOffsets = []time.Duration{90 * time.Second}
+	profile.Crop.SeekOffsets = []time.Duration{90 * time.Second, 10 * time.Minute}
 	profile.Audio = domain.AudioProfile{
 		LanguagesToKeep: []string{"eng"}, Fallback: domain.StreamFallbackFailJob,
 		Encode:  &domain.AudioEncode{Codec: "flac", SourceCodecs: []string{"pcm_s24le"}},

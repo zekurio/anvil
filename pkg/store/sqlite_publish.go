@@ -101,30 +101,49 @@ WHERE job_id = ?
 }
 
 // CreatePublishOperation journals a publish before anything touches the
-// destination. It refuses to journal one for a canceled job: CancelJobs refuses
-// jobs that already journaled a publish, and this is the other half of that
-// mutual exclusion, so an operator cancel and a starting publish can never both
-// win. The store is the arbiter because it serializes both writers.
+// destination. It journals one only for a job a worker holds (leased,
+// running, validating, or replacing), and refuses one for a canceled job with
+// ErrJobCanceled: CancelJobs refuses jobs that already journaled a publish,
+// and this is the other half of that mutual exclusion, so an operator cancel
+// and a starting publish can never both win. The store is the arbiter because
+// it serializes both writers.
+//
+// Any other state means the worker lost its lease: stale-lease recovery put
+// the job back in the queue or ended it, and another attempt may already own
+// it. A journal written now would let two attempts publish the same job, so
+// that is refused with ErrNotFound.
 func (s *SQLiteStore) CreatePublishOperation(ctx context.Context, operation replacepkg.PublishOperation) error {
 	data, err := json.Marshal(operation)
 	if err != nil {
 		return fmt.Errorf("encode publish operation: %w", err)
 	}
-	result, err := s.db.ExecContext(ctx, `
-INSERT INTO publish_operations (job_id, stage, operation_json, created_at, updated_at)
-SELECT ?, ?, ?, ?, ?
-WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE id = ? AND state = ?)
-`, int64(operation.JobID), operation.Stage, data, encodeTime(operation.CreatedAt), encodeTime(operation.UpdatedAt),
-		int64(operation.JobID), string(domain.JobStateCanceled))
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin create publish operation: %w", err)
+	}
+	defer rollback(tx)
+	job, err := getJobTx(ctx, tx, operation.JobID)
+	if errors.Is(err, ErrNotFound) {
+		return fmt.Errorf("create publish operation for job %d: %w", operation.JobID, ErrNotFound)
+	}
 	if err != nil {
 		return fmt.Errorf("create publish operation: %w", err)
 	}
-	rows, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("create publish operation rows affected: %w", err)
-	}
-	if rows == 0 {
+	switch job.State {
+	case domain.JobStateLeased, domain.JobStateRunning, domain.JobStateValidating, domain.JobStateReplacing:
+	case domain.JobStateCanceled:
 		return fmt.Errorf("create publish operation for job %d: %w", operation.JobID, ErrJobCanceled)
+	default:
+		return fmt.Errorf("create publish operation for job %d in state %q: the job is no longer held by a worker: %w", operation.JobID, job.State, ErrNotFound)
+	}
+	if _, err := tx.ExecContext(ctx, `
+INSERT INTO publish_operations (job_id, stage, operation_json, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?)
+`, int64(operation.JobID), operation.Stage, data, encodeTime(operation.CreatedAt), encodeTime(operation.UpdatedAt)); err != nil {
+		return fmt.Errorf("create publish operation: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit publish operation: %w", err)
 	}
 	return nil
 }

@@ -290,3 +290,27 @@ func TestDeleteLibraryReclaimsThePartOfAJobThatStagedJustBeforeIt(t *testing.T) 
 		t.Errorf("source after the delete: %v, %v; want it untouched", info, err)
 	}
 }
+
+// Once the delete commits, the part files of the deleted jobs are reclaimed
+// even when the running daemon cannot load the change: nothing else knows
+// which part files were theirs. The request still fails with the refresh.
+func TestDeleteLibraryReclaimsPartsWhenTheRefreshFails(t *testing.T) {
+	f := newFixture(t, "", nil)
+	staged := f.stageDownload("inbox")
+	f.failAttempt(staged, errors.New("encoder crashed"))
+	f.server.Refresh = func(context.Context) error { return errors.New("snapshot broke") }
+
+	response := f.send(http.MethodDelete, "/api/v1/libraries/inbox", nil)
+	if response.Code < http.StatusInternalServerError {
+		t.Fatalf("status = %d, want the refresh failure; body: %s", response.Code, response.Body.String())
+	}
+	if _, err := f.state.GetLibrary(context.Background(), "inbox"); err == nil {
+		t.Fatal("the library is still stored")
+	}
+	if _, err := os.Stat(staged.job.OutputPath); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("part file %s of the deleted job is still there (%v)", staged.job.OutputPath, err)
+	}
+	if info, err := os.Stat(staged.source); err != nil || info.Size() != 5000 {
+		t.Errorf("source after the delete: %v, %v; want it untouched", info, err)
+	}
+}

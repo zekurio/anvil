@@ -628,13 +628,35 @@ func TestValidateOptions(t *testing.T) {
 		{
 			name:     "several problems come in field order, unknown keys last",
 			nodeType: typeVideoEncode,
-			options:  `{"zzz": 1, "aaa": 1, "ffmpeg_args": ["-map", "0"], "codec": "theora"}`,
+			options:  `{"zzz": 1, "aaa": 1, "crf_max": "40", "codec": "theora"}`,
 			want: []Issue{
 				problem("n", "codec", "Must be one of: AV1, HEVC (H.265), H.264."),
-				problem("n", "ffmpeg_args", `Option "-map" is not accepted by libsvtav1; accepted: -g, -svtav1-params.`),
+				problem("n", "crf_max", "Must be a whole number."),
 				problem("n", "aaa", `"aaa" is not an option of this node. Remove it.`),
 				problem("n", "zzz", `"zzz" is not an option of this node. Remove it.`),
 			},
+		},
+		{
+			// The arguments would be judged against the default encoder that
+			// stands in for the bad codec.
+			name:     "a rule waits until every field decodes",
+			nodeType: typeVideoEncode,
+			options:  `{"ffmpeg_args": ["-map", "0"], "codec": "theora"}`,
+			want:     []Issue{problem("n", "codec", "Must be one of: AV1, HEVC (H.265), H.264.")},
+		},
+		{
+			// crf_max is not a number and stays at its default of 40; a
+			// crf_min above that is not what is wrong with the node.
+			name:     "a cross-field rule does not blame a valid field",
+			nodeType: typeVideoEncode,
+			options:  `{"crf_min": 45, "crf_max": null}`,
+			want:     []Issue{problem("n", "crf_max", "Must be a whole number.")},
+		},
+		{
+			name:     "a blank seek offset is not a duration",
+			nodeType: typeVideoCrop,
+			options:  `{"seek_offsets": ["5m", ""]}`,
+			want:     []Issue{problem("n", "seek_offsets", `Entries must be durations such as 5m or 1h10m. "" is not one.`)},
 		},
 		{
 			name:     "hidden fields are not checked",

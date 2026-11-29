@@ -128,6 +128,12 @@ type ApplyScanResult struct {
 	// a part file, and no attempt will reclaim it now, so the caller has to
 	// (controlapi.Service.ReclaimEndedJobs).
 	DeniedJobs []domain.JobID
+	// RetiredJobs lists the waiting jobs this scan skipped because their
+	// file is gone or changed. Like a denied job, one that already ran an
+	// attempt can have left a part file for the caller to reclaim. A job
+	// that owns an unresolved publish journal is never among them: it keeps
+	// waiting for its recovery.
+	RetiredJobs []domain.JobID
 }
 
 type ForceOccurrenceInput struct {
@@ -247,15 +253,19 @@ func OpenReadOnly(ctx context.Context, path string) (*SQLiteStore, error) {
 	if strings.TrimSpace(path) == "" {
 		return nil, errors.New("store path is required")
 	}
-	if path == ":memory:" {
+	file, ok, err := storeFile(path)
+	if err != nil {
+		return nil, err
+	}
+	// An in-memory database opened read-only is a new, empty one: there is
+	// no store to read.
+	if !ok {
 		return nil, ErrNotFound
 	}
-	if !strings.HasPrefix(path, "file:") {
-		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-			return nil, ErrNotFound
-		} else if err != nil {
-			return nil, fmt.Errorf("stat sqlite store %q: %w", path, err)
-		}
+	if _, err := os.Stat(file); errors.Is(err, os.ErrNotExist) {
+		return nil, ErrNotFound
+	} else if err != nil {
+		return nil, fmt.Errorf("stat sqlite store %q: %w", file, err)
 	}
 
 	db, err := sql.Open("sqlite", readOnlyDSN(path))

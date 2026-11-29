@@ -204,9 +204,12 @@ func (r arrParseResult) Item(provider domain.MetadataProviderKind) *arrItem {
 	}
 }
 
+// noArrMatchMetadata leaves the original language unknown and only records
+// why. It does not turn stream cleanup off for the job: rules that name
+// explicit languages stay safe, and each stream selector guards the rules
+// that need the original language itself.
 func noArrMatchMetadata(provider domain.MetadataProviderKind) domain.JobMetadata {
 	return domain.JobMetadata{
-		StreamCleanupDisabled:       true,
 		StreamCleanupDisabledReason: fmt.Sprintf("%s metadata did not match input path or release title", provider),
 	}
 }

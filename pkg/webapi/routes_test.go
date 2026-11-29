@@ -406,7 +406,8 @@ func TestJobDetailShowsTheFlowTheAttemptRan(t *testing.T) {
 	}
 	got := detail.Flow
 	if got.FlowName != "Skip HEVC" || got.Revision != created.Revision || got.Outcome != flow.OutcomeSkip ||
-		len(got.Graph.Nodes) != 6 || !slices.Equal(got.Path, []string{"in", "is-hevc", "skip"}) || len(got.Decisions) != 1 || len(got.Plan) != 1 {
+		len(got.Graph.Nodes) != 6 || len(got.Summaries) != 6 || got.Summaries["is-hevc"] == "" ||
+		!slices.Equal(got.Path, []string{"in", "is-hevc", "skip"}) || len(got.Decisions) != 1 || len(got.Plan) != 1 {
 		t.Fatalf("job flow = %+v", got)
 	}
 

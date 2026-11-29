@@ -36,8 +36,8 @@ export default function LibraryPage() {
 
 function LibraryLoader(props: { name: string; tab: LibraryTab }) {
   const { libraries } = useAppData();
-  // The last known state stays up for the moment between a delete and the navigation away.
-  const library = createMemo<Library | undefined>((previous) => libraries().find((candidate) => candidate.name === props.name) ?? previous);
+  // Once the list no longer has the library, it is gone: a page left on a deleted library says so.
+  const library = createMemo<Library | undefined>(() => libraries().find((candidate) => candidate.name === props.name));
 
   // Built here, not inside the <Show> below: a tab asks the daemon by the
   // library's name, which the address already gives, so its request starts

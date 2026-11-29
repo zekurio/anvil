@@ -135,15 +135,17 @@ type Visibility struct {
 // FieldVariant overrides a field when all its sibling conditions match.
 // The first matching variant wins. Hidden affects presentation only.
 type FieldVariant struct {
-	When        []Visibility `json:"when"`
-	Label       string       `json:"label,omitempty"`
-	Hint        string       `json:"hint,omitempty"`
-	Choices     []Choice     `json:"choices,omitzero"`
-	Min         *float64     `json:"min,omitempty"`
-	Max         *float64     `json:"max,omitempty"`
-	Default     any          `json:"default,omitempty"`
-	Placeholder string       `json:"placeholder,omitempty"`
-	Hidden      bool         `json:"hidden,omitempty"`
+	When    []Visibility `json:"when"`
+	Label   string       `json:"label,omitempty"`
+	Hint    string       `json:"hint,omitempty"`
+	Choices []Choice     `json:"choices,omitzero"`
+	Min     *float64     `json:"min,omitempty"`
+	Max     *float64     `json:"max,omitempty"`
+	// Default is omitted only when the variant sets none: "", 0, and false
+	// are defaults too (VAAPI's preset is "").
+	Default     any    `json:"default,omitzero"`
+	Placeholder string `json:"placeholder,omitempty"`
+	Hidden      bool   `json:"hidden,omitempty"`
 
 	rangeContext string
 }

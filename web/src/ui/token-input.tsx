@@ -102,10 +102,11 @@ export function TokenInput(props: TokenInputProps) {
           else setDraft(text);
         }}
         onPaste={(event) => {
-          // A single pasted line goes into the input like typed text; several lines are several entries.
+          // A single pasted line goes into the input like typed text; several lines, separators, or spaces in a list of tokens are several entries.
           const text = event.clipboardData?.getData("text") ?? "";
           const whole = draft() + text;
-          if (!/\r?\n/.test(text) && !separators().some((separator) => text.includes(separator))) return;
+          const spaced = separators().length > 0 && /\s/.test(text);
+          if (!/\r?\n/.test(text) && !spaced && !separators().some((separator) => text.includes(separator))) return;
           event.preventDefault();
           add(whole, true);
         }}

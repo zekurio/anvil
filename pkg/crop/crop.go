@@ -140,7 +140,9 @@ func (d FFmpegDetector) args(path string, offset time.Duration) []string {
 	if resetCount < 0 {
 		resetCount = defaultCropDetectResetCount
 	}
-	args := []string{"-hide_banner"}
+	// Progress lines end in \r and would share a line with the filter's
+	// report; parseBounds splits on both, and -nostats leaves them out.
+	args := []string{"-hide_banner", "-nostats"}
 	if offset > 0 {
 		args = append(args, "-ss", strconv.FormatFloat(offset.Seconds(), 'f', -1, 64))
 	}
@@ -149,7 +151,7 @@ func (d FFmpegDetector) args(path string, offset time.Duration) []string {
 		args = append(args, "-map", "0:"+strconv.Itoa(d.VideoStreamIndex))
 	}
 	args = append(args,
-		"-vf", fmt.Sprintf("cropdetect=%d:%d:%d", limit, round, resetCount),
+		"-vf", fmt.Sprintf("cropdetect=%s:%d:%d", cropdetectLimit(limit), round, resetCount),
 		"-frames:v", strconv.Itoa(frames),
 		"-an",
 		"-sn",
@@ -158,6 +160,16 @@ func (d FFmpegDetector) args(path string, offset time.Duration) []string {
 		"-",
 	)
 	return args
+}
+
+// cropdetectLimit passes the 8-bit limit as the fraction of full scale that
+// cropdetect multiplies by the source's own maximum. A whole number from 1
+// up is a raw sample value instead, which at 10 bits puts the default 64 on
+// studio black itself. The half step keeps an 8-bit source exactly where
+// the integer put it: a sample is black up to limit and not above. 255
+// stays just below 1, which cropdetect would read as a raw 1.
+func cropdetectLimit(limit int) string {
+	return strconv.FormatFloat(min((float64(limit)+0.5)/255, 0.999999), 'f', 6, 64)
 }
 
 func (d FFmpegDetector) seekOffsets() []time.Duration {
@@ -444,7 +456,10 @@ func ParseFilter(output []byte) string {
 func parseBounds(output []byte) (string, int) {
 	var bounds video.CropSpec
 	count := 0
-	for _, line := range bytes.Split(output, []byte{'\n'}) {
+	// A progress line ends in \r, so a report that follows it shares its
+	// \n-terminated line and would not start with "[".
+	lines := bytes.FieldsFunc(output, func(r rune) bool { return r == '\n' || r == '\r' })
+	for _, line := range lines {
 		line = bytes.TrimSpace(line)
 		prefixEnd := bytes.IndexByte(line, ']')
 		if len(line) == 0 || line[0] != '[' || prefixEnd < 0 ||

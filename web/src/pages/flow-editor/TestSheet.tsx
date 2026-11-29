@@ -4,6 +4,7 @@
 import { For, Show } from "solid-js";
 
 import type { FileFacts, FlowTest, StreamFacts } from "../../api";
+import { DecisionList, PlanList } from "../../features/jobs/FlowPlan";
 import { formatBitrate, formatBytes, formatDuration, joinDot } from "../../lib/format";
 import { shellCommand } from "../../lib/shell";
 import { Banner, Button, CommandPreview, Icon, LoadingState, PathCell, SheetSection, SideSheet, StatusBadge, toast } from "../../ui";
@@ -43,7 +44,9 @@ function Facts(props: { file: FileFacts }) {
     <dl class="fe-facts">
       <div class="fe-fact">
         <dt>Video</dt>
-        <dd>{joinDot(props.file.video_codec || "unknown", `${props.file.width}x${props.file.height}`, props.file.hdr || "sdr")}</dd>
+        <Show when={props.file.width === 0 && !props.file.video_codec} fallback={<dd>{joinDot(props.file.video_codec || "unknown", `${props.file.width}x${props.file.height}`, props.file.hdr || "sdr")}</dd>}>
+          <dd class="av-muted">none</dd>
+        </Show>
       </div>
       <div class="fe-fact">
         <dt>File</dt>
@@ -76,15 +79,11 @@ function Result(props: { result: FlowTest; stale: boolean; onRerun: () => void }
           <span>{props.result.outcome === "process" ? "The file is processed and published." : "The file is left untouched."}</span>
         </div>
         <Show when={props.result.decisions.length > 0}>
-          <ol class="fe-lines" aria-label="Decisions">
-            <For each={props.result.decisions} keyed={false}>{(line) => <li>{line()}</li>}</For>
-          </ol>
+          <DecisionList lines={props.result.decisions} />
         </Show>
       </SheetSection>
       <SheetSection title="Plan">
-        <ul class="fe-lines" aria-label="Plan">
-          <For each={props.result.plan} keyed={false}>{(line) => <li>{line()}</li>}</For>
-        </ul>
+        <PlanList lines={props.result.plan} />
       </SheetSection>
       <SheetSection title="File">
         <div class="fe-test-path">
@@ -127,6 +126,7 @@ export function TestSheet(props: { editor: Editor; onChoose: () => void }) {
           title="Test on a file"
           subtitle={fileName(state().path)}
           icon="play"
+          modal={false}
           onClose={() => editor.clearTest()}
           footer={
             <>
@@ -134,7 +134,7 @@ export function TestSheet(props: { editor: Editor; onChoose: () => void }) {
                 Choose another file
               </Button>
               <span class="av-spacer" />
-              <Button size="sm" icon="refresh-cw" disabled={state().status === "running"} onClick={rerun}>
+              <Button size="sm" icon="refresh-cw" disabled={state().status === "running" || editor.check.errors().length > 0} onClick={rerun}>
                 Run again
               </Button>
             </>

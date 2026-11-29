@@ -180,3 +180,154 @@ func TestInotifyMoveRepairAndLaterWrite(t *testing.T) {
 		t.Fatal("close did not restore completion")
 	}
 }
+
+// A watched library root may be a symlink to the media folder. Its target is
+// walked, but every watch alias and event path stays under the configured root
+// so relevance checks keep working.
+func TestInotifyWatchesSymlinkedLibraryRoot(t *testing.T) {
+	target := t.TempDir()
+	if err := os.Mkdir(filepath.Join(target, "show"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(t.TempDir(), "library")
+	if err := os.Symlink(target, root); err != nil {
+		t.Fatal(err)
+	}
+	fd, err := unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := unix.Close(fd); err != nil {
+			t.Error(err)
+		}
+	}()
+	w := &inotifyFilesystemWatcher{
+		fd: fd, completion: &CompletionTracker{},
+		libraries:         map[domain.LibraryName]filesystemLibrary{"movies": {name: "movies", root: root, config: config.LibraryConfig{PackageMode: "auto"}}},
+		wdToWatch:         make(map[int]*filesystemWatch),
+		dirToWD:           make(map[string]int),
+		ignoredPending:    make(map[int]int),
+		reconcileRequests: make(chan struct{}, 1),
+		triggerReady:      make(chan struct{}, 1),
+		pendingTriggers:   make(map[domain.LibraryName]ScanTrigger),
+	}
+	added, err := w.addRecursive(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !added {
+		t.Fatal("symlinked library root installed no watches")
+	}
+	rootWD, ok := w.dirToWD[root]
+	if !ok {
+		t.Fatalf("symlinked library root was not watched: %v", w.dirToWD)
+	}
+	if _, ok := w.dirToWD[filepath.Join(root, "show")]; !ok {
+		t.Fatalf("library subdirectory was not watched: %v", w.dirToWD)
+	}
+	batch := make(filesystemTriggerBatch)
+	w.handleEvent(context.Background(), rootWD, unix.IN_CREATE, "film.mkv", batch)
+	if _, ok := batch["movies"]; !ok {
+		t.Fatal("an event under the symlinked root did not trigger a scan")
+	}
+}
+
+// Anvil writes staging artifacts and backups next to the media it replaces. A
+// pending moved-in directory completion belongs to a different transfer, so
+// those writes must not fence it.
+func TestInotifyArtifactWritesKeepDirectoryCompletion(t *testing.T) {
+	library := filesystemLibrary{name: "download", root: "/library", config: config.LibraryConfig{PackageMode: "auto"}}
+	w := &inotifyFilesystemWatcher{
+		completion: &CompletionTracker{}, libraries: map[domain.LibraryName]filesystemLibrary{"download": library},
+		wdToWatch:         map[int]*filesystemWatch{1: {aliases: map[string]filesystemWatchAlias{"/library": {path: "/library"}}}},
+		reconcileRequests: make(chan struct{}, 1),
+	}
+	batch := make(filesystemTriggerBatch)
+	w.handleEvent(context.Background(), 1, unix.IN_MOVED_TO|unix.IN_ISDIR, "package", batch)
+	pending, ok := w.directoryCompletions["/library/package"]
+	if !ok {
+		t.Fatal("move completion was not recorded")
+	}
+	for _, name := range []string{"film.job-1.anvil-part", "film.mkv.anvil.bak"} {
+		w.handleEvent(context.Background(), 1, unix.IN_MODIFY, name, batch)
+		if got := w.completion.currentGeneration(); got != pending.generation {
+			t.Fatalf("%s bumped completion generation %d -> %d", name, pending.generation, got)
+		}
+	}
+	if !w.completion.completeDirectory("/library/package", pending.at, pending.generation) {
+		t.Fatal("anvil artifact write fenced the directory completion")
+	}
+	// A real write in the tree still invalidates it.
+	w.handleEvent(context.Background(), 1, unix.IN_MODIFY, "film.mkv", batch)
+	if got := w.completion.currentGeneration(); got == pending.generation {
+		t.Fatal("a media write did not bump completion generation")
+	}
+}
+
+func TestInotifyOverflowClearsIgnoredPendingCounts(t *testing.T) {
+	library := filesystemLibrary{name: "download", root: "/library"}
+	w := &inotifyFilesystemWatcher{
+		completion: &CompletionTracker{}, libraries: map[domain.LibraryName]filesystemLibrary{"download": library},
+		ignoredPending:    map[int]int{7: 2},
+		pendingTriggers:   make(map[domain.LibraryName]ScanTrigger),
+		reconcileRequests: make(chan struct{}, 1),
+		triggerReady:      make(chan struct{}, 1),
+	}
+	batch := make(filesystemTriggerBatch)
+	w.handleOverflow(batch)
+	if len(w.ignoredPending) != 0 {
+		t.Fatalf("overflow kept stale ignored counts: %v", w.ignoredPending)
+	}
+	if trigger, ok := batch["download"]; !ok || trigger.Completed || len(triggerPaths(trigger)) != 0 {
+		t.Fatalf("overflow trigger = %+v, want a full scan", trigger)
+	}
+}
+
+// Files can be created and closed inside a new directory before its watches
+// exist. Installing them has to trigger a scan, or the close waits for the
+// next full scan interval.
+func TestRepairDirectoriesTriggersScanForNewDirectory(t *testing.T) {
+	root := t.TempDir()
+	fd, err := unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := unix.Close(fd); err != nil {
+			t.Error(err)
+		}
+	}()
+	w := &inotifyFilesystemWatcher{
+		fd: fd, completion: &CompletionTracker{},
+		libraries:         map[domain.LibraryName]filesystemLibrary{"download": {name: "download", root: root, config: config.LibraryConfig{PackageMode: "auto"}}},
+		wdToWatch:         make(map[int]*filesystemWatch),
+		dirToWD:           make(map[string]int),
+		ignoredPending:    make(map[int]int),
+		reconcileRequests: make(chan struct{}, 1),
+		triggerReady:      make(chan struct{}, 1),
+		pendingTriggers:   make(map[domain.LibraryName]ScanTrigger),
+	}
+	ctx := context.Background()
+	if _, err := w.addRecursive(ctx, root); err != nil {
+		t.Fatal(err)
+	}
+	added := filepath.Join(root, "new")
+	if err := os.Mkdir(added, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(added, "film.mkv"), []byte("video"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.repairDirectories(ctx, map[string]struct{}{added: {}}, nil)
+	if _, ok := w.dirToWD[added]; !ok {
+		t.Fatalf("new directory was not watched: %v", w.dirToWD)
+	}
+	trigger, ok := w.pendingTriggers["download"]
+	if !ok {
+		t.Fatal("repairing a new directory did not trigger a scan")
+	}
+	if trigger.Path != added || trigger.Completed {
+		t.Fatalf("repair trigger = %+v, want a filesystem scan of %q", trigger, added)
+	}
+}

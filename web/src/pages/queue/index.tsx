@@ -8,7 +8,7 @@ import { JobBulkBar } from "../../features/jobs/JobBulkBar";
 import { JobSheet } from "../../features/jobs/JobSheet";
 import { STATES_OF_STATUS, stepLabel } from "../../features/jobs/labels";
 import { JobBadge, StepProgress } from "../../features/jobs/parts";
-import { Pager } from "../../features/layout/Pager";
+import { Pager, PageSync } from "../../features/layout/Pager";
 import { loadPage } from "../../features/layout/paging";
 import { createSelection } from "../../features/layout/selection";
 import { useAppNavigate } from "../../lib/base";
@@ -225,27 +225,28 @@ function JobsTable(props: { activeId?: number; onOpen: (id: number) => void }) {
 
   return (
     <div class="av-tablearea av-table-queue">
-      <Show
-        when={selection.count() > 0}
-        fallback={
-          <div class="av-toolbar">
-            <div class="av-toolbar-search">
-              <Input size="sm" icon="search" placeholder="Filter by name or path" aria-label="Filter jobs by name or path" value={search.text()} onInput={(event) => refine(() => search.set(event.currentTarget.value))} />
-            </div>
-            <div class="av-toolbar-select">
-              <Select size="sm" aria-label="Library" value={library()} options={[{ value: "", label: "All libraries" }, ...libraries().map((entry) => entry.name)]} onChange={(event) => refine(() => setLibrary(event.currentTarget.value))} />
-            </div>
-            <Segmented size="sm" label="Status" value={filter()} options={FILTERS} onChange={(value) => refine(() => setFilter(value as Filter))} />
-          </div>
-        }
-      >
-        <Loading>
-          <JobBulkBar count={selection.count()} noun="job" jobs={selection.rows()} onClear={selection.clear} />
-        </Loading>
-      </Show>
       <Errored fallback={(error, reset) => <ErrorState title="The jobs could not be loaded" error={error()} onRetry={reset} />}>
+        <Show
+          when={selection.count() > 0}
+          fallback={
+            <div class="av-toolbar">
+              <div class="av-toolbar-search">
+                <Input size="sm" icon="search" placeholder="Filter by name or path" aria-label="Filter jobs by name or path" value={search.text()} onInput={(event) => refine(() => search.set(event.currentTarget.value))} />
+              </div>
+              <div class="av-toolbar-select">
+                <Select size="sm" aria-label="Library" value={library()} options={[{ value: "", label: "All libraries" }, ...libraries().map((entry) => entry.name)]} onChange={(event) => refine(() => setLibrary(event.currentTarget.value))} />
+              </div>
+              <Segmented size="sm" label="Status" value={filter()} options={FILTERS} onChange={(value) => refine(() => setFilter(value as Filter))} />
+            </div>
+          }
+        >
+          <Loading>
+            <JobBulkBar count={selection.count()} noun="job" jobs={selection.rows()} onClear={selection.clear} />
+          </Loading>
+        </Show>
         <Loading fallback={<LoadingRows label="Loading jobs" />}>
           <div class="av-tablearea" aria-busy={isPending(() => list()) ? "true" : undefined}>
+            <PageSync requested={list().requested} page={list().page} onPage={setPage} />
             <DataTable
               label="Jobs"
               columns={columns}

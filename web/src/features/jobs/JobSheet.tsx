@@ -1,7 +1,8 @@
-import { createSignal, Errored, For, Loading, Show } from "solid-js";
+import { useLocation } from "@solidjs/router";
+import { createEffect, createSignal, Errored, For, Loading, Show } from "solid-js";
 
 import { api, createQuery, keys, POLL_LIST, type FileFacts, type HDRKind, type JobDetail, type StreamFacts } from "../../api";
-import { appHref } from "../../lib/base";
+import { appHref, appPath, useAppNavigate } from "../../lib/base";
 import { formatBitrate, formatBytes, formatCount, formatDateTime, formatDuration, formatRelative, formatSizeChange, joinDot } from "../../lib/format";
 import { useAppData } from "../../shell/data";
 import { Button, confirm, ErrorState, LoadingState, SheetSection, SideSheet } from "../../ui";
@@ -30,9 +31,20 @@ const fileName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
  * every attempt with its events. The Queue page and the Library page share it.
  */
 export function JobSheet(props: JobSheetProps) {
+  const navigate = useAppNavigate();
+  const location = useLocation();
+  const [activeId, setActiveId] = createSignal(props.jobId);
+  // A sheet opened from the route follows it; the sheet itself can also move
+  // to the job a requeue replaced the old one with.
+  createEffect(
+    () => props.jobId,
+    (id) => {
+      setActiveId(id);
+    },
+  );
   const detail = createQuery(
-    () => keys.job(props.jobId),
-    () => api.jobs.get(props.jobId),
+    () => keys.job(activeId()),
+    () => api.jobs.get(activeId()),
     { poll: POLL_LIST },
   );
   // Asked for with the job, not after it: the map of the flow needs the node
@@ -41,31 +53,46 @@ export function JobSheet(props: JobSheetProps) {
     () => keys.nodeTypes,
     async (): Promise<NodeCatalog> => new Map((await api.nodeTypes()).node_types.map((type) => [type.id, type])),
   );
-  const placeholder = () => props.title ?? `Job ${props.jobId}`;
+  const placeholder = () => props.title ?? `Job ${activeId()}`;
+  /** A forced requeue deletes the skipped job and makes another: follow it, or leave a job that is gone. */
+  const forced = async (library: string, path: string) => {
+    try {
+      const answer = await api.jobs.list({ library, q: path, limit: 10 });
+      const next = answer.jobs.find((candidate) => candidate.path === path);
+      if (!next) {
+        props.onClose();
+        return;
+      }
+      setActiveId(next.id);
+      if (appPath(location.pathname).startsWith("/queue/")) navigate(`/queue/${next.id}`, { replace: true });
+    } catch {
+      props.onClose();
+    }
+  };
   return (
     <Errored
       fallback={(error, reset) => (
-        <SideSheet title={placeholder()} icon="file-video" onClose={props.onClose}>
+        <SideSheet title={placeholder()} icon="file-video" size="wide" onClose={props.onClose}>
           <ErrorState title="This job could not be loaded" error={error()} onRetry={reset} />
         </SideSheet>
       )}
     >
       {/* `on`: opening another job shows the loading sheet at once instead of the previous job under a new name. */}
       <Loading
-        on={props.jobId}
+        on={activeId()}
         fallback={
-          <SideSheet title={placeholder()} icon="file-video" onClose={props.onClose}>
+          <SideSheet title={placeholder()} icon="file-video" size="wide" onClose={props.onClose}>
             <LoadingState label="Loading job" />
           </SideSheet>
         }
       >
-        <LoadedSheet detail={detail()} catalog={catalog()} onClose={props.onClose} />
+        <LoadedSheet detail={detail()} catalog={catalog()} onClose={props.onClose} onForced={forced} />
       </Loading>
     </Errored>
   );
 }
 
-function LoadedSheet(props: { detail: JobDetail; catalog: NodeCatalog; onClose: () => void }) {
+function LoadedSheet(props: { detail: JobDetail; catalog: NodeCatalog; onClose: () => void; onForced: (library: string, path: string) => Promise<void> }) {
   const { status } = useAppData();
   const [busy, setBusy] = createSignal<"cancel" | "retry" | "requeue" | null>(null);
   const job = () => props.detail.job;
@@ -91,8 +118,11 @@ function LoadedSheet(props: { detail: JobDetail; catalog: NodeCatalog; onClose: 
 
   const force = async () => {
     setBusy("requeue");
-    await requeueFiles(job().library, [job().path]);
+    const library = job().library;
+    const path = job().path;
+    const result = await requeueFiles(library, [path]);
     setBusy(null);
+    if (result?.changed) await props.onForced(library, path);
   };
 
   return (
@@ -100,6 +130,7 @@ function LoadedSheet(props: { detail: JobDetail; catalog: NodeCatalog; onClose: 
       title={fileName(job().path)}
       subtitle={`Job ${job().id}`}
       icon="file-video"
+      size="wide"
       onClose={props.onClose}
       footer={
         canCancel() || canRetry() || canForce() ? (

@@ -147,6 +147,10 @@ func unsafeRelativePath(path string) bool {
 	return filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator))
 }
 
+// chmodDir changes a directory's mode. Tests replace it to stand in for a
+// directory another user owns.
+var chmodDir = os.Chmod
+
 func prepareHandoffDestination(root string, dir string) error {
 	root = filepath.Clean(strings.TrimSpace(root))
 	dir = filepath.Clean(dir)
@@ -156,11 +160,25 @@ func prepareHandoffDestination(root string, dir string) error {
 	if !inside(root, dir) {
 		return fmt.Errorf("handoff destination dir %q is outside root %q", dir, root)
 	}
+	existed := make(map[string]bool)
+	for current := dir; ; current = filepath.Dir(current) {
+		if _, err := os.Lstat(current); err == nil {
+			existed[current] = true
+		}
+		if current == root {
+			break
+		}
+	}
 	if err := os.MkdirAll(dir, handoffDirMode); err != nil {
 		return fmt.Errorf("create handoff destination dir: %w", err)
 	}
 	for current := dir; ; current = filepath.Dir(current) {
-		if err := os.Chmod(current, handoffDirMode); err != nil {
+		// A directory anvil created is its own and must get the mode. One
+		// that was already there can belong to another user of a shared
+		// group, the importer's for example, whose mode only its owner may
+		// change: it was usable before, so a refusal leaves it as it is.
+		err := chmodDir(current, handoffDirMode)
+		if err != nil && (!existed[current] || !errors.Is(err, os.ErrPermission)) {
 			return fmt.Errorf("set handoff directory mode %q: %w", current, err)
 		}
 		if current == root {

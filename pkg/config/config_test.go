@@ -334,6 +334,60 @@ func TestMoveDestinationConflicts(t *testing.T) {
 	}
 }
 
+// Path comparisons must see through symlinks, even when the folder below one
+// does not exist yet, or a second library or a move destination can overlap a
+// live library or temp_dir.
+func TestPathConflictsResolveSymlinks(t *testing.T) {
+	base := t.TempDir()
+	real := filepath.Join(base, "media")
+	if err := os.MkdirAll(real, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "alias")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	tempDir := filepath.Join(base, "tmp")
+	if err := os.Mkdir(tempDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, test := range []struct {
+		name     string
+		problems []FieldProblem
+	}{
+		{"library through a symlink", LibraryPathConflicts(tempDir, map[string]LibraryConfig{"real": {Name: "real", Path: real}}, nil, LibraryConfig{Name: "alias", Path: link})},
+		{"real library against a symlinked library", LibraryPathConflicts("", map[string]LibraryConfig{"alias": {Name: "alias", Path: link}}, nil, LibraryConfig{Name: "real", Path: real})},
+		{"library around a symlinked temp_dir", LibraryPathConflicts(link, nil, nil, LibraryConfig{Name: "real", Path: real})},
+		{"library around a symlinked move destination", LibraryPathConflicts("", nil, []string{link}, LibraryConfig{Name: "real", Path: real})},
+		{"library below a symlink that does not exist yet", LibraryPathConflicts("", map[string]LibraryConfig{"real": {Name: "real", Path: real}}, nil, LibraryConfig{Name: "future", Path: filepath.Join(link, "future")})},
+	} {
+		if len(test.problems) == 0 || test.problems[0].Field != "path" {
+			t.Errorf("%s: problems = %+v, want a path conflict", test.name, test.problems)
+		}
+	}
+
+	for _, test := range []struct {
+		name        string
+		tempDir     string
+		libraries   map[string]LibraryConfig
+		destination string
+	}{
+		{"move destination through a symlink", "", map[string]LibraryConfig{"real": {Name: "real", Path: real}}, link},
+		{"library through a symlink", "", map[string]LibraryConfig{"alias": {Name: "alias", Path: link}}, real},
+		{"symlinked temp_dir", link, nil, real},
+		{"destination below a symlink that does not exist yet", "", map[string]LibraryConfig{"real": {Name: "real", Path: real}}, filepath.Join(link, "incoming", "movies")},
+	} {
+		if got := MoveDestinationConflicts(test.tempDir, test.libraries, test.destination); len(got) == 0 {
+			t.Errorf("%s: no conflict for %q", test.name, test.destination)
+		}
+	}
+
+	if got := MoveDestinationConflicts("", map[string]LibraryConfig{"real": {Name: "real", Path: real}}, filepath.Join(base, "other")); len(got) != 0 {
+		t.Errorf("disjoint destination conflicts: %q", got)
+	}
+}
+
 func TestArrProblems(t *testing.T) {
 	if problems := (ArrConfig{Type: "radarr", BaseURL: "http://localhost:7878", APIKeyFile: "/run/secrets/radarr"}).Problems(); len(problems) != 0 {
 		t.Fatalf("valid arr has problems: %+v", problems)

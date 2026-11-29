@@ -13,7 +13,14 @@ const ADD_LIBRARY = "add-library";
 
 /** The id of the nav item a pathname belongs to. */
 function currentItem(pathname: string): string | undefined {
-  const [first, second] = pathname.split("/").filter(Boolean).map(decodeURIComponent);
+  let parts: string[];
+  try {
+    parts = pathname.split("/").filter(Boolean).map(decodeURIComponent);
+  } catch {
+    // A malformed escape is not a path of this app; the router shows its not-found page.
+    return undefined;
+  }
+  const [first, second] = parts;
   switch (first) {
     case "libraries":
       return second ? `library:${second}` : undefined;

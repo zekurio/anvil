@@ -110,8 +110,8 @@ export function JobAttemptsSection(props: { jobId: number; attempts: AttemptDeta
   );
 }
 
-/** Opens the log of a step: of one run, or of the latest. */
-type OpenLog = (step: string, live: boolean, run?: number) => void;
+/** Opens the log of a step: of one run, or of the latest. `live` is read when the dialog asks whether to keep polling. */
+type OpenLog = (step: string, live: () => boolean, run?: number) => void;
 
 function Attempt(props: { attempt: AttemptDetail; startOpen: boolean; onLog: OpenLog }) {
   const [open, setOpen] = createSignal(() => props.startOpen);
@@ -166,12 +166,12 @@ function Step(props: { step: TimelineStep; onLog: OpenLog }) {
         </Show>
         <For each={records()} keyed={(event) => event.id}>{(event) => <Artifact event={event()} standalone={props.step.outcome === "note"} />}</For>
         <Show when={commands().length > 0}>
-          <Commands commands={commands()} onLog={inStep() ? (run) => props.onLog(props.step.name, false, run) : undefined} />
+          <Commands commands={commands()} onLog={inStep() ? (run) => props.onLog(props.step.name, () => false, run) : undefined} />
         </Show>
         {/* The command a running step is on has no record yet; its log is already being written. */}
         <Show when={running()}>
           <div>
-            <Button size="sm" icon="square-terminal" onClick={() => props.onLog(props.step.name, true)}>
+            <Button size="sm" icon="square-terminal" onClick={() => props.onLog(props.step.name, running)}>
               Live output
             </Button>
           </div>

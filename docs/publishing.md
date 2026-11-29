@@ -18,10 +18,11 @@ attempt finishes the journaled publish from where it stopped before it looks
 at anything else. Replace file keeps the source beside it as
 `<file>.anvil.bak` until the publish is committed.
 
-Validation is observational. It records findings such as duration drift or
-changed color tags on the job and does not fail it. A missing output file is
-the one hard failure. The CRF search is what decides whether an encode is
-good enough.
+Validation is observational for quality findings: it records things such as
+duration drift or changed color tags on the job without failing it. A missing,
+empty, or unreadable output file is still a hard failure so a broken artifact
+never gets published. The CRF search is what decides whether an encode is good
+enough.
 
 `temp_dir` only holds scratch that never gets published, which means search
 samples and process logs.

@@ -52,3 +52,22 @@ func TestReadStepLogChoosesAmongTheFilesOfTheStep(t *testing.T) {
 		t.Fatalf("traversal = %+v, %v", got, err)
 	}
 }
+
+// An attempt that logged other steps but not this one has no run of it: the
+// latest is an empty answer, and a numbered run does not exist.
+func TestReadStepLogOfAStepWithoutRuns(t *testing.T) {
+	dir := ProcessLogDir(t.TempDir(), "calm-teal-otter", 1)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	_, stderr := ProcessLogPaths(dir, ProcessLogBase("encode", "ffmpeg", 1))
+	if err := os.WriteFile(stderr, []byte("frame=1\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ReadStepLog(dir, "crf-search", "ffmpeg", 0, 64); err != nil || got.Runs != 0 || got.Run != 0 {
+		t.Fatalf("latest of no runs = %+v, %v; want runs 0, run 0", got, err)
+	}
+	if got, err := ReadStepLog(dir, "crf-search", "ffmpeg", 2, 64); !errors.Is(err, ErrNoProcessLog) {
+		t.Fatalf("run 2 of no runs = %+v, %v; want ErrNoProcessLog", got, err)
+	}
+}

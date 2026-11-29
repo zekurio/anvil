@@ -108,7 +108,8 @@ func LibraryPathConflicts(tempDir string, others map[string]LibraryConfig, moveD
 		found = append(found, FieldProblem{Field: field, Message: fmt.Sprintf(format, args...)})
 	}
 	root := filepath.Clean(candidate.Path)
-	if tempDir = absoluteTempDir(tempDir); tempDir != "" && pathsOverlap(root, tempDir) {
+	resolvedRoot := resolvePath(root)
+	if tempDir = absoluteTempDir(tempDir); tempDir != "" && pathsOverlap(resolvedRoot, resolvePath(tempDir)) {
 		add("path", "%s overlaps %s, where anvil keeps its working files (daemon.temp_dir). A library folder must be outside it.", root, tempDir)
 	}
 	for _, name := range sortedKeys(others) {
@@ -117,12 +118,12 @@ func LibraryPathConflicts(tempDir string, others map[string]LibraryConfig, moveD
 			continue
 		}
 		otherRoot := filepath.Clean(other.Path)
-		if pathsOverlap(root, otherRoot) {
+		if pathsOverlap(resolvedRoot, resolvePath(otherRoot)) {
 			add("path", "%s overlaps the library %q at %s. Library folders must not contain each other.", root, name, otherRoot)
 		}
 	}
 	for _, destination := range moveDestinations {
-		if destination = filepath.Clean(destination); pathsOverlap(root, destination) {
+		if destination = filepath.Clean(destination); pathsOverlap(resolvedRoot, resolvePath(destination)) {
 			add("path", "%s overlaps %s, a folder a flow moves results to. A library folder must be outside every move destination.", root, destination)
 		}
 	}
@@ -137,11 +138,12 @@ func LibraryPathConflicts(tempDir string, others map[string]LibraryConfig, moveD
 func MoveDestinationConflicts(tempDir string, libraries map[string]LibraryConfig, destination string) []string {
 	var found []string
 	destination = filepath.Clean(destination)
-	if tempDir = absoluteTempDir(tempDir); tempDir != "" && pathsOverlap(destination, tempDir) {
+	resolvedDestination := resolvePath(destination)
+	if tempDir = absoluteTempDir(tempDir); tempDir != "" && pathsOverlap(resolvedDestination, resolvePath(tempDir)) {
 		found = append(found, fmt.Sprintf("%s overlaps %s, where anvil keeps its working files (daemon.temp_dir). A move destination must be outside it.", destination, tempDir))
 	}
 	for _, name := range sortedKeys(libraries) {
-		if root := filepath.Clean(libraries[name].Path); pathsOverlap(destination, root) {
+		if root := filepath.Clean(libraries[name].Path); pathsOverlap(resolvedDestination, resolvePath(root)) {
 			found = append(found, fmt.Sprintf("%s overlaps the library %q at %s. A move destination must be outside every library folder.", destination, name, root))
 		}
 	}
@@ -161,9 +163,37 @@ func absoluteTempDir(tempDir string) string {
 	return filepath.Clean(tempDir)
 }
 
+// resolvePath follows the symlinks in path. A path that does not exist yet is
+// resolved through its deepest existing ancestor, with the missing segments
+// joined onto that: a library or move destination may be created later, and a
+// symlink above it still decides what it will overlap. A path no ancestor can
+// resolve comes back cleaned and unresolved.
+func resolvePath(path string) string {
+	cleaned := filepath.Clean(path)
+	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil {
+		return filepath.Clean(resolved)
+	}
+	missing := make([]string, 0, 2)
+	for current := cleaned; ; current = filepath.Dir(current) {
+		parent := filepath.Dir(current)
+		if parent == current {
+			return cleaned
+		}
+		missing = append(missing, filepath.Base(current))
+		resolved, err := filepath.EvalSymlinks(parent)
+		if err != nil {
+			continue
+		}
+		for i := len(missing) - 1; i >= 0; i-- {
+			resolved = filepath.Join(resolved, missing[i])
+		}
+		return filepath.Clean(resolved)
+	}
+}
+
 // pathsOverlap reports whether two cleaned absolute paths are the same or
-// one contains the other. The comparison is lexical, like every other path
-// comparison between libraries.
+// one contains the other. It compares the paths it is given lexically, so
+// callers resolve symlinks first (see resolvePath).
 func pathsOverlap(left, right string) bool {
 	return pathWithin(left, right) || pathWithin(right, left)
 }

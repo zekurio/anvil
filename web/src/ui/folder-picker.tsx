@@ -53,10 +53,13 @@ function Browser(props: FolderPickerProps) {
     () => api.fs(path(), props.files),
   );
   const chosen = () => (props.files ? file() : listing().path);
+  // Without a parent the listing is a media root. The root list is one step above it.
+  const aboveRoot = () => listing().parent === "" && listing().path !== "" && listing().path !== "/";
+  const up = () => go(listing().parent !== "" ? listing().parent : "");
 
   return (
     <div class="av-picker">
-      <Errored fallback={(err) => <ErrorState title="This folder could not be listed" error={err()} onRetry={() => go("")} />}>
+      <Errored fallback={(err, reset) => <ErrorState title="This folder could not be listed" error={err()} onRetry={reset} />}>
         <Loading fallback={<LoadingState label="Listing folder" />}>
           <form
             class="av-picker-bar"
@@ -65,7 +68,7 @@ function Browser(props: FolderPickerProps) {
               go(typed() ?? listing().path);
             }}
           >
-            <Button icon="corner-left-up" label="Up one folder" disabled={listing().parent === ""} onClick={() => go(listing().parent)} />
+            <Button icon="corner-left-up" label={aboveRoot() ? "Back to the roots" : "Up one folder"} disabled={listing().parent === "" && !aboveRoot()} onClick={up} />
             <Input mono aria-label="Path" value={typed() ?? listing().path} onInput={(event) => setTyped(event.currentTarget.value)} />
             <Button type="submit">Go</Button>
           </form>
@@ -83,6 +86,9 @@ function Browser(props: FolderPickerProps) {
                   >
                     <Icon name={entry().dir ? "folder" : "file-video"} size={16} />
                     <span class="av-picker-name">{entry().name}</span>
+                    <Show when={listing().path === ""}>
+                      <span class="av-picker-path">{entry().path}</span>
+                    </Show>
                     <Show when={!entry().dir}>
                       <span class="av-picker-size">{formatBytes(entry().size_bytes ?? 0)}</span>
                     </Show>

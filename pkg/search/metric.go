@@ -85,14 +85,16 @@ func metricArgs(plan domain.EncodePlan, reference, encoded, logName string) []st
 // vmafAnalysis mirrors ab-av1's default --vmaf-scale auto and model choice so
 // a VMAF target keeps the same meaning across resolutions. The default model
 // upscales sub-1080p sources to 1080p; sources above 2560x1440 switch to the 4k
-// model and sub-4k sources are upscaled to 3840x2160. Scoring at native
-// resolution with the default model would move every non-1080p target.
+// model and sub-4k sources are upscaled to 3840x2160. Either side counts: a
+// cropped ultrawide 4K frame (3840x1600 down to 3840x1392) is still 4K.
+// Scoring at native resolution with the default model would move every
+// non-1080p target.
 func vmafAnalysis(plan domain.EncodePlan) (scale, model string) {
 	width, height := distortedSize(plan)
 	if width <= 0 || height <= 0 {
 		return "", ""
 	}
-	if width > 2560 && height > 1440 {
+	if width > 2560 || height > 1440 {
 		model = "vmaf_4k_v0.6.1"
 		if width < 3456 && height < 1944 {
 			scale = "scale=" + minimallyScale(width, height, 3840, 2160) + ":flags=bicubic"
@@ -118,13 +120,15 @@ func distortedSize(plan domain.EncodePlan) (int, int) {
 
 // minimallyScale returns the single ffmpeg scale dimension that meets at least
 // one target bound, preserving aspect ratio like ab-av1's minimally_scale.
+// The derived side is rounded to an even size (-2): libvmaf reads 4:2:0,
+// which has no odd frame sizes.
 func minimallyScale(width, height, targetWidth, targetHeight int) string {
 	widthFactor := float64(width) / float64(targetWidth)
 	heightFactor := float64(height) / float64(targetHeight)
 	if heightFactor > widthFactor {
-		return "-1:" + strconv.Itoa(targetHeight)
+		return "-2:" + strconv.Itoa(targetHeight)
 	}
-	return strconv.Itoa(targetWidth) + ":-1"
+	return strconv.Itoa(targetWidth) + ":-2"
 }
 
 func measureQuality(ctx context.Context, runner process.Runner, plan domain.EncodePlan, ref sample, encoded, dir string, binary string) (float64, error) {

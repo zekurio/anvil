@@ -93,3 +93,60 @@ func TestFlowBranchesOnTheLibraryAndPath(t *testing.T) {
 		}
 	}
 }
+
+func TestDisableUnsafeStreamCleanupNeverDisablesTheWholeJob(t *testing.T) {
+	orig := []string{"orig"}
+	tests := []struct {
+		name    string
+		profile domain.Profile
+		known   string
+		want    bool
+	}{
+		{name: "audio orig", profile: domain.Profile{Audio: domain.AudioProfile{LanguagesToKeep: orig}}, want: true},
+		{name: "subtitle orig", profile: domain.Profile{Subtitles: domain.SubtitleProfile{LanguagesToKeep: orig}}, want: true},
+		{name: "subtitle orig removed", profile: domain.Profile{Subtitles: domain.SubtitleProfile{LanguagesToKeep: orig, RemoveAll: true}}},
+		{name: "unknown as original", profile: domain.Profile{Audio: domain.AudioProfile{LanguagesToKeep: []string{"eng"}, UnknownAsOriginal: true}}, want: true},
+		{name: "explicit only", profile: domain.Profile{Audio: domain.AudioProfile{LanguagesToKeep: []string{"eng"}}}},
+		{name: "known", profile: domain.Profile{Audio: domain.AudioProfile{LanguagesToKeep: orig}}, known: "jpn"},
+		{name: "und is unknown", profile: domain.Profile{Audio: domain.AudioProfile{LanguagesToKeep: orig}}, known: "und", want: true},
+	}
+	for _, test := range tests {
+		metadata := domain.JobMetadata{OriginalLanguage: test.known}
+		DisableUnsafeStreamCleanup(test.profile, &metadata)
+		if metadata.StreamCleanupDisabled {
+			t.Errorf("%s: cleanup disabled for the whole job", test.name)
+		}
+		if got := metadata.StreamCleanupDisabledReason != ""; got != test.want {
+			t.Errorf("%s: reason = %q, want one: %v", test.name, metadata.StreamCleanupDisabledReason, test.want)
+		}
+	}
+}
+
+// A Dolby Vision profile 5 source is copied whatever the flow says, so it is
+// never sent through crop detection.
+func TestCopiedDolbyVisionSkipsCropDetection(t *testing.T) {
+	graph, err := json.Marshal(flow.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name string
+		dv   *domain.DolbyVision
+		want bool
+	}{
+		{name: "profile 5", dv: &domain.DolbyVision{Profile: 5}, want: true},
+		{name: "profile 8.1", dv: &domain.DolbyVision{Profile: 8, BLCompatibilityID: 1}},
+		{name: "no dolby vision"},
+	} {
+		job := pipeline.JobContext{
+			Flow:  domain.FlowSnapshot{Graph: graph},
+			Probe: &domain.ProbeResult{Streams: []domain.MediaStream{{Type: "video", Codec: "hevc", Width: 3840, Height: 2160, DolbyVision: test.dv}}},
+		}
+		if err := (Block{}).Run(t.Context(), &job); err != nil {
+			t.Fatalf("%s: %v", test.name, err)
+		}
+		if job.Profile.Crop.Disabled != test.want {
+			t.Errorf("%s: crop disabled = %v, want %v", test.name, job.Profile.Crop.Disabled, test.want)
+		}
+	}
+}

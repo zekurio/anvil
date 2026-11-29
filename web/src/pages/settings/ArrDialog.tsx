@@ -14,7 +14,7 @@ interface Draft {
   remove_key: boolean;
 }
 
-const NAME = /^[a-z0-9_-]{1,64}$/;
+const NAME = /^[A-Za-z0-9_.-]{1,64}$/;
 
 /** Scheme, host and port of a URL, the way the daemon compares them; the text itself when it is not a URL. */
 function origin(url: string): string {
@@ -49,7 +49,7 @@ export function ArrDialog(props: { arr?: Arr; onClose: () => void }) {
 
   const validate = (): boolean => {
     const next: Record<string, string | undefined> = {
-      name: editing || NAME.test(draft.name) ? undefined : 'Must be 1 to 64 characters of a-z, 0-9, "-" and "_".',
+      name: editing || NAME.test(draft.name) ? undefined : 'Must be 1 to 64 characters of letters, digits, ".", "-" and "_".',
       base_url: /^https?:\/\/\S+$/.test(draft.base_url.trim()) ? undefined : "Must be a URL starting with http:// or https://.",
     };
     setErrors(() => next);
@@ -96,7 +96,7 @@ export function ArrDialog(props: { arr?: Arr; onClose: () => void }) {
     >
       <form id="arr-form" class="av-stack" novalidate onSubmit={submit}>
         <Show when={general()}>{(message) => <Banner tone="danger">{message()}</Banner>}</Show>
-        <Field label="Name" htmlFor="arr-name" hint={editing ? undefined : "a-z, 0-9, - and _. Cannot be changed later."} error={errors.name}>
+        <Field label="Name" htmlFor="arr-name" hint={editing ? undefined : 'Letters, digits, ".", "-" and "_". Cannot be changed later.'} error={errors.name}>
           <Show when={!editing} fallback={<p class="av-readonly">{draft.name}</p>}>
             <Input id="arr-name" mono autocomplete="off" spellcheck={false} placeholder="radarr" invalid={!!errors.name} value={draft.name} onInput={(event) => edit("name", (d) => void (d.name = event.currentTarget.value))} />
           </Show>
@@ -125,7 +125,7 @@ export function ArrDialog(props: { arr?: Arr; onClose: () => void }) {
         >
           <Input id="arr-key" mono type="password" autocomplete="new-password" spellcheck={false} disabled={draft.remove_key} invalid={!!errors.api_key} value={draft.api_key} onInput={(event) => edit("api_key", (d) => void (d.api_key = event.currentTarget.value))} />
         </Field>
-        <Show when={editing?.api_key_set}>
+        <Show when={editing?.api_key_set && editing?.api_key_file !== ""}>
           <label class="av-check-row">
             <Checkbox
               checked={draft.remove_key}

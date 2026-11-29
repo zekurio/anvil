@@ -92,7 +92,7 @@ func TestQSVSamplesUseSoftwareFrames(t *testing.T) {
 					t.Fatalf("sample lost QSV encoding: %q", args)
 				}
 				final := Args(plan)
-				decoder := slices.Index(final, "-c:v")
+				decoder := slices.Index(final, "-c:V")
 				if decoder < 0 || final[decoder+1] != codec+"_qsv" || !slices.Contains(final, "-hwaccel") {
 					t.Fatalf("final encode lost QSV decoding: %q", final)
 				}
@@ -243,6 +243,43 @@ func TestEncoderOptionsBelongToOneEncoder(t *testing.T) {
 	} {
 		if err := ValidateEncoderArgs(test.encoder, test.args); err == nil || !strings.Contains(err.Error(), test.encoder) {
 			t.Errorf("ValidateEncoderArgs(%s, %q) = %v", test.encoder, test.args, err)
+		}
+	}
+}
+
+func TestQSVDecodesOnlyWhatTheHardwareReads(t *testing.T) {
+	for _, test := range []struct {
+		codec, format string
+		qsv           bool
+	}{
+		{"h264", "yuv420p", true},
+		{"h264", "yuv420p10le", false},
+		{"h264", "yuv422p", false},
+		{"hevc", "yuv420p10le", true},
+		{"hevc", "yuv422p10le", false},
+		{"hevc", "yuv444p", false},
+		{"vp9", "gbrp", false},
+		{"av1", "", true},
+	} {
+		plan := domain.EncodePlan{
+			InputPath: "in.mkv", OutputPath: "out.mkv",
+			VideoCodec: "hevc_qsv", InputVideoCodec: test.codec, InputPixelFormat: test.format, Accelerator: "qsv",
+			InputWidth: 1920, InputHeight: 1080, BitDepth: 10, CRF: 28, Threads: 2,
+			VideoSelectionApplied: true, VideoStreamIndex: 1,
+		}
+		args := Args(plan)
+		if got := slices.Contains(args, "-hwaccel"); got != test.qsv {
+			t.Errorf("%s %s: QSV decode = %v, want %v: %q", test.codec, test.format, got, test.qsv, args)
+		}
+		if test.qsv {
+			// Scoped to the primary stream, so cover art at 0:0 keeps its decoder.
+			if !containsPair(args, "-c:1", test.codec+"_qsv") || slices.Contains(args[:slices.Index(args, "-i")], "-c:v") {
+				t.Errorf("%s %s: decoder not scoped to the primary stream: %q", test.codec, test.format, args)
+			}
+			continue
+		}
+		if filter := args[slices.Index(args, "-vf")+1]; !strings.HasSuffix(filter, "format=p010le") {
+			t.Errorf("%s %s: software decode filter = %q", test.codec, test.format, filter)
 		}
 	}
 }

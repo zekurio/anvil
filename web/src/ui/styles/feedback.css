@@ -35,6 +35,7 @@
 .av-picker-item[aria-pressed="true"] { background: var(--accent-soft); }
 .av-picker-item .av-icon { color: var(--text-muted); }
 .av-picker-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.av-picker-path { max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font: var(--text-small); }
 .av-picker-size { color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .av-picker-empty { padding: var(--space-4); font: var(--text-small); color: var(--text-muted); }
 .av-picker-foot { display: flex; align-items: center; gap: var(--space-2); }

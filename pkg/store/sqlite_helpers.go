@@ -10,11 +10,19 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zekurio/anvil/pkg/config"
 	"github.com/zekurio/anvil/pkg/domain"
 )
 
+// storedTimeLayout writes every fraction with nine digits. Times are compared
+// and ordered as text in SQL (lease_deadline < ?, ORDER BY created_at), which
+// is only chronological when every value has the same width: RFC3339Nano
+// drops trailing zeros, and "…05Z" sorts after "…05.5Z". The layout is still
+// valid RFC 3339, so decoding is unchanged.
+const storedTimeLayout = "2006-01-02T15:04:05.000000000Z"
+
 func encodeTime(t time.Time) string {
-	return t.UTC().Format(time.RFC3339Nano)
+	return t.UTC().Format(storedTimeLayout)
 }
 
 func encodeTimePtr(t time.Time) any {
@@ -99,11 +107,23 @@ func closeRows(rows *sql.Rows, err *error, operation string) {
 	}
 }
 
-func ensureParentDir(path string) error {
-	if path == ":memory:" || strings.HasPrefix(path, "file:") {
-		return nil
+// storeFile is the file a store path names, or ok false for an in-memory
+// store, which has no file. A file: URI names its file through
+// config.StoreFile, so its directory and modes are kept like a plain path's.
+func storeFile(path string) (string, bool, error) {
+	file, ok, err := config.StoreFile(path)
+	if err != nil {
+		return "", false, fmt.Errorf("resolve store file: %w", err)
 	}
-	dir := filepath.Dir(path)
+	return file, ok, nil
+}
+
+func ensureParentDir(path string) error {
+	file, ok, err := storeFile(path)
+	if err != nil || !ok {
+		return err
+	}
+	dir := filepath.Dir(file)
 	if dir == "." || dir == "" {
 		return nil
 	}
@@ -114,10 +134,11 @@ func ensureParentDir(path string) error {
 }
 
 func secureStoreFiles(path string) error {
-	if path == ":memory:" || strings.HasPrefix(path, "file:") {
-		return nil
+	file, ok, err := storeFile(path)
+	if err != nil || !ok {
+		return err
 	}
-	for _, candidate := range []string{path, path + "-wal", path + "-shm"} {
+	for _, candidate := range []string{file, file + "-wal", file + "-shm"} {
 		if err := os.Chmod(candidate, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("set store file permissions on %q: %w", candidate, err)
 		}
@@ -132,6 +153,11 @@ func readOnlyDSN(path string) string {
 			return path
 		}
 		query := parsed.Query()
+		// An in-memory database stays one: mode=ro would make SQLite look
+		// for a file of that name instead.
+		if strings.EqualFold(query.Get("mode"), "memory") {
+			return path
+		}
 		query.Set("mode", "ro")
 		parsed.RawQuery = query.Encode()
 		return parsed.String()

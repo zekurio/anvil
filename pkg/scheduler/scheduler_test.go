@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -208,4 +209,92 @@ func TestRunningJobsListsACanceledJobUntilItsWorkerReturns(t *testing.T) {
 	if jobs := s.RunningJobs("media"); len(jobs) != 0 {
 		t.Fatalf("RunningJobs after the worker returned = %v", jobs)
 	}
+}
+
+// flakyStore fails its first lease, the way a busy store does during a
+// backup, and then serves its queue.
+type flakyStore struct {
+	queueStore
+	failures int
+}
+
+func (s *flakyStore) LeaseNextJobForLibraries(ctx context.Context, worker string, deadline, now time.Time, allowed []domain.LibraryName) (*domain.Job, error) {
+	s.mu.Lock()
+	if s.failures > 0 {
+		s.failures--
+		s.mu.Unlock()
+		return nil, errors.New("database is locked (SQLITE_BUSY)")
+	}
+	s.mu.Unlock()
+	return s.queueStore.LeaseNextJobForLibraries(ctx, worker, deadline, now, allowed)
+}
+
+func TestRunSurvivesAFailedPass(t *testing.T) {
+	cfg := config.Default()
+	cfg.Daemon.WorkerCount = 1
+	cfg.Libraries = map[string]config.LibraryConfig{"media": {Name: "media"}}
+	state := &flakyStore{queueStore: queueStore{wake: make(chan struct{}, 1)}, failures: 1}
+	state.jobs = []domain.Job{{ID: 1, LibraryName: "media"}}
+	worker := heldWorker{started: make(chan Assignment, 1), finish: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &Scheduler{Store: state, Worker: worker, ConfigProvider: func() config.Config { return cfg }, Interval: 10 * time.Millisecond}
+	done := make(chan error, 1)
+	go func() { done <- s.Run(ctx) }()
+	if got := receiveAssignment(t, worker.started); got.Job.ID != 1 {
+		t.Fatalf("dispatched job = %d, want 1", got.Job.ID)
+	}
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run = %v, want context.Canceled", err)
+	}
+	s.Wait()
+}
+
+func TestCancelWorkerStopsOnlyThatWorker(t *testing.T) {
+	cfg := config.Default()
+	cfg.Daemon.WorkerCount = 2
+	cfg.Daemon.TotalThreads = 4
+	cfg.Libraries = map[string]config.LibraryConfig{"media": {Name: "media"}}
+	state := &queueStore{wake: make(chan struct{}, 1)}
+	// The same job twice: a stuck worker whose lease was recovered, and the
+	// worker that leased the job again since.
+	state.jobs = []domain.Job{{ID: 7, LibraryName: "media"}, {ID: 7, LibraryName: "media"}}
+	causes := make(chan error, 2)
+	worker := causeWorker{started: make(chan Assignment, 2), causes: causes}
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &Scheduler{Store: state, Worker: worker, ConfigProvider: func() config.Config { return cfg }, Interval: time.Hour}
+	if _, err := s.ScheduleAvailable(ctx); err != nil {
+		t.Fatal(err)
+	}
+	first := receiveAssignment(t, worker.started)
+	second := receiveAssignment(t, worker.started)
+	if !s.CancelWorker(first.WorkerID, ErrLeaseRecovered) {
+		t.Fatal("CancelWorker found no worker")
+	}
+	if cause := <-causes; !errors.Is(cause, ErrLeaseRecovered) {
+		t.Fatalf("cause = %v, want ErrLeaseRecovered", cause)
+	}
+	select {
+	case cause := <-causes:
+		t.Fatalf("the other worker of the job stopped too: %v", cause)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if s.CancelWorker("unknown", ErrLeaseRecovered) {
+		t.Fatal("CancelWorker signaled an unknown worker")
+	}
+	s.CancelWorker(second.WorkerID, context.Canceled)
+	cancel()
+	s.Wait()
+}
+
+type causeWorker struct {
+	started chan Assignment
+	causes  chan error
+}
+
+func (w causeWorker) Run(ctx context.Context, a Assignment) error {
+	w.started <- a
+	<-ctx.Done()
+	w.causes <- context.Cause(ctx)
+	return nil
 }

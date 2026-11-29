@@ -192,11 +192,27 @@ func cleanupDisabled(profile domain.SubtitleProfile, metadata domain.JobMetadata
 			reason = "stream cleanup disabled for job"
 		}
 		return reason, true
-	case requiresOriginalLanguage(profile) && selection.OriginalLanguage == "":
+	case selection.OriginalLanguage == "" && NeedsOriginalLanguage(profile):
+		// Only this stream kind's own rules decide: an "orig" among the other
+		// kind's languages, or a blank language without such a rule, leaves
+		// these rules in force.
+		if reason := strings.TrimSpace(metadata.StreamCleanupDisabledReason); reason != "" {
+			return reason, true
+		}
 		return "original language is unavailable", true
 	default:
 		return "", false
 	}
+}
+
+// NeedsOriginalLanguage reports whether the profile's language rules depend
+// on knowing the original language: it keeps "orig", or it filters by
+// language and counts untagged tracks as the original.
+func NeedsOriginalLanguage(profile domain.SubtitleProfile) bool {
+	if requiresOriginalLanguage(profile) {
+		return true
+	}
+	return profile.UnknownAsOriginal && len(configuredLanguages(profile.LanguagesToKeep)) > 0
 }
 
 // requestedLanguage links a configured token to the language it resolves to,

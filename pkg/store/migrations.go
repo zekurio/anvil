@@ -602,16 +602,20 @@ CREATE INDEX libraries_arr_idx ON libraries(arr_name) WHERE arr_name IS NOT NULL
 // what a scan finds again, the quiet period, the package mode, and the
 // residue globs. A download library keeps its values for those; its handoff
 // settings are dropped, as is a media library's replacement mode.
+//
+// settings_json is a BLOB column, and the store writes it as []byte. Newer
+// SQLite reads a BLOB given to a JSON function as JSONB and refuses text JSON
+// stored that way, so every read casts it to TEXT first.
 func dropLibraryKind(ctx context.Context, tx *sql.Tx) error {
 	statements := []string{`
 UPDATE libraries SET settings_json = CASE kind
-	WHEN 'download' THEN json_remove(json_set(settings_json,
+	WHEN 'download' THEN json_remove(json_set(CAST(settings_json AS TEXT),
 		'$.reprocess', json('true'),
-		'$.stable_for', COALESCE(json_extract(settings_json, '$.download.stable_for'), ''),
-		'$.package_mode', COALESCE(json_extract(settings_json, '$.download.package_mode'), 'auto'),
-		'$.ignorable_globs', COALESCE(json_extract(settings_json, '$.download.ignorable_globs'), json('[]'))),
+		'$.stable_for', COALESCE(json_extract(CAST(settings_json AS TEXT), '$.download.stable_for'), ''),
+		'$.package_mode', COALESCE(json_extract(CAST(settings_json AS TEXT), '$.download.package_mode'), 'auto'),
+		'$.ignorable_globs', COALESCE(json_extract(CAST(settings_json AS TEXT), '$.download.ignorable_globs'), json('[]'))),
 		'$.download', '$.replacement_mode')
-	ELSE json_remove(json_set(settings_json,
+	ELSE json_remove(json_set(CAST(settings_json AS TEXT),
 		'$.reprocess', json('false'),
 		'$.stable_for', '',
 		'$.package_mode', 'file',

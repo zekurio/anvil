@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -138,8 +139,22 @@ func BuildPlanFromRequest(request BuildPlanRequest) (domain.EncodePlan, error) {
 		return domain.EncodePlan{}, err
 	}
 	applySubtitleSelection(&plan, request.Subtitles)
+	// A source without attachments has none to preserve, and saying so lets
+	// a metadata strip drop every stream tag (stripMetadataArgs).
+	if request.Probe != nil {
+		attachments := streamsOfType(request.Probe.Streams, "attachment")
+		if len(attachments) == 0 {
+			plan.AttachmentMode = domain.MetadataModeStrip
+		} else if plan.AttachmentMode != domain.MetadataModeStrip {
+			plan.AttachmentCount = len(attachments)
+		}
+	}
 	plan.TrackTitles = standardizedTrackTitles(plan, request.Probe)
+	if plan.TrackTitleMode == domain.TrackTitleModePreserve {
+		plan.TrackTitles = preservedTrackTitles(plan, request.Probe)
+	}
 	plan.TrackLanguages = strippedTrackLanguages(plan, request.Probe)
+	plan.ClearStreamTags = extraStatisticsTags(plan, request.Probe)
 	return plan, nil
 }
 
@@ -234,12 +249,7 @@ func Args(plan domain.EncodePlan) []string {
 	args = append(args, audioArgs(plan)...)
 	args = append(args, subtitleArgs()...)
 	if plan.MetadataMode == domain.MetadataModeStrip {
-		// This also drops every stream's tags. The language is not clutter:
-		// players and the next flow run select tracks by it.
-		args = append(args, "-map_metadata", "-1")
-		for _, track := range plan.TrackLanguages {
-			args = append(args, "-metadata:s:"+track.Type+":"+strconv.Itoa(track.Index), "language="+track.Language)
-		}
+		args = append(args, stripMetadataArgs(plan)...)
 	}
 	args = append(args, trackTitleArgs(plan)...)
 	args = append(args, anvilMetadataArgs()...)
@@ -264,14 +274,107 @@ func Args(plan domain.EncodePlan) []string {
 		reencoded = append(reencoded, "a:"+strconv.Itoa(track.output))
 	}
 	for _, stream := range reencoded {
-		for _, key := range []string{"BPS", "NUMBER_OF_FRAMES", "NUMBER_OF_BYTES", "_STATISTICS_WRITING_APP", "_STATISTICS_WRITING_DATE_UTC", "_STATISTICS_TAGS"} {
-			args = append(args, "-metadata:s:"+stream, key+"=")
+		for _, key := range statisticsTags {
+			// The matroska demuxer names a tag whose TagLanguage is not
+			// "und" KEY-<language>, and mkvmerge long wrote every
+			// statistics tag in English: BPS-eng.
+			args = append(args, "-metadata:s:"+stream, key+"=", "-metadata:s:"+stream, key+"-eng=")
 		}
+	}
+	for _, tag := range plan.ClearStreamTags {
+		args = append(args, "-metadata:s:"+tag.Stream, tag.Key+"=")
 	}
 	// The artifact is written under a temporary .anvil-part name, so ffmpeg
 	// cannot infer the muxer from the file extension.
 	args = append(args, "-f", outputFormat(plan.Container))
 	args = append(args, plan.OutputPath)
+	return args
+}
+
+// statisticsTags are the Matroska statistics tags a re-encode invalidates.
+var statisticsTags = []string{"BPS", "NUMBER_OF_FRAMES", "NUMBER_OF_BYTES", "_STATISTICS_WRITING_APP", "_STATISTICS_WRITING_DATE_UTC", "_STATISTICS_TAGS"}
+
+// extraStatisticsTags finds any language-suffixed Matroska statistics tags
+// (beyond the unsuffixed and "-eng" keys Args already clears) on probed
+// streams that will be re-encoded.
+func extraStatisticsTags(plan domain.EncodePlan, probe *domain.ProbeResult) []domain.StreamTag {
+	if probe == nil {
+		return nil
+	}
+	var out []domain.StreamTag
+	collect := func(outputSpec string, tags map[string]string) {
+		if len(tags) == 0 {
+			return
+		}
+		var keys []string
+		for key := range tags {
+			if isExtraStatisticsTag(key) {
+				keys = append(keys, key)
+			}
+		}
+		slices.Sort(keys)
+		for _, key := range keys {
+			out = append(out, domain.StreamTag{Stream: outputSpec, Key: key})
+		}
+	}
+	if !plan.VideoCopy {
+		if video, ok := primaryInputVideo(probe); ok {
+			collect("v", video.Tags)
+		}
+	}
+	byIndex := make(map[int]domain.MediaStream, len(probe.Streams))
+	for _, stream := range probe.Streams {
+		byIndex[stream.Index] = stream
+	}
+	for _, track := range encodedAudioTracks(plan) {
+		if stream, ok := byIndex[track.StreamIndex]; ok {
+			collect("a:"+strconv.Itoa(track.output), stream.Tags)
+		}
+	}
+	return out
+}
+
+func isExtraStatisticsTag(key string) bool {
+	upper := strings.ToUpper(key)
+	for _, base := range statisticsTags {
+		if upper == base || upper == base+"-ENG" {
+			return false
+		}
+		if strings.HasPrefix(upper, base+"-") {
+			return true
+		}
+	}
+	return false
+}
+
+// stripMetadataArgs drops the container's and the streams' tags. The
+// language is not clutter: players and the next flow run select tracks by
+// it, so each kept stream gets its language back, and its title too when
+// the profile preserves track titles.
+//
+// An attachment cannot lose its tags: Matroska refuses to write one without
+// its filename and mimetype. When AttachmentCount is known from the probe,
+// -map_metadata -1 strips every container and stream tag and each attachment
+// restores its own tags by index (-map_metadata:s:t:N 0:s:t:N). Without a
+// known attachment count, only global and chapter tags are dropped so
+// preserved attachments keep their required tags.
+func stripMetadataArgs(plan domain.EncodePlan) []string {
+	var args []string
+	switch {
+	case plan.AttachmentMode == domain.MetadataModeStrip:
+		args = append(args, "-map_metadata", "-1")
+	case plan.AttachmentCount > 0:
+		args = append(args, "-map_metadata", "-1")
+		for i := range plan.AttachmentCount {
+			spec := "s:t:" + strconv.Itoa(i)
+			args = append(args, "-map_metadata:"+spec, "0:"+spec)
+		}
+	default:
+		args = append(args, "-map_metadata:g", "-1", "-map_metadata:c", "-1")
+	}
+	for _, track := range plan.TrackLanguages {
+		args = append(args, "-metadata:s:"+track.Type+":"+strconv.Itoa(track.Index), "language="+track.Language)
+	}
 	return args
 }
 
@@ -375,10 +478,17 @@ func inputArgs(plan domain.EncodePlan) []string {
 	if !ok {
 		return nil
 	}
+	// The decoder is named for the primary video stream only. An unscoped
+	// -c:v would also claim cover art or a second video stream, which the
+	// QSV decoder cannot read.
+	stream := "V"
+	if plan.VideoSelectionApplied {
+		stream = strconv.Itoa(plan.VideoStreamIndex)
+	}
 	args := []string{
 		"-hwaccel", "qsv",
 		"-hwaccel_output_format", "qsv",
-		"-c:v", decoder,
+		"-c:" + stream, decoder,
 	}
 	if plan.RenderDevice != "" {
 		args = append(args, "-hwaccel_device", "anvil")
@@ -429,11 +539,31 @@ func qsvInputPipeline(plan domain.EncodePlan) bool {
 		return false
 	}
 	_, ok := videocodec.QSVDecoder(plan.InputVideoCodec)
-	if !ok || noCropFilter(plan) {
-		return ok
+	if !ok || !qsvDecodesPixelFormat(plan.InputVideoCodec, plan.InputPixelFormat) {
+		return false
+	}
+	if noCropFilter(plan) {
+		return true
 	}
 	_, ok = videocodec.QSVCropFilter(plan.CropFilter, planEncoder(plan).SurfaceFormat(plan.BitDepth))
 	return ok
+}
+
+// qsvDecodesPixelFormat reports whether QSV decodes the source's pixel
+// format. It decodes 4:2:0 only, at 8 bits for H.264 (no Hi10P) and at 8 or
+// 10 bits otherwise; anything else is decoded in software and uploaded. An
+// unknown format is left to QSV, as before ffprobe reported one.
+func qsvDecodesPixelFormat(codec, format string) bool {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "":
+		return true
+	case "yuv420p", "yuvj420p", "nv12":
+		return true
+	case "yuv420p10le", "p010le":
+		return !strings.EqualFold(strings.TrimSpace(codec), "h264")
+	default:
+		return false
+	}
 }
 
 func primaryInputVideo(probe *domain.ProbeResult) (domain.MediaStream, bool) {
@@ -577,7 +707,16 @@ func trackTitleArgs(plan domain.EncodePlan) []string {
 			"-metadata:s:s", "title=Subtitle",
 		}
 	default:
-		return nil
+		// Preserved titles are written back only where stripping the
+		// metadata took them (preservedTrackTitles).
+		var args []string
+		for _, title := range plan.TrackTitles {
+			if title.Type == "" || title.Title == "" {
+				continue
+			}
+			args = append(args, "-metadata:s:"+title.Type+":"+strconv.Itoa(title.Index), "title="+title.Title)
+		}
+		return args
 	}
 }
 
@@ -602,6 +741,27 @@ func standardizedTrackTitles(plan domain.EncodePlan, probe *domain.ProbeResult) 
 	for outputIndex, stream := range selectedSubtitleStreams(plan, probe.Streams) {
 		titles = appendTrackTitle(titles, "s", outputIndex, subtitleTrackTitle(stream))
 	}
+	return titles
+}
+
+// preservedTrackTitles lists the source title of every stream the plan
+// writes, for a plan that strips metadata but preserves track titles:
+// stripping drops them with every other stream tag.
+func preservedTrackTitles(plan domain.EncodePlan, probe *domain.ProbeResult) []domain.TrackTitle {
+	if plan.MetadataMode != domain.MetadataModeStrip || probe == nil {
+		return nil
+	}
+	var titles []domain.TrackTitle
+	add := func(typ string, streams []domain.MediaStream) {
+		for index, stream := range streams {
+			titles = appendTrackTitle(titles, typ, index, stream.Title)
+		}
+	}
+	if video, ok := domain.PrimaryVideoStream(probe.Streams); ok {
+		add("v", []domain.MediaStream{video})
+	}
+	add("a", selectedAudioStreams(plan, probe.Streams))
+	add("s", selectedSubtitleStreams(plan, probe.Streams))
 	return titles
 }
 
