@@ -260,19 +260,12 @@ func (a *scanApplication) applySource(ctx context.Context, group *scanSourceGrou
 		return nil
 	}
 	a.result.Sources++
+	// A new or changed file is queued even at a path the library has seen
+	// before. Whether it is anvil's own output is the worker's to decide,
+	// from the file itself (worker.alreadyProcessed); anvil's own replace in
+	// place is not a change, because completing it records the new
+	// fingerprint (CompleteJobOccurrence).
 	source, found := a.snapshot.sources[group.path]
-	known := found
-	if !known {
-		var err error
-		known, err = sourcePathKnownTx(ctx, a.tx, a.input.LibraryName, group.path)
-		if err != nil {
-			return err
-		}
-	}
-	// A path the library has seen before is recorded as processed instead of
-	// queued, unless the library requeues existing paths (Reprocess).
-	skipKnown := known && !a.input.RequeueExisting
-
 	replaced := found && (source.Kind != group.kind || source.Kind == domain.SourceKindFile && !fingerprintsEqual(source.Fingerprint, group.fingerprint))
 	if replaced {
 		if err := retireSourceTx(ctx, a.tx, source.ID, a.now); err != nil {
@@ -282,16 +275,12 @@ func (a *scanApplication) applySource(ctx context.Context, group *scanSourceGrou
 	}
 	switch {
 	case !found:
-		status := domain.MediaSourceActive
-		if skipKnown {
-			status = domain.MediaSourceProcessed
-		}
 		var err error
 		source, err = insertSourceOccurrenceTx(ctx, a.tx, domain.MediaSource{
 			LibraryName:  a.input.LibraryName,
 			Kind:         group.kind,
 			RelativePath: group.path,
-			Status:       status,
+			Status:       domain.MediaSourceActive,
 			Fingerprint:  group.fingerprint,
 			FirstSeenAt:  a.now,
 			LastSeenAt:   a.now,
@@ -319,7 +308,7 @@ WHERE id = ?
 		if !entry.Persist {
 			continue
 		}
-		active, err := a.applyAsset(ctx, source.ID, assets, path, entry, skipKnown)
+		active, err := a.applyAsset(ctx, source.ID, assets, path, entry)
 		if err != nil {
 			return err
 		}
@@ -446,7 +435,7 @@ WHERE id = ?
 
 // applyAsset records one persisted asset observation and reports whether the
 // asset is still active afterwards.
-func (a *scanApplication) applyAsset(ctx context.Context, sourceID domain.MediaSourceID, assets map[string]domain.MediaAsset, path string, entry ScanEntry, skipKnown bool) (bool, error) {
+func (a *scanApplication) applyAsset(ctx context.Context, sourceID domain.MediaSourceID, assets map[string]domain.MediaAsset, path string, entry ScanEntry) (bool, error) {
 	a.result.Assets++
 	role := defaultAssetRole(entry.AssetRole)
 	asset, found := assets[path]
@@ -458,16 +447,12 @@ func (a *scanApplication) applyAsset(ctx context.Context, sourceID domain.MediaS
 	}
 	switch {
 	case !found:
-		status := domain.MediaAssetActive
-		if skipKnown {
-			status = domain.MediaAssetProcessed
-		}
 		var err error
 		asset, err = insertAssetOccurrenceTx(ctx, a.tx, domain.MediaAsset{
 			SourceID:     sourceID,
 			RelativePath: path,
 			Role:         role,
-			Status:       status,
+			Status:       domain.MediaAssetActive,
 			Fingerprint:  entry.AssetFingerprint,
 			FirstSeenAt:  a.now,
 			LastSeenAt:   a.now,
@@ -486,6 +471,19 @@ WHERE id = ?
 	}
 	a.touchedAssets = append(a.touchedAssets, int64(asset.ID))
 
+	if found && entry.Enqueue && asset.Status == domain.MediaAssetProcessed && !a.snapshot.jobs[asset.ID] {
+		// Before version 10 a scan recorded a file at a path the library had
+		// seen before as processed, without a job, whatever the file was.
+		// Queued now, it gets the worker's check once: a file anvil produced
+		// is skipped with a reason that says so, and anything else is
+		// processed, as a download that replaced a file under the same name
+		// should have been.
+		if _, err := a.tx.ExecContext(ctx, `UPDATE media_assets SET status = ?, updated_at = ? WHERE id = ?`,
+			string(domain.MediaAssetActive), encodeTime(a.now), int64(asset.ID)); err != nil {
+			return false, fmt.Errorf("activate asset occurrence recorded without a job: %w", err)
+		}
+		asset.Status = domain.MediaAssetActive
+	}
 	active := asset.Status == domain.MediaAssetActive
 	if !entry.Enqueue || !active {
 		return active, nil
@@ -498,10 +496,8 @@ WHERE id = ?
 			return active, err
 		}
 	}
-	if !skipKnown {
-		if err := a.enqueue(ctx, sourceID, asset.ID); err != nil {
-			return false, err
-		}
+	if err := a.enqueue(ctx, sourceID, asset.ID); err != nil {
+		return false, err
 	}
 	return active, nil
 }

@@ -74,17 +74,15 @@ func readScanSnapshot(ctx context.Context, tx *sql.Tx, input ApplyScanInput) (sc
 	}); err != nil {
 		return result, fmt.Errorf("read scan assets: %w", err)
 	}
-	if input.RequeueExisting {
-		if err := read(`SELECT DISTINCT asset_id FROM jobs WHERE asset_id IS NOT NULL AND source_id IN (`+sourceIDs+`)`, func(rows *sql.Rows) error {
-			var id domain.MediaAssetID
-			if err := rows.Scan(&id); err != nil {
-				return err
-			}
-			result.jobs[id] = true
-			return nil
-		}); err != nil {
-			return result, fmt.Errorf("read scan jobs: %w", err)
+	if err := read(`SELECT DISTINCT asset_id FROM jobs WHERE asset_id IS NOT NULL AND source_id IN (`+sourceIDs+`)`, func(rows *sql.Rows) error {
+		var id domain.MediaAssetID
+		if err := rows.Scan(&id); err != nil {
+			return err
 		}
+		result.jobs[id] = true
+		return nil
+	}); err != nil {
+		return result, fmt.Errorf("read scan jobs: %w", err)
 	}
 	if err := read(`SELECT relative_path, applied_token FROM source_scans WHERE `+predicate, func(rows *sql.Rows) error {
 		var path string

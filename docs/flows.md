@@ -29,8 +29,13 @@ A flow cannot change what the engine does itself. Anvil always probes the
 input, writes the output as MKV on the destination filesystem, validates it,
 and publishes through the journal. It never overwrites an existing
 destination. It tags the video stream of what it publishes with
-`anvil.processed=true`, and a later job that finds the tag is skipped.
-Requeueing a file runs it again anyway, unless its library reprocesses.
+`anvil.processed=true` and records a sample of the file's content, and a later
+job whose input has either is skipped. Requeueing a file runs it again anyway.
+
+A completed job says what it did with the video: Done for an encode, Remuxed
+when the flow copies the video, and Video kept when the encode had to copy it,
+because no quality setting met the target within the size limit or because a
+Dolby Vision profile has no base layer that plays without the RPU.
 
 There is no per-file flow override, no scaling node, and no tone mapping.
 

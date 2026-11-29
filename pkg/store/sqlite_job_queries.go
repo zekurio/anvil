@@ -13,9 +13,7 @@ import (
 
 func (s *SQLiteStore) GetJob(ctx context.Context, id domain.JobID) (domain.Job, error) {
 	row := s.db.QueryRowContext(ctx, `
-SELECT id, slug, source_id, asset_id, library_name, priority, state, lease_owner,
-	lease_deadline, heartbeat_at, attempt_count, last_error, input_size_bytes,
-	output_size_bytes, created_at, updated_at, completed_at
+SELECT `+jobColumns("")+`
 FROM jobs
 WHERE id = ?
 `, int64(id))
@@ -24,9 +22,7 @@ WHERE id = ?
 
 func (s *SQLiteStore) GetJobBySlug(ctx context.Context, slug string) (domain.Job, error) {
 	row := s.db.QueryRowContext(ctx, `
-SELECT id, slug, source_id, asset_id, library_name, priority, state, lease_owner,
-	lease_deadline, heartbeat_at, attempt_count, last_error, input_size_bytes,
-	output_size_bytes, created_at, updated_at, completed_at
+SELECT `+jobColumns("")+`
 FROM jobs
 WHERE slug = ?
 `, strings.TrimSpace(slug))
@@ -43,9 +39,7 @@ func (s *SQLiteStore) ResolveJobReference(ctx context.Context, reference string)
 
 func (s *SQLiteStore) GetJobForTarget(ctx context.Context, sourceID domain.MediaSourceID, assetID domain.MediaAssetID) (domain.Job, error) {
 	row := s.db.QueryRowContext(ctx, `
-SELECT id, slug, source_id, asset_id, library_name, priority, state, lease_owner,
-	lease_deadline, heartbeat_at, attempt_count, last_error, input_size_bytes,
-	output_size_bytes, created_at, updated_at, completed_at
+SELECT `+jobColumns("")+`
 FROM jobs
 WHERE source_id = ?
 	AND ifnull(asset_id, 0) = ?
@@ -68,9 +62,7 @@ func (s *SQLiteStore) FindJobForTarget(ctx context.Context, sourceID domain.Medi
 
 func (s *SQLiteStore) GetActiveJobForTarget(ctx context.Context, sourceID domain.MediaSourceID, assetID domain.MediaAssetID) (domain.Job, error) {
 	row := s.db.QueryRowContext(ctx, `
-SELECT id, slug, source_id, asset_id, library_name, priority, state, lease_owner,
-	lease_deadline, heartbeat_at, attempt_count, last_error, input_size_bytes,
-	output_size_bytes, created_at, updated_at, completed_at
+SELECT `+jobColumns("")+`
 FROM jobs
 WHERE source_id = ?
 	AND ifnull(asset_id, 0) = ?
@@ -179,10 +171,7 @@ func (s *SQLiteStore) CountJobs(ctx context.Context, filter JobListFilter) (int6
 func (s *SQLiteStore) ListJobs(ctx context.Context, filter JobListFilter) (jobs []JobSummary, err error) {
 	where, args := jobListWhere(filter)
 	query := `
-SELECT j.id, j.slug, j.source_id, j.asset_id, j.library_name, j.priority, j.state,
-	j.lease_owner, j.lease_deadline, j.heartbeat_at, j.attempt_count,
-	j.last_error, j.input_size_bytes, j.output_size_bytes, j.created_at,
-	j.updated_at, j.completed_at,
+SELECT ` + jobColumns("j") + `,
 	s.kind, s.relative_path, a.relative_path, a.role` + jobListFrom + where
 	if filter.NewestActivityFirst {
 		query += "ORDER BY j.updated_at DESC, j.id DESC\n"
@@ -215,10 +204,7 @@ SELECT j.id, j.slug, j.source_id, j.asset_id, j.library_name, j.priority, j.stat
 
 func (s *SQLiteStore) GetJobSummary(ctx context.Context, id domain.JobID) (JobSummary, error) {
 	row := s.db.QueryRowContext(ctx, `
-SELECT j.id, j.slug, j.source_id, j.asset_id, j.library_name, j.priority, j.state,
-	j.lease_owner, j.lease_deadline, j.heartbeat_at, j.attempt_count,
-	j.last_error, j.input_size_bytes, j.output_size_bytes, j.created_at,
-	j.updated_at, j.completed_at,
+SELECT `+jobColumns("j")+`,
 	s.kind, s.relative_path, a.relative_path, a.role
 FROM jobs j
 JOIN media_sources s ON s.id = j.source_id
@@ -268,9 +254,7 @@ WHERE state = ?
 
 func getJobTx(ctx context.Context, tx *sql.Tx, id domain.JobID) (domain.Job, error) {
 	row := tx.QueryRowContext(ctx, `
-SELECT id, slug, source_id, asset_id, library_name, priority, state, lease_owner,
-	lease_deadline, heartbeat_at, attempt_count, last_error, input_size_bytes,
-	output_size_bytes, created_at, updated_at, completed_at
+SELECT `+jobColumns("")+`
 FROM jobs
 WHERE id = ?
 `, int64(id))

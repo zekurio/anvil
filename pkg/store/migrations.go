@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const currentSchemaVersion = 9
+const currentSchemaVersion = 10
 
 // minUpgradableSchemaVersion is the oldest schema version schemaMigrations can
 // still upgrade in place. Anything older predates the migration chain and is
@@ -22,12 +22,11 @@ const minUpgradableSchemaVersion = 5
 // reads, so preflight fails with ErrIncompatibleSchema instead of a raw SQL
 // error from deep inside a query.
 //
-// It is 9 because preflight reads the libraries it plans against from the
-// libraries table, which version 8 added and version 9 took the kind column
-// out of. A database the daemon has not migrated yet has no libraries to plan
-// against; starting the daemon once migrates it and imports the libraries of
-// anvil.toml.
-const minReadOnlySchemaVersion = 9
+// It is 10 because preflight reads jobs through the same queries as the
+// daemon, and version 10 gave jobs the forced and video_result columns.
+// Version 8 added the libraries table preflight plans against, and version 9
+// took its kind column out. Starting the daemon once migrates the database.
+const minReadOnlySchemaVersion = 10
 
 const currentSchema = `
 CREATE TABLE schema_migrations (
@@ -163,6 +162,8 @@ CREATE TABLE jobs (
 	probe_height INTEGER NOT NULL DEFAULT 0,
 	probe_audio_codec TEXT NOT NULL DEFAULT '',
 	probe_audio_channels INTEGER NOT NULL DEFAULT 0,
+	forced INTEGER NOT NULL DEFAULT 0 CHECK (forced IN (0, 1)),
+	video_result TEXT NOT NULL DEFAULT '',
 	pipeline_context_json BLOB NOT NULL DEFAULT x''
 );
 
@@ -223,6 +224,18 @@ CREATE TABLE publish_operations (
 	created_at TEXT NOT NULL,
 	updated_at TEXT NOT NULL
 );
+
+CREATE TABLE published_outputs (
+	job_id INTEGER PRIMARY KEY,
+	library_name TEXT NOT NULL,
+	path TEXT NOT NULL,
+	size_bytes INTEGER NOT NULL,
+	content_sample TEXT NOT NULL,
+	published_at TEXT NOT NULL
+);
+
+CREATE INDEX published_outputs_sample_idx
+ON published_outputs(size_bytes, content_sample);
 `
 
 func (s *SQLiteStore) configure(ctx context.Context) error {
@@ -273,6 +286,7 @@ var schemaMigrations = []schemaMigration{
 	{version: 7, apply: addSourceScans},
 	{version: 8, apply: upgradeToVersion8},
 	{version: 9, apply: dropLibraryKind},
+	{version: 10, apply: recognizeProcessedFiles},
 }
 
 func (s *SQLiteStore) migrate(ctx context.Context) error {
@@ -705,6 +719,101 @@ CREATE INDEX jobs_file_idx ON jobs(source_id, asset_id, state, updated_at)`,
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			return fmt.Errorf("rebuild jobs table with probe facts: %w", err)
+		}
+	}
+	return nil
+}
+
+// recognizeProcessedFiles is version 10. A library no longer decides at scan
+// time whether a file it has seen before is processed: every new or changed
+// file is queued, and the worker skips one anvil produced itself, either by
+// the processed marker on its video stream or by the published outputs
+// ledger this adds, unless an operator forced the job.
+//
+// The ledger has no foreign key to jobs. It must outlive pruning and library
+// deletion: a published file is still anvil's output when its job is gone.
+// Jobs ids are AUTOINCREMENT, so a ledger row never names a different job.
+//
+// The jobs table is rebuilt, as in version 8, so that forced and video_result
+// sit ahead of the checkpoint the lists never read. forced takes over from
+// the generation rule the worker used: a later generation of a path in a
+// library that did not reprocess could only come from a requeue, so it is
+// forced. In a library that reprocessed, a scan made later generations too,
+// and the marker skipped those, as it still does. Reprocessing itself has no
+// meaning any more and leaves the library settings.
+func recognizeProcessedFiles(ctx context.Context, tx *sql.Tx) error {
+	statements := []string{`
+CREATE TABLE published_outputs (
+	job_id INTEGER PRIMARY KEY,
+	library_name TEXT NOT NULL,
+	path TEXT NOT NULL,
+	size_bytes INTEGER NOT NULL,
+	content_sample TEXT NOT NULL,
+	published_at TEXT NOT NULL
+)`, `
+CREATE INDEX published_outputs_sample_idx ON published_outputs(size_bytes, content_sample)`, `
+CREATE TABLE jobs_migration_10 (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	slug TEXT NOT NULL UNIQUE,
+	source_id INTEGER NOT NULL REFERENCES media_sources(id) ON DELETE CASCADE,
+	asset_id INTEGER REFERENCES media_assets(id) ON DELETE CASCADE,
+	library_name TEXT NOT NULL,
+	priority INTEGER NOT NULL DEFAULT 0,
+	state TEXT NOT NULL CHECK (state IN ('pending', 'leased', 'running', 'validating', 'replacing', 'complete', 'failed', 'retrying', 'skipped', 'canceled')),
+	lease_owner TEXT NOT NULL DEFAULT '',
+	lease_deadline TEXT,
+	heartbeat_at TEXT,
+	attempt_count INTEGER NOT NULL DEFAULT 0,
+	last_error TEXT NOT NULL DEFAULT '',
+	input_size_bytes INTEGER NOT NULL DEFAULT 0,
+	output_size_bytes INTEGER NOT NULL DEFAULT 0,
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL,
+	completed_at TEXT,
+	probe_format TEXT NOT NULL DEFAULT '',
+	probe_video_codec TEXT NOT NULL DEFAULT '',
+	probe_width INTEGER NOT NULL DEFAULT 0,
+	probe_height INTEGER NOT NULL DEFAULT 0,
+	probe_audio_codec TEXT NOT NULL DEFAULT '',
+	probe_audio_channels INTEGER NOT NULL DEFAULT 0,
+	forced INTEGER NOT NULL DEFAULT 0 CHECK (forced IN (0, 1)),
+	video_result TEXT NOT NULL DEFAULT '',
+	pipeline_context_json BLOB NOT NULL DEFAULT x''
+)`, `
+INSERT INTO jobs_migration_10 (
+	id, slug, source_id, asset_id, library_name, priority, state, lease_owner,
+	lease_deadline, heartbeat_at, attempt_count, last_error, input_size_bytes,
+	output_size_bytes, created_at, updated_at, completed_at,
+	probe_format, probe_video_codec, probe_width, probe_height,
+	probe_audio_codec, probe_audio_channels, forced, pipeline_context_json
+)
+SELECT j.id, j.slug, j.source_id, j.asset_id, j.library_name, j.priority, j.state, j.lease_owner,
+	j.lease_deadline, j.heartbeat_at, j.attempt_count, j.last_error, j.input_size_bytes,
+	j.output_size_bytes, j.created_at, j.updated_at, j.completed_at,
+	j.probe_format, j.probe_video_codec, j.probe_width, j.probe_height,
+	j.probe_audio_codec, j.probe_audio_channels,
+	EXISTS (
+		SELECT 1 FROM media_sources s
+		JOIN libraries l ON l.name = s.library_name
+		WHERE s.id = j.source_id AND s.generation > 1
+			AND COALESCE(json_extract(CAST(l.settings_json AS TEXT), '$.reprocess'), 0) = 0
+	),
+	j.pipeline_context_json
+FROM jobs j`, `
+DROP TABLE jobs`, `
+ALTER TABLE jobs_migration_10 RENAME TO jobs`, `
+CREATE UNIQUE INDEX jobs_target_idx ON jobs(source_id, ifnull(asset_id, 0))`, `
+CREATE INDEX jobs_state_priority_idx ON jobs(state, priority DESC, created_at ASC, id ASC)`, `
+CREATE INDEX jobs_lease_deadline_idx ON jobs(lease_deadline) WHERE lease_deadline IS NOT NULL`, `
+CREATE INDEX jobs_library_state_idx ON jobs(library_name, state, input_size_bytes, output_size_bytes)`, `
+CREATE INDEX jobs_updated_idx ON jobs(updated_at DESC, id DESC)`, `
+CREATE INDEX jobs_library_updated_idx ON jobs(library_name, updated_at DESC, id DESC)`, `
+CREATE INDEX jobs_file_idx ON jobs(source_id, asset_id, state, updated_at)`, `
+UPDATE libraries SET settings_json = json_remove(CAST(settings_json AS TEXT), '$.reprocess')`,
+	}
+	for _, statement := range statements {
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
+			return fmt.Errorf("add published outputs and job flags: %w", err)
 		}
 	}
 	return nil

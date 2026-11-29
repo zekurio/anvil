@@ -170,19 +170,39 @@ type CropResult struct {
 	RawCommand          []string
 }
 
+// VideoResult says what an encode did with the main video stream, and when
+// it kept the source video, what made it. The values are stored on jobs:
+// never rename or reuse one.
+type VideoResult string
+
+const (
+	VideoResultEncoded VideoResult = "encoded"
+	// VideoResultCopiedByFlow is a copy the flow asked for (video.copy).
+	VideoResultCopiedByFlow VideoResult = "copied_by_flow"
+	// VideoResultCopiedDolbyVision is a copy forced by a Dolby Vision
+	// profile whose base layer does not play without the RPU.
+	VideoResultCopiedDolbyVision VideoResult = "copied_dolby_vision"
+	// VideoResultCopiedNoFit is a copy because the CRF search found no
+	// setting that met the quality target and the size limit.
+	VideoResultCopiedNoFit VideoResult = "copied_no_fit"
+)
+
 type EncodePlan struct {
-	RenderDevice             string
-	InputPath                string
-	OutputPath               string
-	ProfileName              ProfileName
-	VideoCodec               string
-	InputVideoCodec          string
-	InputPixelFormat         string
-	InputWidth               int
-	InputHeight              int
-	Accelerator              string
-	VideoCopy                bool
-	VideoCopyReason          string
+	RenderDevice     string
+	InputPath        string
+	OutputPath       string
+	ProfileName      ProfileName
+	VideoCodec       string
+	InputVideoCodec  string
+	InputPixelFormat string
+	InputWidth       int
+	InputHeight      int
+	Accelerator      string
+	VideoCopy        bool
+	VideoCopyReason  string
+	// VideoResult is VideoResultEncoded unless VideoCopy, and then names
+	// the first of the reasons that made the encode copy the video.
+	VideoResult              VideoResult
 	Preset                   string
 	BitDepth                 int
 	PixelFormat              string

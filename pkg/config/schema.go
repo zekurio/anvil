@@ -386,10 +386,6 @@ type LibraryConfig struct {
 	// queued; RuleFallback ("allow" or "deny") decides when none match.
 	Rules        []Rule
 	RuleFallback string
-	// Reprocess queues a file a scan finds changed, or written again at a
-	// path the library has seen before, as a download folder needs. Off,
-	// such a file is recorded as processed and only a requeue runs it.
-	Reprocess bool
 	// Quiet period a file must go without changes before it is queued, when
 	// no completion event (close-write, moved-in) was observed; 0 queues at
 	// once.

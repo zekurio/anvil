@@ -22,7 +22,7 @@ On that first start the daemon imports the `[libraries]`, `[profiles]`, and
   exceptions. A library whose imported flow does not validate is imported
   paused, and so is one whose folders overlap another library's or
   `temp_dir`. Fix the flow or the folders, then resume it. A library of kind
-  `download` is imported paused with Reprocess on and keeps its
+  `download` is imported paused and keeps its
   `stable_for`, `package_mode`, and `ignorable_globs`. Its flow replaces in
   place, so change the flow's output to Move file with the old `handoff_path`
   as its destination before you resume it. The handoff settings and a media

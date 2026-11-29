@@ -54,7 +54,7 @@ allow_unauthenticated = false # Accept a listen address other machines can reach
 # add them to a new installation. A library whose imported flow does not
 # validate, or whose folders overlap another library's or temp_dir, is
 # imported paused. A library of kind "download" is imported paused too, with
-# reprocessing on and its stable_for, package_mode, and ignorable_globs kept:
+# its stable_for, package_mode, and ignorable_globs kept:
 # the flow it gets replaces files in place, so give it a flow that ends in a
 # Move file output to its old handoff_path before resuming it. The handoff
 # settings themselves are not imported, and neither is a media library's

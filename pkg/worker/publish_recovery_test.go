@@ -63,7 +63,7 @@ func TestRecoveredPublishCompletesFromTheJournaledOperation(t *testing.T) {
 				t.Fatal(err)
 			}
 			library := config.LibraryConfig{
-				Name: "downloads", Path: downloads, FlowID: created.ID, Reprocess: true, PackageMode: "file",
+				Name: "downloads", Path: downloads, FlowID: created.ID, PackageMode: "file",
 			}.WithDefaults()
 			stored, err := state.CreateLibrary(ctx, library, time.Now())
 			if err != nil {

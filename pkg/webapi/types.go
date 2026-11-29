@@ -448,10 +448,6 @@ type LibraryWrite struct {
 	// queued; RuleFallback ("allow" or "deny") decides when none match.
 	Rules        []Rule `json:"rules"`
 	RuleFallback string `json:"rule_fallback"`
-	// Reprocess queues a file a scan finds changed, or written again at a
-	// path the library has seen before, as a download folder needs. Off,
-	// such a file is recorded as processed and only a requeue runs it.
-	Reprocess bool `json:"reprocess"`
 	// StableFor is the quiet period a file must go without changes before
 	// it is queued, when no completion event was seen; "" is the default
 	// of 5m, "0s" queues at once.
@@ -555,6 +551,9 @@ type File struct {
 	// JobState is the exact domain.JobState behind Status.
 	JobState  string `json:"job_state,omitempty"`
 	LastError string `json:"last_error,omitempty"`
+	// VideoResult is what the completed job did with the video, as
+	// control.JobResponse.VideoResult.
+	VideoResult string `json:"video_result,omitempty"`
 	// Container, VideoCodec, Resolution, and Audio come from the job's last
 	// probe and are empty until one has run. Resolution is a label such as
 	// "1080p"; Audio describes the first track, e.g. "eac3 5.1".

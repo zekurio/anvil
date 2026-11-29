@@ -14,6 +14,7 @@ import (
 	"github.com/zekurio/anvil/pkg/domain"
 	"github.com/zekurio/anvil/pkg/flow"
 	"github.com/zekurio/anvil/pkg/flowstep"
+	"github.com/zekurio/anvil/pkg/marker"
 	"github.com/zekurio/anvil/pkg/pipeline"
 	replacepkg "github.com/zekurio/anvil/pkg/replace"
 	"github.com/zekurio/anvil/pkg/scheduler"
@@ -80,6 +81,10 @@ type flowFixture struct {
 	profiles []domain.Profile
 	// failAfterFlow, when set, fails every attempt that gets past the flow.
 	failAfterFlow error
+	// sample is the content sample every input reads as; processed puts
+	// anvil's processed marker on the probed video stream.
+	sample    marker.Sample
+	processed bool
 }
 
 func newFlowFixture(t *testing.T) *flowFixture {
@@ -105,7 +110,7 @@ func newFlowFixture(t *testing.T) *flowFixture {
 	}
 	cfg := config.Default()
 	cfg.Libraries = map[string]config.LibraryConfig{"movies": stored.LibraryConfig}
-	return &flowFixture{t: t, state: state, flowID: created.ID, cfg: cfg}
+	return &flowFixture{t: t, state: state, flowID: created.ID, cfg: cfg, sample: marker.Sample{SizeBytes: 10, Hash: "film"}}
 }
 
 // run scans one file into the library, leases its job, and runs one attempt
@@ -146,10 +151,14 @@ func (f *flowFixture) attempt(codec string) (domain.Job, domain.Attempt, error) 
 		{Index: 0, Type: "video", Codec: codec, Width: 1920, Height: 1080},
 		{Index: 1, Type: "audio", Codec: "ac3", Channels: 6, Language: "eng"},
 	}}
+	if f.processed {
+		probe.Streams[0].Tags = map[string]string{marker.TagProcessed: "true"}
+	}
 	runner := Runner{
 		Store:             f.state,
 		ConfigProvider:    func() config.Config { return f.cfg },
 		VerifyFingerprint: func(string, domain.FileFingerprint) error { return nil },
+		SampleInput:       func(string) (marker.Sample, error) { return f.sample, nil },
 		TempDir:           f.t.TempDir(),
 		Pipeline: pipeline.Runner{Blocks: []pipeline.Block{
 			probeBlock{probe: probe},

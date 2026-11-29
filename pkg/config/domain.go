@@ -88,8 +88,7 @@ func (c Config) StagingCleanupAge() time.Duration {
 // Runtime converts a TOML library into the shape the daemon runs libraries
 // in. include, exclude, and ignore_regex become the equivalent rule list; the
 // flow is left for the importer to assign from the profile name. A download
-// library keeps its intake settings and reprocesses what it finds again; its
-// handoff settings have no place on a library any more (a flow's move output
+// library keeps its intake settings; its handoff settings have no place on a library any more (a flow's move output
 // says where a result goes), so the importer pauses it.
 func (l LegacyLibraryConfig) Runtime() LibraryConfig {
 	rules, fallback := LegacyRules(l.Include, l.Exclude, l.IgnoreRegex)
@@ -104,7 +103,6 @@ func (l LegacyLibraryConfig) Runtime() LibraryConfig {
 		RuleFallback:     fallback,
 	}
 	if l.IsDownload() {
-		library.Reprocess = true
 		library.StableFor = l.Download.StableFor
 		library.PackageMode = l.Download.PackageMode
 		library.IgnorableGlobs = l.Download.IgnorableGlobs
@@ -129,7 +127,6 @@ func (l LibraryConfig) ToDomain(arr ArrConfig) domain.Library {
 			APIKey:     arr.APIKey,
 			APIKeyFile: arr.APIKeyFile,
 		},
-		Reprocess:      l.Reprocess,
 		IgnorableGlobs: append([]string(nil), l.IgnorableGlobs...),
 	}
 }

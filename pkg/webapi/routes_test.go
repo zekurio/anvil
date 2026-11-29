@@ -119,7 +119,7 @@ func TestEveryRoute(t *testing.T) {
 		Rules: []Rule{{Action: "deny", Field: "extension", Op: "is", Value: "nfo"}},
 	}), http.StatusCreated)
 	if library.Path != f.media || library.FlowName != "Skip HEVC" || library.RuleFallback != "allow" ||
-		library.PackageMode != "file" || library.StableFor != "5m" || library.Reprocess || len(library.Rules) != 1 || len(library.IgnorableGlobs) == 0 {
+		library.PackageMode != "file" || library.StableFor != "5m" || len(library.Rules) != 1 || len(library.IgnorableGlobs) == 0 {
 		t.Fatalf("library = %+v", library)
 	}
 	if got := f.config().Libraries["movies"]; got.Path != f.media {
@@ -453,6 +453,7 @@ func TestJobDetailShowsTheFlowTheAttemptRan(t *testing.T) {
 	}
 	if _, err := f.state.CompleteJobOccurrence(ctx, store.CompleteJobOccurrenceInput{
 		JobID: job.ID, AttemptID: attempt.ID, InputSizeBytes: 5000, OutputSizeBytes: 2000, CompletedAt: now.Add(90 * time.Second),
+		VideoResult: domain.VideoResultCopiedNoFit,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -460,7 +461,8 @@ func TestJobDetailShowsTheFlowTheAttemptRan(t *testing.T) {
 		t.Fatalf("status.running after completion = %+v", status.Running)
 	}
 	rows = want[JobList](t, f.get("/api/v1/jobs?status=done"), http.StatusOK)
-	if len(rows.Jobs) != 1 || rows.Jobs[0].Progress != nil || rows.Jobs[0].FinishedAt == nil || rows.Jobs[0].FinishedAt.Sub(*rows.Jobs[0].StartedAt) != 90*time.Second {
+	if len(rows.Jobs) != 1 || rows.Jobs[0].Progress != nil || rows.Jobs[0].FinishedAt == nil || rows.Jobs[0].FinishedAt.Sub(*rows.Jobs[0].StartedAt) != 90*time.Second ||
+		rows.Jobs[0].VideoResult != string(domain.VideoResultCopiedNoFit) {
 		t.Fatalf("finished rows = %+v, want a 90 s attempt", rows.Jobs)
 	}
 	detail = want[JobDetail](t, f.get(fmt.Sprintf("/api/v1/jobs/%d", job.ID)), http.StatusOK)
@@ -470,7 +472,8 @@ func TestJobDetailShowsTheFlowTheAttemptRan(t *testing.T) {
 	// The file row carries both sizes of the job: after a replacement in
 	// place, the file's own size is the output's and says nothing of the input.
 	done := want[FileList](t, f.get("/api/v1/libraries/movies/files?status=done"), http.StatusOK)
-	if len(done.Files) != 1 || done.Files[0].InputSizeBytes != 5000 || done.Files[0].OutputSizeBytes != 2000 {
+	if len(done.Files) != 1 || done.Files[0].InputSizeBytes != 5000 || done.Files[0].OutputSizeBytes != 2000 ||
+		done.Files[0].VideoResult != string(domain.VideoResultCopiedNoFit) {
 		t.Fatalf("finished file rows = %+v, want the job's 5000 and 2000 bytes", done.Files)
 	}
 }

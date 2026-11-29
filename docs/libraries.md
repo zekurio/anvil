@@ -9,13 +9,17 @@ replaces the source or moves the result to another folder (see
 replaces. A download folder has one that moves each result to the folder your
 importer watches.
 
-Anvil queues a file once. When a later scan finds the file changed, or a new
-file at a path the library already handled, it records the file as processed
-and leaves it alone, since a replace in place is itself such a change. Turn on
-Reprocess for a folder a downloader writes into, where a new download can
-arrive under an earlier one's name, and Anvil queues those files again. A
-library that reprocesses skips every file that carries Anvil's processed tag,
-so it never loops on its own output.
+Anvil queues every new or changed file, also one at a path the library has
+seen before, such as a download that replaced an earlier one under the same
+name. A file Anvil wrote itself is never processed twice. Its own replace in
+place does not count as a change, and a job whose input Anvil produced is
+skipped as already processed, wherever the file turns up: renamed by Radarr or
+Sonarr, imported into another library, or written back into the download
+folder by a flow that replaces. Anvil recognizes such a file by the content
+sample it recorded when it published the file, which still holds after a tool
+rewrote the tags, and by the `anvil.processed` tag on its video stream, which
+covers files published before the sample was recorded. The skipped job names
+the job that published the file when Anvil knows it.
 
 The intake settings matter for download folders: whether each top-level folder
 is one package or every file stands alone (the default), the quiet period that

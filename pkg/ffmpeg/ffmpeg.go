@@ -78,7 +78,8 @@ func BuildPlanFromRequest(request BuildPlanRequest) (domain.EncodePlan, error) {
 	if err := ValidateEncoderArgs(encoder, video.FFmpegArgs); err != nil {
 		return domain.EncodePlan{}, err
 	}
-	videoCopy, videoCopyReason := VideoCopyState(video, inputVideo, request.Search)
+	videoResult, videoCopyReason := videoCopyResult(video, inputVideo, request.Search)
+	videoCopy := videoResult != domain.VideoResultEncoded
 	crf := selectedCRF(video, videoCopy, request.Search)
 	plan := domain.EncodePlan{
 		InputPath:            request.InputPath,
@@ -93,6 +94,7 @@ func BuildPlanFromRequest(request BuildPlanRequest) (domain.EncodePlan, error) {
 		Accelerator:          videocodec.ResolveAccelerator(video.Accelerator),
 		VideoCopy:            videoCopy,
 		VideoCopyReason:      videoCopyReason,
+		VideoResult:          videoResult,
 		Preset:               video.Preset,
 		BitDepth:             videocodec.NormalizeBitDepth(video.BitDepth),
 		PixelFormat:          videocodec.SoftwarePixelFormat(video.BitDepth),
@@ -153,26 +155,39 @@ func (request BuildPlanRequest) validate() error {
 
 // VideoCopyState reports whether the source video stream will be copied.
 func VideoCopyState(video domain.VideoProfile, source domain.MediaStream, search *domain.SearchResult) (bool, string) {
-	videoCopy := false
-	videoCopyReason := ""
+	result, reason := videoCopyResult(video, source, search)
+	return result != domain.VideoResultEncoded, reason
+}
+
+// videoCopyResult decides whether the encode copies the source video. The
+// result names the first reason that applies, which is the one that decided
+// it: a search skipped because the video was already being copied repeats
+// that reason and changes nothing. The text keeps the last reason, as the
+// encode plan has always shown it.
+func videoCopyResult(video domain.VideoProfile, source domain.MediaStream, search *domain.SearchResult) (domain.VideoResult, string) {
+	result, reason := domain.VideoResultEncoded, ""
+	copied := func(cause domain.VideoResult, text string) {
+		if result == domain.VideoResultEncoded {
+			result = cause
+		}
+		reason = text
+	}
 	if video.SkipEncode {
-		videoCopy = true
-		videoCopyReason = "video encoding disabled by profile"
+		copied(domain.VideoResultCopiedByFlow, "video encoding disabled by profile")
 	}
 	// A re-encode drops the RPU. Without it, a profile 5 or 10.0 base layer
 	// shows wrong colors on every player, so keep the source video instead.
 	if dv := source.DolbyVision; dv != nil && !dv.CompatibleBaseLayer() {
-		videoCopy = true
-		videoCopyReason = fmt.Sprintf("Dolby Vision profile %s has no base layer that plays without the RPU", dv)
+		copied(domain.VideoResultCopiedDolbyVision, fmt.Sprintf("Dolby Vision profile %s has no base layer that plays without the RPU", dv))
 	}
 	if search != nil && search.SkipVideoEncode {
-		videoCopy = true
-		videoCopyReason = search.VideoEncodeSkipReason
-		if videoCopyReason == "" {
-			videoCopyReason = "CRF search skipped video encode"
+		text := search.VideoEncodeSkipReason
+		if text == "" {
+			text = "CRF search skipped video encode"
 		}
+		copied(domain.VideoResultCopiedNoFit, text)
 	}
-	return videoCopy, videoCopyReason
+	return result, reason
 }
 
 func selectedCRF(video domain.VideoProfile, videoCopy bool, search *domain.SearchResult) int {

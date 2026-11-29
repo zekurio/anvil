@@ -31,7 +31,7 @@ export function pathsOverlap(a: string, b: string): boolean {
 
 function initialLibraries(now: number): StoredLibrary[] {
   const at = (minutesAgo: number) => new Date(now - minutesAgo * 60_000).toISOString();
-  const base = { paused: false, priority: 0, concurrency_limit: 0, scan_interval: "", arr: "", rule_fallback: "allow" as const, reprocess: false, stable_for: "5m", package_mode: "file" as const, ignorable_globs: DEFAULT_IGNORABLE_GLOBS };
+  const base = { paused: false, priority: 0, concurrency_limit: 0, scan_interval: "", arr: "", rule_fallback: "allow" as const, stable_for: "5m", package_mode: "file" as const, ignorable_globs: DEFAULT_IGNORABLE_GLOBS };
   return [
     {
       ...base,
@@ -60,7 +60,6 @@ function initialLibraries(now: number): StoredLibrary[] {
         { action: "allow", field: "extension", op: "is", value: "mkv, mp4" },
       ],
       rule_fallback: "deny",
-      reprocess: true,
       stable_for: "5m",
       package_mode: "auto",
       ignorable_globs: ["*.nfo", "*.txt", "**/Sample/**"],
@@ -151,6 +150,7 @@ export function advance(at = Date.now()): void {
     if ((at - file.started_at) / 1000 < TOTAL_SECONDS) continue;
     file.status = "done";
     file.job_state = "complete";
+    file.video_result = "encoded";
     file.output_size_bytes = Math.round(file.size_bytes * 0.42);
     file.completed_at = file.updated_at = file.started_at + TOTAL_SECONDS * 1000;
     file.started_at = undefined;
@@ -246,6 +246,7 @@ export function fileView(file: MockFile): LibraryFile {
     status: file.status,
     ...(file.job_id !== undefined ? { job_id: file.job_id, job_state: file.job_state } : {}),
     ...(file.last_error ? { last_error: file.last_error } : {}),
+    ...(file.video_result ? { video_result: file.video_result } : {}),
     container: probed ? file.container : "",
     video_codec: probed ? file.video_codec : "",
     resolution: probed ? (RESOLUTION_LABEL[file.height] ?? `${file.height}p`) : "",

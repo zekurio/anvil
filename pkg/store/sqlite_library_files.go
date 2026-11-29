@@ -120,9 +120,10 @@ type LibraryFile struct {
 	SizeBytes int64
 	Status    FileStatus
 	// JobID is zero and the remaining job fields are empty without a job.
-	JobID     domain.JobID
-	JobState  domain.JobState
-	LastError string
+	JobID       domain.JobID
+	JobState    domain.JobState
+	LastError   string
+	VideoResult domain.VideoResult
 	// InputSizeBytes and OutputSizeBytes are what the job read and wrote,
 	// recorded when it completed. SizeBytes is the file as it is now, which
 	// after a replacement in place is the output.
@@ -239,7 +240,7 @@ SELECT s.id AS file_source, a.id AS file_asset, ` + filePathSQL + ` AS file_path
 	}
 	query := `
 SELECT file_source, file_asset, file_path, file_size,
-	j.id, j.state, j.last_error, j.input_size_bytes, j.output_size_bytes,
+	j.id, j.state, j.last_error, j.video_result, j.input_size_bytes, j.output_size_bytes,
 	j.probe_format, j.probe_video_codec, j.probe_width, j.probe_height, j.probe_audio_codec, j.probe_audio_channels,
 	file_updated
 FROM (` + page + `)
@@ -249,11 +250,11 @@ ORDER BY ` + order
 	err = s.eachRow(ctx, "library files", query, args, func(rows *sql.Rows) error {
 		var file LibraryFile
 		var jobID sql.NullInt64
-		var state, lastError, updated sql.NullString
+		var state, lastError, videoResult, updated sql.NullString
 		var inputSize, outputSize, width, height, audioChannels sql.NullInt64
 		var format, videoCodec, audioCodec sql.NullString
 		if err := rows.Scan(&file.SourceID, &file.AssetID, &file.Path, &file.SizeBytes,
-			&jobID, &state, &lastError, &inputSize, &outputSize,
+			&jobID, &state, &lastError, &videoResult, &inputSize, &outputSize,
 			&format, &videoCodec, &width, &height, &audioCodec, &audioChannels, &updated); err != nil {
 			return err
 		}
@@ -261,6 +262,7 @@ ORDER BY ` + order
 		file.JobState = domain.JobState(state.String)
 		file.Status = FileStatusOf(file.JobState)
 		file.LastError = lastError.String
+		file.VideoResult = domain.VideoResult(videoResult.String)
 		file.InputSizeBytes = inputSize.Int64
 		file.OutputSizeBytes = outputSize.Int64
 		file.UpdatedAt = parseNullTime(updated)

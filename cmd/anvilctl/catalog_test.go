@@ -63,13 +63,13 @@ func TestLibraryAndFlowTables(t *testing.T) {
 			Name: "movies", Path: "/srv/media/movies", FlowID: 1, FlowName: "Default AV1", Files: 120,
 			Jobs: map[string]int64{"pending": 4, "retrying": 1, "running": 2, "complete": 90, "failed": 3}, SavedBytes: 5 << 30, LastScanAt: &scanned,
 		},
-		{Name: "usenet", Path: "/srv/downloads", Reprocess: true, FlowID: 2, FlowName: "Skip HEVC", Paused: true, Jobs: map[string]int64{}},
+		{Name: "usenet", Path: "/srv/downloads", FlowID: 2, FlowName: "Skip HEVC", Paused: true, Jobs: map[string]int64{}},
 	}}); err != nil {
 		t.Fatal(err)
 	}
 	text := out.String()
 	t.Log("\n" + text)
-	for _, value := range []string{"movies", "Default AV1", "active", "120", "/srv/media/movies", "usenet", "paused", "Skip HEVC", "Queued", "Running", "Failed", "/srv/downloads", "Reprocess", "yes"} {
+	for _, value := range []string{"movies", "Default AV1", "active", "120", "/srv/media/movies", "usenet", "paused", "Skip HEVC", "Queued", "Running", "Failed", "/srv/downloads"} {
 		if !strings.Contains(text, value) {
 			t.Errorf("libraries: missing %q\n%s", value, text)
 		}

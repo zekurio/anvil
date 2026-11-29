@@ -210,7 +210,7 @@ func (s Scanner) applyPlan(ctx context.Context, plan LibraryPlan) (ScanResult, e
 	}
 	applied, err := s.Store.ApplyLibraryScan(ctx, plan.ScanToken, store.ApplyScanInput{
 		SourcePaths: plan.SourcePaths, LibraryName: domain.LibraryName(plan.Library.Name),
-		RequeueExisting: plan.Library.Reprocess, Entries: entries, CompletedAt: now,
+		Entries: entries, CompletedAt: now,
 	})
 	if err != nil {
 		return result, fmt.Errorf("apply library scan: %w", err)

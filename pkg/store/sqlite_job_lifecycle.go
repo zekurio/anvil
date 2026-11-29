@@ -309,10 +309,15 @@ WHERE id = ? AND job_id = ? AND state = ?
 	if _, err := tx.ExecContext(ctx, `
 UPDATE jobs
 SET state = ?, lease_owner = '', lease_deadline = NULL, heartbeat_at = NULL,
-	last_error = '', input_size_bytes = ?, output_size_bytes = ?, updated_at = ?, completed_at = ?
+	last_error = '', input_size_bytes = ?, output_size_bytes = ?, updated_at = ?, completed_at = ?,
+	video_result = CASE WHEN ? = '' THEN video_result ELSE ? END
 WHERE id = ?
-`, string(domain.JobStateComplete), input.InputSizeBytes, input.OutputSizeBytes, encodeTime(now), encodeTime(now), int64(input.JobID)); err != nil {
+`, string(domain.JobStateComplete), input.InputSizeBytes, input.OutputSizeBytes, encodeTime(now), encodeTime(now),
+		string(input.VideoResult), string(input.VideoResult), int64(input.JobID)); err != nil {
 		return domain.Job{}, fmt.Errorf("complete occurrence job: %w", err)
+	}
+	if err := recordPublishedOutputTx(ctx, tx, job, now); err != nil {
+		return domain.Job{}, err
 	}
 	if input.FinalInputFingerprint != nil {
 		if job.AssetID != 0 {

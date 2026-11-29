@@ -5,11 +5,11 @@ import { appHref } from "../../lib/base";
 import { formatBitrate, formatBytes, formatCount, formatDateTime, formatDuration, formatRelative, formatSizeChange, joinDot } from "../../lib/format";
 import { useAppData } from "../../shell/data";
 import { Button, confirm, ErrorState, LoadingState, SheetSection, SideSheet } from "../../ui";
-import { cancelJobs, retryJobs } from "./actions";
+import { cancelJobs, requeueFiles, retryJobs } from "./actions";
 import { JobAttemptsSection } from "./JobAttempts";
 import { JobFlowSection, type NodeCatalog } from "./JobFlow";
 import { hasQuality, hasStreams, JobQualitySection, JobStreamsSection } from "./JobStreams";
-import { cancelable, channelLayout, publishSentence, retryable, savedLabel, stateLabel, stepLabel } from "./labels";
+import { alreadyProcessed, cancelable, channelLayout, processedByJob, publishSentence, retryable, savedLabel, stateLabel, stepLabel, videoResultSentence } from "./labels";
 import { Copyable, copyText, JobBadge, StepProgress } from "./parts";
 
 import "../layout/layout.css";
@@ -67,12 +67,14 @@ export function JobSheet(props: JobSheetProps) {
 
 function LoadedSheet(props: { detail: JobDetail; catalog: NodeCatalog; onClose: () => void }) {
   const { status } = useAppData();
-  const [busy, setBusy] = createSignal<"cancel" | "retry" | null>(null);
+  const [busy, setBusy] = createSignal<"cancel" | "retry" | "requeue" | null>(null);
   const job = () => props.detail.job;
   // The status poll is the fresher source; the detail's own figure covers the gap before it lists the job.
   const progress = () => status().running.find((running) => running.job_id === job().id) ?? props.detail.progress;
   const canCancel = () => cancelable(props.detail.status);
   const canRetry = () => retryable(props.detail.status, job().state, job().last_error);
+  // A file anvil produced: a requeue makes a forced job, which processes it anyway.
+  const canForce = () => props.detail.status === "skipped" && alreadyProcessed(job().last_error);
 
   const cancel = async () => {
     if (props.detail.status === "running" && !(await confirm({ title: "Cancel this job?", description: "The encode stops and its progress is lost. The source file is not changed.", confirmLabel: "Cancel job", cancelLabel: "Keep running", danger: true }))) return;
@@ -87,6 +89,12 @@ function LoadedSheet(props: { detail: JobDetail; catalog: NodeCatalog; onClose: 
     setBusy(null);
   };
 
+  const force = async () => {
+    setBusy("requeue");
+    await requeueFiles(job().library, [job().path]);
+    setBusy(null);
+  };
+
   return (
     <SideSheet
       title={fileName(job().path)}
@@ -94,7 +102,7 @@ function LoadedSheet(props: { detail: JobDetail; catalog: NodeCatalog; onClose: 
       icon="file-video"
       onClose={props.onClose}
       footer={
-        canCancel() || canRetry() ? (
+        canCancel() || canRetry() || canForce() ? (
           <>
             <Show when={canCancel()}>
               <Button size="sm" variant="danger" icon="square" busy={busy() === "cancel"} disabled={busy() !== null} onClick={cancel}>
@@ -107,12 +115,17 @@ function LoadedSheet(props: { detail: JobDetail; catalog: NodeCatalog; onClose: 
                 Retry job
               </Button>
             </Show>
+            <Show when={canForce()}>
+              <Button size="sm" icon="play" busy={busy() === "requeue"} disabled={busy() !== null} onClick={force}>
+                Process anyway
+              </Button>
+            </Show>
           </>
         ) : undefined
       }
     >
       <div class="av-jobhead">
-        <JobBadge status={props.detail.status} state={job().state} progress={progress()} message={job().last_error} />
+        <JobBadge status={props.detail.status} state={job().state} progress={progress()} message={job().last_error} videoResult={job().video_result} />
         <span class="av-muted">in</span>
         <a class="av-link" href={appHref(`/libraries/${encodeURIComponent(job().library)}`)}>
           {job().library}
@@ -204,6 +217,14 @@ function Summary(props: { detail: JobDetail }) {
             </>
           )}
         </Show>
+        <Show when={job().video_result}>
+          {(result) => (
+            <>
+              <dt>Video</dt>
+              <dd>{videoResultSentence(result())}</dd>
+            </>
+          )}
+        </Show>
         <Show when={input() > 0}>
           <dt>Size</dt>
           <dd class="av-mono">{output() > 0 ? joinDot(formatSizeChange(input(), output()), savedLabel(input(), output())) : formatBytes(input())}</dd>
@@ -238,6 +259,21 @@ function Summary(props: { detail: JobDetail }) {
           )}
         </Show>
       </dl>
+      <Show when={props.detail.status === "skipped" && alreadyProcessed(job().last_error)}>
+        <p class="av-note">
+          anvil produced this file, so it was not processed again.
+          <Show when={processedByJob(job().last_error)}>
+            {(id) => (
+              <>
+                {" "}
+                <a class="av-link" href={appHref(`/queue/${id()}`)}>
+                  Open job {id()}
+                </a>
+              </>
+            )}
+          </Show>
+        </p>
+      </Show>
       <Show when={job().last_error}>
         <div class="av-sub">
           <h4 class="av-sub-title">{props.detail.status === "failed" ? "Last error" : "Last message"}</h4>
