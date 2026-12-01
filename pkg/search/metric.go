@@ -52,8 +52,12 @@ func metricArgs(plan domain.EncodePlan, reference, encoded, logName string) []st
 		rate = "60"
 	}
 	threads := strconv.Itoa(max(plan.Threads, 1))
-	// Regenerate timestamps from frame order on both inputs. Frame counts are
-	// checked separately, so shortest/repeatlast cannot hide a truncated encode.
+	// Regenerate timestamps from frame order on both inputs. eof_action=pass
+	// keeps passing the encoded frames through once the reference ends, so the
+	// frame counter of -progress is every frame decoded from the encode, while
+	// the metric scores only the frames both inputs have. measureQuality checks
+	// both counts against the reference, which catches a truncated encode and
+	// an overlong one without a separate ffprobe -count_frames.
 	normalize := "format=" + metricPixelFormat(plan)
 	modelArg := ""
 	if plan.Metric == domain.QualityMetricVMAF {
@@ -74,10 +78,11 @@ func metricArgs(plan domain.EncodePlan, reference, encoded, logName string) []st
 	if plan.Metric == domain.QualityMetricXPSNR {
 		metric = "xpsnr=stats_file=" + logName
 	}
-	graph := "[0:v]" + normalize + "[dist];[1:v]" + refFilter + normalize + "[ref];[dist][ref]" + metric + ":shortest=1:repeatlast=0"
+	graph := "[0:v]" + normalize + "[dist];[1:v]" + refFilter + normalize + "[ref];[dist][ref]" + metric + ":eof_action=pass:repeatlast=0"
 	// The decoders get the thread budget too; leaving them single-threaded
 	// makes 4K HEVC/AV1 scoring decode-bound well before libvmaf is saturated.
-	return []string{"-hide_banner", "-nostdin", "-xerror", "-threads", threads, "-r", rate, "-i", encoded,
+	return []string{"-hide_banner", "-nostdin", "-xerror", "-nostats", "-stats_period", "5", "-progress", "pipe:1",
+		"-threads", threads, "-r", rate, "-i", encoded,
 		"-threads", threads, "-r", rate, "-i", reference, "-filter_complex_threads", threads,
 		"-filter_complex", graph, "-an", "-sn", "-dn", "-f", "null", "-"}
 }
@@ -131,19 +136,40 @@ func minimallyScale(width, height, targetWidth, targetHeight int) string {
 	return strconv.Itoa(targetWidth) + ":-2"
 }
 
-func measureQuality(ctx context.Context, runner process.Runner, plan domain.EncodePlan, ref sample, encoded, dir string, binary string) (float64, error) {
-	logName := "metric.json"
+// metricLogName is the metric log of one encoded sample, named after it so
+// that samples scored at the same time never share a log.
+func metricLogName(plan domain.EncodePlan, encoded string) string {
+	base := strings.TrimSuffix(filepath.Base(encoded), filepath.Ext(encoded))
 	if plan.Metric == domain.QualityMetricXPSNR {
-		logName = "metric.log"
+		return base + ".xpsnr.log"
 	}
+	return base + ".vmaf.json"
+}
+
+// measureQuality scores encoded against ref. The log is written to dir and
+// removed again once read.
+func measureQuality(ctx context.Context, runner process.Runner, plan domain.EncodePlan, ref sample, encoded, dir string, binary string) (score float64, err error) {
+	logName := metricLogName(plan, encoded)
 	path := filepath.Join(dir, logName)
 	// A successful process without a new metric file must not reuse old scores.
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return 0, fmt.Errorf("clear metric log: %w", err)
 	}
-	_, err := runner.Run(ctx, process.Command{Name: binary, Args: metricArgs(plan, ref.path, encoded, logName), Dir: dir})
+	defer func() {
+		if removeErr := os.Remove(path); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			err = errors.Join(err, fmt.Errorf("remove metric log: %w", removeErr))
+		}
+	}()
+	result, err := runner.Run(ctx, process.Command{Name: binary, Args: metricArgs(plan, ref.path, encoded, logName), Dir: dir, RequireFullStdout: true})
 	if err != nil {
 		return 0, err
+	}
+	frames, err := progressFrames(result.Stdout)
+	if err != nil {
+		return 0, err
+	}
+	if frames != ref.frames {
+		return 0, fmt.Errorf("encoded sample has %d frames, expected %d", frames, ref.frames)
 	}
 	info, err := os.Stat(path)
 	if err != nil {
@@ -160,6 +186,26 @@ func measureQuality(ctx context.Context, runner process.Runner, plan domain.Enco
 		return parseXPSNR(data, ref.frames)
 	}
 	return parseVMAF(data, ref.frames)
+}
+
+// progressFrames is the last frame counter of ffmpeg's -progress output.
+func progressFrames(stdout []byte) (int, error) {
+	frames := -1
+	for line := range strings.Lines(string(stdout)) {
+		value, ok := strings.CutPrefix(strings.TrimSpace(line), "frame=")
+		if !ok {
+			continue
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || n < 0 {
+			return 0, fmt.Errorf("invalid metric frame count %q", value)
+		}
+		frames = n
+	}
+	if frames < 0 {
+		return 0, errors.New("metric output has no frame count")
+	}
+	return frames, nil
 }
 
 func parseVMAF(data []byte, frames int) (float64, error) {

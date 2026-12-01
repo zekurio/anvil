@@ -126,6 +126,9 @@ func BuildPlanFromRequest(request BuildPlanRequest) (domain.EncodePlan, error) {
 			Primaries: inputVideo.ColorPrimaries,
 		},
 	}
+	if request.Probe != nil {
+		plan.InputDurationSeconds = request.Probe.DurationSeconds
+	}
 	if inputVideoFound {
 		plan.VideoSelectionApplied = true
 		plan.VideoStreamIndex = inputVideo.Index

@@ -5,18 +5,41 @@
 With a quality target, Anvil looks for the highest integer CRF between Lowest
 CRF and Highest CRF that still meets the target. It measures the upper
 endpoint first, then the midpoint. After that it estimates the next CRF from
-the last two scores. Estimates get a fixed budget, the number of bisections the
+the tightest bracket it has measured: the highest passing and the lowest
+failing CRF, or the two measured CRFs nearest the open range when one side is
+still missing. Between a passing and a failing VMAF score the estimate follows
+the log of the loss, 100 minus the score, which tracks how VMAF flattens
+towards 100. XPSNR, already in dB, and estimates outside a bracket use a
+straight line. Estimates get a fixed budget, the number of bisections the
 original range would need. A flat or reversed slope, or a spent budget, falls
 back to plain bisection. Good estimates converge fast, and a bad score curve
 still can't drag the search through every CRF.
 
+Anvil also starts from what it learned. Before a search it looks at up to 50
+recent completed jobs in the same library that encoded a source with the same
+codec and frame size, and keeps the searches that used the same encoder,
+preset, bit depth, encoder arguments, metric, and target, and ended at the
+quality edge rather than a forced CRF. Matches in the input's own folder, such
+as the other episodes of a season, win over the rest of the library. The
+median CRF of the 5 most recent matches is the hint. Without Samples to test,
+the hint is the first trial instead of Highest CRF. With it, the hint follows
+the first trial when Highest CRF fails. The next trial checks the hint's
+neighbour: one CRF up when the hint passed, one down when it failed, so a
+correct hint ends the search in two trials. The hint picks at most two trials
+and never decides a result. A hint outside the CRF range is ignored, and a
+failed lookup only starts the search cold. The search output kept in the
+checkpoint names the hint, or the error of a failed lookup.
+
 The search assumes quality and size both drop as CRF rises, and it only
 accepts CRFs it actually measured. The winner also has to meet the smallest
-saving worth encoding. If nothing fits, Anvil copies the video stream. With
-"Encode anyway" it also searches the size boundary, then picks the best
-measured quality within the size limit, or the best measured quality overall
-if no candidate fits the limit. A failed process or score always fails the
-attempt, in that mode too.
+saving worth encoding, so a measured CRF whose clips are too large rules out
+every lower CRF. When that CRF also misses the target, nothing can fit and the
+search stops there. If nothing fits, Anvil copies the video stream. With
+"Encode anyway" it also searches the size boundary, starting from the bounds
+the quality search already measured, then picks the best measured quality
+within the size limit, or the best measured quality overall if no candidate
+fits the limit. A failed process or score always fails the attempt, in that
+mode too.
 
 Samples to take are evenly spaced. Zero takes one sample per 12 minutes of
 input, rounded up, and the sample length defaults to `20s`. When the samples
@@ -27,7 +50,21 @@ as the final encode. Anvil regenerates sample timestamps at the reported frame
 rate, or 25 fps when that is unknown, so cutting reordered GOPs leaves no gaps.
 Final encodes keep the source timeline and pass every source frame to the
 encoder, so duplicate-timestamp and VFR sources come out full length. Each
-encoded clip must decode to the same frame count as its reference.
+encoded clip must decode to the same frame count as its reference. The metric
+run checks that itself: it counts every frame decoded from the clip, and the
+metric must have scored exactly as many frames as the reference has.
+
+Samples are cut, encoded, and scored side by side within the job's thread
+budget, and results stay in sample order. Up to 4 clips are cut at once. With
+a software encoder, below 8 threads one clip encodes at a time with all of
+them; from 8 threads clips encode side by side with about 4 threads each, or
+8 above 1080p, at most 4 at once, or 2 above 1080p, and scoring follows the
+encodes. With a hardware encoder the GPU encodes one clip at a time while the
+CPU scores the clips already done, splitting the job's threads between the
+GPU job's software decoder and the scoring pool. XPSNR runs on one thread, so
+up to one clip per scoring thread runs at once. VMAF runs on all scoring
+threads below 8, and with about 4 threads per clip from 8. The first failure
+stops every process still running.
 
 Samples to test cuts the cost of a search over many samples. The
 first test, at Highest CRF, encodes and scores every sample, and the rest of

@@ -66,4 +66,29 @@ func TestMetricArgsScaleModelAndRate(t *testing.T) {
 	if !containsPair(xpsnr, "-r", "60") {
 		t.Fatalf("xpsnr rate = %q", xpsnr)
 	}
+	// The encode's surplus frames pass through to the frame counter of
+	// -progress instead of being cut, so an overlong encode is caught.
+	for _, args := range [][]string{vmaf, xpsnr} {
+		graph := args[slices.Index(args, "-filter_complex")+1]
+		if !strings.HasSuffix(graph, ":eof_action=pass:repeatlast=0") || strings.Contains(graph, "shortest") {
+			t.Fatalf("graph = %q", graph)
+		}
+		if !containsPair(args, "-progress", "pipe:1") || !slices.Contains(args, "-nostats") {
+			t.Fatalf("args = %q", args)
+		}
+	}
+}
+
+func TestMetricLogNamesAreUniquePerSample(t *testing.T) {
+	vmaf := domain.EncodePlan{Metric: domain.QualityMetricVMAF}
+	xpsnr := domain.EncodePlan{Metric: domain.QualityMetricXPSNR}
+	names := map[string]bool{
+		metricLogName(vmaf, "/scratch/candidate-28-0.mkv"):  true,
+		metricLogName(vmaf, "/scratch/candidate-28-1.mkv"):  true,
+		metricLogName(vmaf, "/scratch/candidate-29-0.mkv"):  true,
+		metricLogName(xpsnr, "/scratch/candidate-28-0.mkv"): true,
+	}
+	if len(names) != 4 || !names["candidate-28-0.vmaf.json"] || !names["candidate-28-0.xpsnr.log"] {
+		t.Fatalf("names = %v", names)
+	}
 }
