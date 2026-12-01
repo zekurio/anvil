@@ -90,11 +90,14 @@ type VideoProfile struct {
 	BitDepth    int
 	// QualityMode is search unless set to fixed; CRF is only read in fixed
 	// mode, where no samples are measured and no savings floor applies.
-	QualityMode        VideoQualityMode
-	CRF                int
-	CRFMin             int
-	CRFMax             int
-	Samples            int
+	QualityMode VideoQualityMode
+	CRF         int
+	CRFMin      int
+	CRFMax      int
+	Samples     int
+	// HardestSamples is how many of the samples the search keeps after the
+	// first test scores them all; 0 keeps every sample.
+	HardestSamples     int
 	SampleDuration     time.Duration
 	Metric             QualityMetric
 	Target             float64

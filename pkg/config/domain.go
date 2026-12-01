@@ -190,6 +190,7 @@ func (p ProfileConfig) ToDomain() domain.Profile {
 			CRFMin:             p.Video.CRFMin,
 			CRFMax:             p.Video.CRFMax,
 			Samples:            p.Video.Samples,
+			HardestSamples:     p.Video.HardestSamples,
 			SampleDuration:     p.Video.SampleDuration.Duration,
 			Metric:             domain.QualityMetric(p.Video.Metric),
 			Target:             p.Video.Target,

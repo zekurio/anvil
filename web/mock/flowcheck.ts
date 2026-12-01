@@ -361,6 +361,7 @@ const CHECKS: Record<string, (o: Options) => Problem[]> = {
     const problems: Problem[] = [];
     if (o.number("crf_min") > o.number("crf_max")) problems.push({ field: "crf_min", message: "Must be less than or equal to Highest CRF." });
     if (o.number("sample_duration") <= 0) problems.push({ field: "sample_duration", message: "Must be positive." });
+    if (o.number("samples") > 0 && o.number("hardest_samples") > o.number("samples")) problems.push({ field: "hardest_samples", message: "Must not be more than the samples taken." });
     const args = encoderArgsRule(o.list("ffmpeg_args"));
     if (args) problems.push({ field: "ffmpeg_args", message: args });
     if (o.text("metric") === "xpsnr" && o.number("target") === 0) problems.push({ field: "target", message: 'Must be set when metric is "xpsnr" (typical targets are 35-50).' });

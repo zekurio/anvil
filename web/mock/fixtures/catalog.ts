@@ -387,10 +387,27 @@ export const NODE_TYPES: NodeType[] = [
         },
       ]),
       section(
+        "Search",
+        [
+          { key: "samples", label: "Samples to take", type: "int", hint: "Spread evenly. 0 takes one per 12 minutes of runtime.", default: 0, min: 0, max: 100, mono: true, half: true, visible_when: search() },
+          { key: "sample_duration", label: "Sample length", type: "duration", default: "20s", mono: true, half: true, visible_when: search() },
+          {
+            key: "hardest_samples",
+            label: "Samples to test",
+            type: "int",
+            hint: "The first test scores every sample, and the rest of the search tests only this many of the lowest scorers. 0 tests all.",
+            default: 0,
+            min: 0,
+            max: 100,
+            mono: true,
+            visible_when: search(),
+          },
+        ],
+        { collapsible: true },
+      ),
+      section(
         "Advanced",
         [
-          { key: "samples", label: "Samples per quality value", type: "int", hint: "0 uses one sample per 12 minutes of runtime.", default: 0, min: 0, max: 100, mono: true, half: true, visible_when: search() },
-          { key: "sample_duration", label: "Sample length", type: "duration", default: "20s", mono: true, half: true, visible_when: search() },
           encoderField("ffmpeg_args", { key: "ffmpeg_args", label: "Extra encoder arguments", type: "string_list", pairs: true, default: [], mono: true }),
         ],
         { collapsible: true, collapsed: true },

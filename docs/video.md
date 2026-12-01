@@ -18,16 +18,28 @@ measured quality within the size limit, or the best measured quality overall
 if no candidate fits the limit. A failed process or score always fails the
 attempt, in that mode too.
 
-Samples are evenly spaced. Zero samples per CRF takes one sample per 12
-minutes of input, rounded up, and the sample length defaults to `20s`. When
-the samples would cover 85% or more of the input, Anvil scores the whole video
-once instead. It cuts clips at seekable keyframes, so a clip can include
+Samples to take are evenly spaced. Zero takes one sample per 12 minutes of
+input, rounded up, and the sample length defaults to `20s`. When the samples
+would cover 85% or more of the input, Anvil scores the whole video once
+instead. It cuts clips at seekable keyframes, so a clip can include
 preroll. Every candidate reuses the same clips and the same encoder settings
 as the final encode. Anvil regenerates sample timestamps at the reported frame
 rate, or 25 fps when that is unknown, so cutting reordered GOPs leaves no gaps.
 Final encodes keep the source timeline and pass every source frame to the
 encoder, so duplicate-timestamp and VFR sources come out full length. Each
 encoded clip must decode to the same frame count as its reference.
+
+Samples to test cuts the cost of a search over many samples. The
+first test, at Highest CRF, encodes and scores every sample, and the rest of
+the search measures only that many of the lowest scorers. The first test
+also counts as a trial on the kept samples, so no clip is encoded twice at
+the same CRF. With 10 samples, 3 kept, and 5 trials, the search encodes 22
+clips instead of 50. The score and the saving both come from the kept
+samples, so the hardest scenes decide the quality, and the saving estimate
+describes those scenes, not the whole file. Zero tests every sample. So does
+a value at or above the number of samples a file gets, and so does the
+whole-file sample of a short input. With a fixed sample count the value
+can't be higher than that count.
 
 VMAF uses ab-av1's default model and scaling. Sources smaller than 1728x972
 get bicubic upscaling to 1080p. Sources larger than 2560x1440 use the
@@ -43,7 +55,8 @@ Savings compare the total bytes of the encoded clips with the reference clips.
 Both are video-only Matroska clips, container overhead included. Audio,
 subtitles, and attachments don't count. Sample estimates guarantee neither
 whole-file quality nor final file size. The checkpoint stores every candidate
-CRF, score, and size ratio, and each command writes a per-attempt process log.
+CRF, score, and size ratio, plus each sample's screening score and which
+samples were kept, and each command writes a per-attempt process log.
 An interrupted search starts over. A finished one resumes from its checkpoint.
 
 ## Fixed CRF

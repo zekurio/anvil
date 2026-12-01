@@ -158,12 +158,12 @@ func videoEncodeNode() nodeDef {
 						VisibleWhen: search(),
 					},
 				}},
-				{Title: "Advanced", Collapsible: true, Collapsed: true, Fields: []Field{
+				{Title: "Search", Collapsible: true, Fields: []Field{
 					{
 						Key:         "samples",
-						Label:       "Samples per quality value",
+						Label:       "Samples to take",
 						Type:        FieldInt,
-						Hint:        "0 uses one sample per 12 minutes of runtime.",
+						Hint:        "Spread evenly. 0 takes one per 12 minutes of runtime.",
 						Default:     0,
 						Min:         bound(0),
 						Max:         bound(config.MaxVideoSamples),
@@ -180,6 +180,19 @@ func videoEncodeNode() nodeDef {
 						Half:        true,
 						VisibleWhen: search(),
 					},
+					{
+						Key:         "hardest_samples",
+						Label:       "Samples to test",
+						Type:        FieldInt,
+						Hint:        "The first test scores every sample, and the rest of the search tests only this many of the lowest scorers. 0 tests all.",
+						Default:     0,
+						Min:         bound(0),
+						Max:         bound(config.MaxVideoSamples),
+						Mono:        true,
+						VisibleWhen: search(),
+					},
+				}},
+				{Title: "Advanced", Collapsible: true, Collapsed: true, Fields: []Field{
 					{
 						Key:   "ffmpeg_args",
 						Label: "Extra encoder arguments",
@@ -202,6 +215,7 @@ func videoEncodeNode() nodeDef {
 				CRFMin:            settings.CRFMin,
 				CRFMax:            settings.CRFMax,
 				Samples:           settings.Samples,
+				HardestSamples:    settings.HardestSamples,
 				SampleDuration:    config.Duration{Duration: settings.SampleDuration},
 				Metric:            string(settings.Metric),
 				Target:            settings.Target,
@@ -342,6 +356,7 @@ func encodeSettings(o options) domain.VideoProfile {
 		CRFMin:             o.whole("crf_min"),
 		CRFMax:             o.whole("crf_max"),
 		Samples:            o.whole("samples"),
+		HardestSamples:     o.whole("hardest_samples"),
 		SampleDuration:     o.span("sample_duration"),
 		Metric:             domain.QualityMetric(o.text("metric")),
 		Target:             o.number("target"),

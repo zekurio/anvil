@@ -255,6 +255,7 @@ func encodeOptions(settings domain.VideoProfile) map[string]any {
 		values["on_no_fit"] = "encode"
 	}
 	values["samples"] = settings.Samples
+	values["hardest_samples"] = settings.HardestSamples
 	values["sample_duration"] = settings.SampleDuration.String()
 	return values
 }

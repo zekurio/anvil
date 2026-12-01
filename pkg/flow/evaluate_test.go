@@ -342,7 +342,7 @@ func TestEvaluateActionNodesSetTheirPartOfTheProfile(t *testing.T) {
 		newNode("encode", typeVideoEncode, map[string]any{
 			"codec": "hevc", "accelerator": "qsv", "preset": "veryslow", "bit_depth": "8",
 			"metric": "xpsnr", "target": 42.5, "crf_min": 20, "crf_max": 30, "min_savings_percent": 35,
-			"on_no_fit": "encode", "samples": 4, "sample_duration": "30s", "ffmpeg_args": []string{"-look_ahead_depth", "1"},
+			"on_no_fit": "encode", "samples": 4, "hardest_samples": 2, "sample_duration": "30s", "ffmpeg_args": []string{"-look_ahead_depth", "1"},
 		}),
 		newNode("crop", typeVideoCrop, map[string]any{
 			"min_retained_area_percent": 60.5, "samples": 8, "frame_count": 120, "seek_offsets": []string{"5m", "1h10m"},
@@ -361,7 +361,7 @@ func TestEvaluateActionNodesSetTheirPartOfTheProfile(t *testing.T) {
 	want := baseProfile()
 	want.Video = domain.VideoProfile{
 		Codec: "hevc", Accelerator: "qsv", Preset: "veryslow", BitDepth: 8,
-		CRFMin: 20, CRFMax: 30, Samples: 4, SampleDuration: 30 * time.Second,
+		CRFMin: 20, CRFMax: 30, Samples: 4, HardestSamples: 2, SampleDuration: 30 * time.Second,
 		Metric: domain.QualityMetricXPSNR, Target: 42.5, MinSavingsPercent: 35,
 		ForceEncodeOnNoFit: true, FFmpegArgs: []string{"-look_ahead_depth", "1"},
 	}

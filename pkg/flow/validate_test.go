@@ -559,6 +559,12 @@ func TestValidateOptions(t *testing.T) {
 			want:     []Issue{problem("n", "samples", "Must be between 0 and 100.")},
 		},
 		{
+			name:     "config rule: hardest samples within samples",
+			nodeType: typeVideoEncode,
+			options:  `{"samples": 3, "hardest_samples": 4}`,
+			want:     []Issue{problem("n", "hardest_samples", "Must not be more than the samples taken.")},
+		},
+		{
 			// megabytes * MiB must not overflow int64 and invert the branch.
 			name:     "file size is bounded",
 			nodeType: typeCheckFileSize,

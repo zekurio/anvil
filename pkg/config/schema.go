@@ -246,9 +246,13 @@ type VideoConfig struct {
 	CRFMin int `toml:"crf_min"`
 	// Highest search CRF; integer no lower than crf_min.
 	CRFMax int `toml:"crf_max"`
-	// Fixed sample count per CRF; 0 uses one per 12 minutes, rounded up;
-	// integer from 0 through 100. Short inputs use one whole-file sample.
+	// Search sample count; 0 uses one per 12 minutes, rounded up; integer
+	// from 0 through 100. Short inputs use one whole-file sample.
 	Samples int `toml:"samples"`
+	// Samples the search keeps after its first CRF scores them all, the
+	// lowest scorers; 0 keeps every sample; integer from 0 through 100, no
+	// more than samples when samples is set.
+	HardestSamples int `toml:"hardest_samples"`
 	// Length of each search sample; positive Go duration, default "20s".
 	SampleDuration Duration `toml:"sample_duration"`
 	// Quality metric measured by FFmpeg; "vmaf" or "xpsnr".

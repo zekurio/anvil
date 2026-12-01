@@ -64,6 +64,7 @@ type rawVideoConfig struct {
 	CRFMax             *int                           `toml:"crf_max"`
 	SampleDuration     *Duration                      `toml:"sample_duration"`
 	Samples            *int                           `toml:"samples"`
+	HardestSamples     int                            `toml:"hardest_samples"`
 	Metric             string                         `toml:"metric"`
 	Target             *float64                       `toml:"target"`
 	MinSavingsPercent  *float64                       `toml:"min_savings_percent"`

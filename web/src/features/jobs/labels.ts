@@ -244,12 +244,15 @@ export interface CrfSelection {
   metric?: string;
   score?: number;
   trials?: number;
+  /** Set when the search kept only the hardest of its samples. */
+  samples?: number;
+  kept_samples?: number;
   skip_reason?: string;
   forced_reason?: string;
 }
 
 export interface QualitySummary {
-  /** "Fixed CRF 24", "CRF 31 · VMAF 95.2 · 6 trials", or "Video copied, not encoded". */
+  /** "Fixed CRF 24", "CRF 31 · VMAF 95.2 · 6 trials · hardest 3 of 10 samples", or "Video copied, not encoded". */
   headline: string;
   /** The daemon's reason for a skipped or forced encode. */
   note?: string;
@@ -260,7 +263,12 @@ const metricLabel = (metric: string | undefined) => (metric ? metric.toUpperCase
 export function qualityOfSelection(selection: CrfSelection): QualitySummary {
   if (selection.skip_reason) return { headline: "Video copied, not encoded", note: selection.skip_reason };
   if (selection.mode === "fixed") return { headline: `Fixed CRF ${selection.crf}` };
-  const headline = joinDot(`CRF ${selection.crf}`, selection.score ? `${metricLabel(selection.metric)} ${selection.score.toFixed(1)}` : "", selection.trials ? plural(selection.trials, "trial") : "");
+  const headline = joinDot(
+    `CRF ${selection.crf}`,
+    selection.score ? `${metricLabel(selection.metric)} ${selection.score.toFixed(1)}` : "",
+    selection.trials ? plural(selection.trials, "trial") : "",
+    selection.kept_samples && selection.samples ? `hardest ${selection.kept_samples} of ${selection.samples} samples` : "",
+  );
   return { headline, note: selection.forced_reason };
 }
 

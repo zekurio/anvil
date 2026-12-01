@@ -118,6 +118,25 @@ func TestProblemsBoundTheWorkOfAJob(t *testing.T) {
 	if got := video.Problems(); len(got) != 0 {
 		t.Fatalf("video Problems() at the bound = %+v", got)
 	}
+
+	video.HardestSamples = MaxVideoSamples + 1
+	want = []Problem{{Field: "hardest_samples", Rule: "must be between 0 and 100"}}
+	if got := video.Problems(); !slices.EqualFunc(got, want, sameProblem) {
+		t.Fatalf("video Problems() = %+v, want %+v", got, want)
+	}
+	video.Samples, video.HardestSamples = 3, 4
+	want = []Problem{{Field: "hardest_samples", Rule: "must not be more than the samples taken"}}
+	if got := video.Problems(); !slices.EqualFunc(got, want, sameProblem) {
+		t.Fatalf("video Problems() = %+v, want %+v", got, want)
+	}
+	// Automatic sampling decides the count per file, and a file with fewer
+	// samples keeps them all.
+	for _, samples := range []int{0, 3} {
+		video.Samples, video.HardestSamples = samples, 3
+		if got := video.Problems(); len(got) != 0 {
+			t.Fatalf("video Problems() with %d samples = %+v", samples, got)
+		}
+	}
 }
 
 func sameProblem(a, b Problem) bool {
