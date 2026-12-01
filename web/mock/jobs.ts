@@ -124,6 +124,8 @@ interface Quality {
   metric?: string;
   score?: number;
   trials?: number;
+  samples?: number;
+  kept_samples?: number;
   skip_reason?: string;
   forced_reason?: string;
 }
@@ -134,7 +136,8 @@ function quality(file: MockFile, flow: JobFlow | undefined): Quality {
   const encode = flow?.graph.nodes.find((n) => n.type === "video.encode" && flow.path.includes(n.id));
   if (encode?.options?.rate_control === "crf") return { mode: "fixed", crf: Number(encode.options.crf ?? 24) };
   if (file.source_id % 17 === 0) return { mode: "search", crf: 38, metric: "vmaf", score: 93.1, trials: 7, forced_reason: "CRF search found no candidate satisfying quality and size constraints; forcing encode with best tested CRF 38" };
-  return { mode: "search", crf: 27 + (file.source_id % 8), metric: "vmaf", score: Number((95 + (file.source_id % 7) / 10).toFixed(1)), trials: 4 + (file.source_id % 4) };
+  const screened = file.source_id % 3 === 0 ? { samples: 10, kept_samples: 3 } : {};
+  return { mode: "search", crf: 27 + (file.source_id % 8), metric: "vmaf", score: Number((95 + (file.source_id % 7) / 10).toFixed(1)), trials: 4 + (file.source_id % 4), ...screened };
 }
 
 function searchContext(chosen: Quality) {
@@ -226,7 +229,7 @@ function attempts(file: MockFile, flow: JobFlow | undefined): { attempts: Attemp
         }
       }
       if (name === "crf-search") {
-        const summary = chosen.skip_reason ? `video encode skipped: ${chosen.skip_reason}` : chosen.mode === "fixed" ? `fixed CRF ${chosen.crf}, search skipped` : (chosen.forced_reason ?? `selected CRF ${chosen.crf} (${chosen.metric} ${chosen.score?.toFixed(2)}, ${chosen.trials} trials)`);
+        const summary = chosen.skip_reason ? `video encode skipped: ${chosen.skip_reason}` : chosen.mode === "fixed" ? `fixed CRF ${chosen.crf}, search skipped` : (chosen.forced_reason ?? `selected CRF ${chosen.crf} (${chosen.metric} ${chosen.score?.toFixed(2)}, ${chosen.trials} trials${chosen.kept_samples ? `, hardest ${chosen.kept_samples} of ${chosen.samples} samples` : ""})`);
         event("artifact", "crf-selection", summary, { payload: jsonPayload(chosen) });
       }
     }

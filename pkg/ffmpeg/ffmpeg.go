@@ -104,6 +104,7 @@ func BuildPlanFromRequest(request BuildPlanRequest) (domain.EncodePlan, error) {
 		CRFMin:               video.CRFMin,
 		CRFMax:               video.CRFMax,
 		SearchSamples:        video.Samples,
+		SearchHardestSamples: video.HardestSamples,
 		SearchSampleDuration: video.SampleDuration,
 		Metric:               video.Metric,
 		Target:               video.Target,

@@ -15,6 +15,7 @@ coverage.out
 .env.*
 !.env.example
 .direnv/
+.devenv/
 .vscode/
 .idea/
 

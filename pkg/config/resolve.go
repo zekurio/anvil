@@ -269,6 +269,7 @@ func resolveProfile(name string, raw rawProfileConfig) (ProfileConfig, error) {
 			CRFMin:             valueOr(raw.Video.CRFMin, encoder.Quality.SearchMin),
 			CRFMax:             valueOr(raw.Video.CRFMax, encoder.Quality.SearchMax),
 			Samples:            valueOr(raw.Video.Samples, 0),
+			HardestSamples:     raw.Video.HardestSamples,
 			SampleDuration:     valueOr(raw.Video.SampleDuration, Duration{Duration: 20 * time.Second}),
 			Metric:             metric,
 			Target:             target,

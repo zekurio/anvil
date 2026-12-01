@@ -113,14 +113,36 @@ func (s FFmpeg) Search(ctx context.Context, plan domain.EncodePlan, scratchDir s
 	if err != nil {
 		return result, err
 	}
-	return searchCRF(ctx, plan, func(ctx context.Context, crf int) (domain.SearchCandidate, error) {
+	var screening *domain.SampleScreening
+	var screened domain.SearchCandidate
+	if keep := plan.SearchHardestSamples; keep > 0 && keep < len(samples) {
+		var found domain.SampleScreening
+		samples, found, screened, err = screenSamples(ctx, runner, plan, samples, dir, keep, bin)
+		if err != nil {
+			return result, err
+		}
+		screening = &found
+	}
+	result, err = searchCRF(ctx, plan, func(ctx context.Context, crf int) (domain.SearchCandidate, error) {
+		// The screening already measured the kept samples at its CRF.
+		if screening != nil && crf == screening.CRF {
+			return screened, nil
+		}
 		return measureCandidate(ctx, runner, plan, samples, dir, crf, bin)
 	})
+	if screening != nil {
+		result.Screening = screening
+		result.RawOutput = screeningSummary(plan.Metric, *screening) + result.RawOutput
+	}
+	return result, err
 }
 
 func validatePlan(plan domain.EncodePlan) error {
 	if strings.TrimSpace(plan.InputPath) == "" {
 		return errors.New("search input path is required")
+	}
+	if plan.SearchHardestSamples < 0 {
+		return errors.New("search hardest sample count must be non-negative")
 	}
 	if plan.CRFMin < 0 || plan.CRFMax < plan.CRFMin || plan.CRFMax > 255 {
 		return errors.New("search CRF range must be ordered and between 0 and 255")
@@ -388,13 +410,17 @@ const SelectionArtifact = "crf-selection"
 
 type selectionPayload struct {
 	// Mode is "search" or "fixed".
-	Mode         domain.VideoQualityMode `json:"mode"`
-	CRF          int                     `json:"crf"`
-	Metric       domain.QualityMetric    `json:"metric,omitempty"`
-	Score        float64                 `json:"score,omitempty"`
-	Trials       int                     `json:"trials,omitempty"`
-	SkipReason   string                  `json:"skip_reason,omitempty"`
-	ForcedReason string                  `json:"forced_reason,omitempty"`
+	Mode   domain.VideoQualityMode `json:"mode"`
+	CRF    int                     `json:"crf"`
+	Metric domain.QualityMetric    `json:"metric,omitempty"`
+	Score  float64                 `json:"score,omitempty"`
+	Trials int                     `json:"trials,omitempty"`
+	// Samples and KeptSamples are set when the search kept only the
+	// hardest of its samples.
+	Samples      int    `json:"samples,omitempty"`
+	KeptSamples  int    `json:"kept_samples,omitempty"`
+	SkipReason   string `json:"skip_reason,omitempty"`
+	ForcedReason string `json:"forced_reason,omitempty"`
 }
 
 // Artifact records which CRF the encode uses and why, so an attempt reads
@@ -415,6 +441,11 @@ func (Block) Artifact(job *pipeline.JobContext) (pipeline.ArtifactReport, bool) 
 	if result.Metric == domain.QualityMetricXPSNR {
 		payload.Score = result.XPSNR
 	}
+	screened := ""
+	if result.Screening != nil {
+		payload.Samples, payload.KeptSamples = len(result.Screening.Scores), len(result.Screening.Kept)
+		screened = fmt.Sprintf(", hardest %d of %d samples", payload.KeptSamples, payload.Samples)
+	}
 	var message string
 	switch {
 	case result.SkipVideoEncode:
@@ -426,7 +457,7 @@ func (Block) Artifact(job *pipeline.JobContext) (pipeline.ArtifactReport, bool) 
 	case result.ForcedVideoEncodeReason != "":
 		message = result.ForcedVideoEncodeReason
 	default:
-		message = fmt.Sprintf("selected CRF %d (%s %.2f, %d trials)", result.CRF, result.Metric, payload.Score, payload.Trials)
+		message = fmt.Sprintf("selected CRF %d (%s %.2f, %d trials%s)", result.CRF, result.Metric, payload.Score, payload.Trials, screened)
 	}
 	return pipeline.ArtifactReport{Name: SelectionArtifact, Message: message, Payload: payload}, true
 }

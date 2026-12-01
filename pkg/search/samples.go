@@ -1,6 +1,7 @@
 package search
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,7 +9,9 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/zekurio/anvil/pkg/domain"
@@ -95,13 +98,98 @@ func prepareSamples(ctx context.Context, runner process.Runner, plan domain.Enco
 	return samples, nil
 }
 
+// measurement is one sample encoded at one CRF.
+type measurement struct {
+	score                    float64
+	inputBytes, encodedBytes int64
+}
+
 func measureCandidate(ctx context.Context, runner process.Runner, plan domain.EncodePlan, samples []sample, dir string, crf int, bin tools) (domain.SearchCandidate, error) {
-	// evaluate in search.go stamps the CRF on the returned candidate.
+	measured, err := measureSamples(ctx, runner, plan, samples, dir, crf, bin)
+	if err != nil {
+		return domain.SearchCandidate{}, err
+	}
+	return combine(measured), nil
+}
+
+// combine makes one candidate of a CRF's sample measurements: the mean
+// score, and the encoded size of all samples against their references.
+// evaluate in search.go stamps the CRF on it.
+func combine(measured []measurement) domain.SearchCandidate {
 	var candidate domain.SearchCandidate
 	var inputBytes, encodedBytes int64
+	for _, m := range measured {
+		candidate.Score += m.score / float64(len(measured))
+		inputBytes += m.inputBytes
+		encodedBytes += m.encodedBytes
+	}
+	candidate.EncodedPercent = 100 * float64(encodedBytes) / float64(inputBytes)
+	return candidate
+}
+
+// screenSamples measures every sample at the highest CRF, the value the
+// search tries first, and keeps the keep lowest scorers. The search measures
+// only those from then on, and takes the returned candidate, the kept
+// samples at that CRF, as its first trial instead of encoding them again.
+// Lowest quality makes the differences between samples largest, which is
+// what makes the highest CRF the one to rank them at.
+func screenSamples(ctx context.Context, runner process.Runner, plan domain.EncodePlan, samples []sample, dir string, keep int, bin tools) ([]sample, domain.SampleScreening, domain.SearchCandidate, error) {
+	screening := domain.SampleScreening{CRF: plan.CRFMax}
+	measured, err := measureSamples(ctx, runner, plan, samples, dir, plan.CRFMax, bin)
+	if err != nil {
+		return nil, screening, domain.SearchCandidate{}, err
+	}
+	screening.Kept = hardestSamples(measured, keep)
+	screening.Scores = make([]float64, len(measured))
+	for i, m := range measured {
+		screening.Scores[i] = m.score
+	}
+	keptSamples := make([]sample, 0, len(screening.Kept))
+	keptMeasured := make([]measurement, 0, len(screening.Kept))
+	for _, i := range screening.Kept {
+		keptSamples = append(keptSamples, samples[i])
+		keptMeasured = append(keptMeasured, measured[i])
+	}
+	return keptSamples, screening, combine(keptMeasured), nil
+}
+
+// hardestSamples returns the indexes of the keep lowest-scoring samples in
+// timeline order. Of two equal scores the sample that compressed worse is the
+// harder one, then the earlier one.
+func hardestSamples(measured []measurement, keep int) []int {
+	ratio := func(m measurement) float64 { return float64(m.encodedBytes) / float64(m.inputBytes) }
+	order := make([]int, len(measured))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int {
+		return cmp.Or(cmp.Compare(measured[a].score, measured[b].score), cmp.Compare(ratio(measured[b]), ratio(measured[a])))
+	})
+	kept := order[:min(keep, len(order))]
+	slices.Sort(kept)
+	return kept
+}
+
+// screeningSummary is the RawOutput line of a screening, numbering samples
+// from 1 as the progress messages do.
+func screeningSummary(metric domain.QualityMetric, screening domain.SampleScreening) string {
+	scores := make([]string, len(screening.Scores))
+	for i, score := range screening.Scores {
+		scores[i] = strconv.FormatFloat(score, 'f', 4, 64)
+	}
+	kept := make([]string, len(screening.Kept))
+	for i, index := range screening.Kept {
+		kept[i] = strconv.Itoa(index + 1)
+	}
+	return fmt.Sprintf("screen crf %d %s %s kept samples %s\n", screening.CRF, metric, strings.Join(scores, " "), strings.Join(kept, " "))
+}
+
+// measureSamples encodes and scores every sample at crf, in order.
+func measureSamples(ctx context.Context, runner process.Runner, plan domain.EncodePlan, samples []sample, dir string, crf int, bin tools) ([]measurement, error) {
+	measured := make([]measurement, 0, len(samples))
 	for i, ref := range samples {
 		if err := ctx.Err(); err != nil {
-			return candidate, err
+			return nil, err
 		}
 		// How many qualities the search will try is not known until it ends, so there is no total.
 		process.ReportProgress(ctx, process.StepProgress{Detail: fmt.Sprintf("quality %d, sample %d of %d", crf, i+1, len(samples))})
@@ -110,35 +198,32 @@ func measureCandidate(ctx context.Context, runner process.Runner, plan domain.En
 		samplePlan.InputPath, samplePlan.OutputPath, samplePlan.CRF = ref.path, encoded, crf
 		samplePlan.Threads = max(plan.Threads, 1)
 		if _, err := runner.Run(ctx, process.Command{Name: bin.ffmpegName(), Args: ffmpeg.SampleArgs(samplePlan)}); err != nil {
-			return candidate, fmt.Errorf("encode sample %d at CRF %d: %w", i+1, crf, err)
+			return nil, fmt.Errorf("encode sample %d at CRF %d: %w", i+1, crf, err)
 		}
 		frames, err := sampleFrames(ctx, runner, bin.ffprobeName(), encoded, plan.Threads)
 		if err != nil {
-			return candidate, fmt.Errorf("inspect encoded sample %d at CRF %d: %w", i+1, crf, err)
+			return nil, fmt.Errorf("inspect encoded sample %d at CRF %d: %w", i+1, crf, err)
 		}
 		if frames != ref.frames {
-			return candidate, fmt.Errorf("sample %d at CRF %d has %d frames, expected %d", i+1, crf, frames, ref.frames)
+			return nil, fmt.Errorf("sample %d at CRF %d has %d frames, expected %d", i+1, crf, frames, ref.frames)
 		}
 		score, err := measureQuality(ctx, runner, plan, ref, encoded, dir, bin.ffmpegName())
 		if err != nil {
-			return candidate, fmt.Errorf("score sample %d at CRF %d: %w", i+1, crf, err)
+			return nil, fmt.Errorf("score sample %d at CRF %d: %w", i+1, crf, err)
 		}
 		info, err := os.Stat(encoded)
 		if err != nil {
-			return candidate, fmt.Errorf("stat encoded sample: %w", err)
+			return nil, fmt.Errorf("stat encoded sample: %w", err)
 		}
 		if info.Size() <= 0 {
-			return candidate, errors.New("encoded sample is empty")
+			return nil, errors.New("encoded sample is empty")
 		}
-		inputBytes += ref.bytes
-		encodedBytes += info.Size()
-		candidate.Score += score / float64(len(samples))
 		if err := os.Remove(encoded); err != nil {
-			return candidate, fmt.Errorf("remove encoded sample: %w", err)
+			return nil, fmt.Errorf("remove encoded sample: %w", err)
 		}
+		measured = append(measured, measurement{score: score, inputBytes: ref.bytes, encodedBytes: info.Size()})
 	}
-	candidate.EncodedPercent = 100 * float64(encodedBytes) / float64(inputBytes)
-	return candidate, nil
+	return measured, nil
 }
 
 func sampleFrameArgs(path string, threads int) []string {

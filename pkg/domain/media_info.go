@@ -124,7 +124,20 @@ type SearchResult struct {
 	SkipVideoEncode         bool
 	VideoEncodeSkipReason   string
 	ForcedVideoEncodeReason string
-	RawOutput               string
+	// Screening is set when the search narrowed its samples to the hardest.
+	Screening *SampleScreening
+	RawOutput string
+}
+
+// SampleScreening records how a search picked its samples. The first test
+// scored every sample at CRF, and the search went on with the lowest
+// scorers only.
+type SampleScreening struct {
+	CRF int
+	// Scores holds each sample's score at CRF, in timeline order.
+	Scores []float64
+	// Kept lists the indexes into Scores of the samples the search used.
+	Kept []int
 }
 
 type AudioSelection struct {
@@ -210,6 +223,7 @@ type EncodePlan struct {
 	CRFMin                   int
 	CRFMax                   int
 	SearchSamples            int
+	SearchHardestSamples     int
 	SearchSampleDuration     time.Duration
 	Metric                   QualityMetric
 	Target                   float64

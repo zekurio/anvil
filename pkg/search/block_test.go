@@ -126,6 +126,22 @@ func TestBlockQualityModes(t *testing.T) {
 	}
 }
 
+func TestArtifactNamesScreenedSamples(t *testing.T) {
+	job := fixedJob(domain.VideoProfile{Codec: "av1", CRFMin: 18, CRFMax: 40})
+	job.Search = &domain.SearchResult{
+		CRF: 31, Metric: domain.QualityMetricVMAF, VMAF: 95.4, Candidates: make([]domain.SearchCandidate, 4),
+		Screening: &domain.SampleScreening{CRF: 40, Scores: make([]float64, 10), Kept: []int{2, 5, 7}},
+	}
+	report, ok := (Block{}).Artifact(job)
+	if !ok || report.Message != "selected CRF 31 (vmaf 95.40, 4 trials, hardest 3 of 10 samples)" {
+		t.Fatalf("report = %+v", report)
+	}
+	payload, _ := report.Payload.(selectionPayload)
+	if payload.Samples != 10 || payload.KeptSamples != 3 {
+		t.Fatalf("payload = %+v", payload)
+	}
+}
+
 func TestBlockPropagatesSearchFailureWithoutArtifact(t *testing.T) {
 	failure := errors.New("sample encode failed")
 	block := Block{Searcher: searcherFunc(func(context.Context, domain.EncodePlan, string) (domain.SearchResult, error) {

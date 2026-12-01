@@ -80,6 +80,7 @@ bit_depth = 8
 crf_min = 1
 crf_max = 51
 samples = 3
+hardest_samples = 2
 sample_duration = "1m30s"
 metric = "xpsnr"
 target = 41.5

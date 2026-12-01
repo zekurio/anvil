@@ -288,6 +288,12 @@ func (v VideoConfig) Problems() []Problem {
 		found = append(found, problemf("samples", fmt.Sprintf("must be between 0 and %d", MaxVideoSamples), "video.samples must be between 0 and %d", MaxVideoSamples))
 	}
 	switch {
+	case v.HardestSamples < 0 || v.HardestSamples > MaxVideoSamples:
+		found = append(found, problemf("hardest_samples", fmt.Sprintf("must be between 0 and %d", MaxVideoSamples), "video.hardest_samples must be between 0 and %d", MaxVideoSamples))
+	case v.Samples > 0 && v.HardestSamples > v.Samples:
+		found = append(found, problemf("hardest_samples", "must not be more than the samples taken", "video.hardest_samples must not be more than video.samples"))
+	}
+	switch {
 	case !slices.Contains(qualityMetrics, v.Metric):
 		found = append(found, problemf("metric", "must be vmaf or xpsnr", "video.metric %q is invalid (must be vmaf or xpsnr)", v.Metric))
 	case !validQualityTarget(v.Target):

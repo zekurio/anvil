@@ -61,7 +61,7 @@ Action nodes each have one output.
 
 | Node | Sets | Options and defaults |
 | --- | --- | --- |
-| `video.encode` Encode video | Re-encodes the video. | Codec `av1`, `hevc`, or `h264`. Backend `software`, `qsv`, `vaapi`, or `amf`. Preset `6`. Bit depth 10 or 8. Quality is a target or a fixed CRF. Target: metric `vmaf` or `xpsnr`, score 95, CRF 18 to 40, smallest saving 20%, copy or encode when no CRF fits. Fixed CRF: 28. Advanced: samples per CRF, sample length `20s`, extra encoder arguments. |
+| `video.encode` Encode video | Re-encodes the video. | Codec `av1`, `hevc`, or `h264`. Backend `software`, `qsv`, `vaapi`, or `amf`. Preset `6`. Bit depth 10 or 8. Quality is a target or a fixed CRF. Target: metric `vmaf` or `xpsnr`, score 95, CRF 18 to 40, smallest saving 20%, copy or encode when no CRF fits. Fixed CRF: 28. Search: samples to take, sample length `20s`, samples to test (0, all). Advanced: extra encoder arguments. |
 | `video.copy` Copy video | Keeps the source video stream. | None. |
 | `video.crop` Crop black bars | Turns black bar detection on. | Smallest picture to keep 70%. Advanced: sample windows, frames per window 300, offsets, black threshold 64, rounding 16 px, alignment 2 px, narrowest and shortest crop 128 px. |
 | `audio.keep` Keep audio tracks | Which audio tracks stay. | Languages, empty for all. When no track matches: keep every track, keep the first, or fail the job. Keep commentary. Count untagged tracks as the original language. |
