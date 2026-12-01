@@ -210,25 +210,34 @@ type EncodePlan struct {
 	InputPixelFormat string
 	InputWidth       int
 	InputHeight      int
-	Accelerator      string
-	VideoCopy        bool
-	VideoCopyReason  string
+	// InputDurationSeconds is the probed duration of the input, 0 when the
+	// plan was built without a probe.
+	InputDurationSeconds float64
+	Accelerator          string
+	VideoCopy            bool
+	VideoCopyReason      string
 	// VideoResult is VideoResultEncoded unless VideoCopy, and then names
 	// the first of the reasons that made the encode copy the video.
-	VideoResult              VideoResult
-	Preset                   string
-	BitDepth                 int
-	PixelFormat              string
-	CRF                      int
-	CRFMin                   int
-	CRFMax                   int
-	SearchSamples            int
-	SearchHardestSamples     int
-	SearchSampleDuration     time.Duration
-	Metric                   QualityMetric
-	Target                   float64
-	MinSavingsPercent        float64
-	ForceEncodeOnNoFit       bool
+	VideoResult          VideoResult
+	Preset               string
+	BitDepth             int
+	PixelFormat          string
+	CRF                  int
+	CRFMin               int
+	CRFMax               int
+	SearchSamples        int
+	SearchHardestSamples int
+	SearchSampleDuration time.Duration
+	Metric               QualityMetric
+	Target               float64
+	MinSavingsPercent    float64
+	ForceEncodeOnNoFit   bool
+	// SearchHintCRF is the CRF recent comparable encodes settled on, which
+	// the search tries early when HasSearchHint is set. It only changes the
+	// order of trials, never what a trial accepts, so it is left out of
+	// everything persisted or fingerprinted.
+	SearchHintCRF            int
+	HasSearchHint            bool
 	Threads                  int
 	Container                string
 	CropFilter               string
@@ -382,4 +391,30 @@ func applyVideoOverride(video VideoProfile, override VideoOverride) VideoProfile
 	}
 	video.FFmpegArgs = append(append([]string(nil), video.FFmpegArgs...), override.FFmpegArgs...)
 	return video
+}
+
+// EncodeHistoryQuery selects the most recent completed jobs of one library
+// that encoded the video of a source with the given codec and frame size.
+type EncodeHistoryQuery struct {
+	Library    LibraryName
+	VideoCodec string
+	Width      int
+	Height     int
+	// Artifact names the attempt event whose payload each entry carries.
+	Artifact string
+	Limit    int
+}
+
+// EncodeHistoryEntry is one job EncodeHistoryQuery selected, as the latest
+// of its attempts that succeeded recorded it.
+type EncodeHistoryEntry struct {
+	JobID JobID
+	// RelativePath is the input's path in the library, as mediapath.Relative
+	// gives it.
+	RelativePath string
+	// ResolvedProfile is the attempt's resolved profile JSON, and
+	// ArtifactPayload the payload of its latest event named by the query's
+	// Artifact, empty when it recorded none.
+	ResolvedProfile []byte
+	ArtifactPayload []byte
 }

@@ -283,3 +283,21 @@ func TestQSVDecodesOnlyWhatTheHardwareReads(t *testing.T) {
 		}
 	}
 }
+
+// The search samples the input by the probed duration and stream, so a plan
+// built from a probe carries both and the search need not probe again.
+func TestBuildPlanCarriesTheProbedDuration(t *testing.T) {
+	request := BuildPlanRequest{
+		InputPath: "in.mkv", OutputPath: "out.anvil-part",
+		Profile: domain.Profile{Container: "mkv", Video: domain.VideoProfile{Codec: "av1", CRFMin: 18, CRFMax: 40}},
+		Probe:   &domain.ProbeResult{DurationSeconds: 1420.5, Streams: []domain.MediaStream{{Index: 2, Type: "video", Codec: "hevc", Width: 1920, Height: 1080}}},
+	}
+	plan, err := BuildPlanFromRequest(request)
+	if err != nil || plan.InputDurationSeconds != 1420.5 || !plan.VideoSelectionApplied || plan.VideoStreamIndex != 2 {
+		t.Fatalf("plan = %+v, %v", plan, err)
+	}
+	request.Probe = nil
+	if plan, err = BuildPlanFromRequest(request); err != nil || plan.InputDurationSeconds != 0 || plan.VideoSelectionApplied {
+		t.Fatalf("plan without a probe = %+v, %v", plan, err)
+	}
+}

@@ -12,11 +12,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zekurio/anvil/pkg/domain"
 	"github.com/zekurio/anvil/pkg/ffmpeg"
 	"github.com/zekurio/anvil/pkg/process"
+	"github.com/zekurio/anvil/pkg/video"
 )
 
 type sampleWindow struct{ offset, duration float64 }
@@ -71,29 +73,47 @@ func copySampleArgs(plan domain.EncodePlan, window sampleWindow, output string) 
 		"-an", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1", "-avoid_negative_ts", "make_zero", "-f", "matroska", output}
 }
 
+// prepareSamples cuts and frame-counts the reference windows, a few at a
+// time. Cutting copies packets and is bound by I/O; the frame count decodes
+// and shares the thread budget.
 func prepareSamples(ctx context.Context, runner process.Runner, plan domain.EncodePlan, windows []sampleWindow, dir string, bin tools) ([]sample, error) {
-	samples := make([]sample, 0, len(windows))
-	for i, window := range windows {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		process.ReportProgress(ctx, process.StepProgress{Detail: fmt.Sprintf("cutting sample %d of %d", i+1, len(windows))})
-		path := filepath.Join(dir, fmt.Sprintf("reference-%d.mkv", i))
-		if _, err := runner.Run(ctx, process.Command{Name: bin.ffmpegName(), Args: copySampleArgs(plan, window, path)}); err != nil {
-			return nil, fmt.Errorf("extract search sample %d at %.3fs: %w", i+1, window.offset, err)
-		}
-		frames, err := sampleFrames(ctx, runner, bin.ffprobeName(), path, plan.Threads)
-		if err != nil {
-			return nil, fmt.Errorf("inspect reference sample %d: %w", i+1, err)
-		}
-		info, err := os.Stat(path)
-		if err != nil {
-			return nil, fmt.Errorf("stat reference sample: %w", err)
-		}
-		if info.Size() <= 0 {
-			return nil, errors.New("reference sample is empty")
-		}
-		samples = append(samples, sample{path: path, bytes: info.Size(), frames: frames})
+	threads := max(plan.Threads, 1)
+	workers := min(len(windows), max(min(threads, 4), 1))
+	probeThreads := max(threads/max(workers, 1), 1)
+	samples := make([]sample, len(windows))
+	progress := newSampleProgress(ctx, len(windows), "cutting")
+	g, gctx := newGroup(ctx)
+	next := indexes(len(windows))
+	for range workers {
+		g.Go(func() error {
+			for i := range next {
+				if err := gctx.Err(); err != nil {
+					return err
+				}
+				window := windows[i]
+				path := filepath.Join(dir, fmt.Sprintf("reference-%d.mkv", i))
+				if _, err := runner.Run(gctx, process.Command{Name: bin.ffmpegName(), Args: copySampleArgs(plan, window, path)}); err != nil {
+					return fmt.Errorf("extract search sample %d at %.3fs: %w", i+1, window.offset, err)
+				}
+				frames, err := sampleFrames(gctx, runner, bin.ffprobeName(), path, probeThreads)
+				if err != nil {
+					return fmt.Errorf("inspect reference sample %d: %w", i+1, err)
+				}
+				info, err := os.Stat(path)
+				if err != nil {
+					return fmt.Errorf("stat reference sample: %w", err)
+				}
+				if info.Size() <= 0 {
+					return errors.New("reference sample is empty")
+				}
+				samples[i] = sample{path: path, bytes: info.Size(), frames: frames}
+				progress.done(ctx)
+			}
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, err
 	}
 	return samples, nil
 }
@@ -184,46 +204,235 @@ func screeningSummary(metric domain.QualityMetric, screening domain.SampleScreen
 	return fmt.Sprintf("screen crf %d %s %s kept samples %s\n", screening.CRF, metric, strings.Join(scores, " "), strings.Join(kept, " "))
 }
 
-// measureSamples encodes and scores every sample at crf, in order.
-func measureSamples(ctx context.Context, runner process.Runner, plan domain.EncodePlan, samples []sample, dir string, crf int, bin tools) ([]measurement, error) {
-	measured := make([]measurement, 0, len(samples))
-	for i, ref := range samples {
-		if err := ctx.Err(); err != nil {
+// sampleBudget says how many sample encodes and metric runs measureSamples
+// keeps going at once, and with how many threads each.
+type sampleBudget struct {
+	encoders, encodeThreads int
+	scorers, scoreThreads   int
+	// overlap scores finished samples while others still encode. Only a
+	// hardware encode leaves the CPU free for that; a software encode
+	// already has the whole thread budget, so scoring waits for the encodes.
+	overlap bool
+}
+
+// measureBudget splits the job's thread budget across n samples.
+//
+// A software encoder gets the whole budget, so encodes and scores take turns
+// and no more than plan.Threads threads are busy at any time. Below 8 threads
+// one encode has them all, because SVT-AV1 and x265 scale poorly when starved.
+// From 8 threads samples encode side by side with about 4 threads each, or 8
+// above 1080p, at most 4 (2 above 1080p) at a time to bound memory.
+//
+// A hardware encoder runs on the GPU, one sample at a time. With more than
+// one sample, CPU scoring overlaps with the next GPU encode and shares the
+// job's thread budget with its software decoder, reserving up to a quarter of
+// the threads (capped at 4) for decoding and giving the rest to scoring.
+//
+// xpsnr runs on one thread whatever it is given, so up to one sample per
+// scoring thread runs at once. libvmaf scales with its own threads; from 8
+// scoring threads it runs on about 4 threads per sample.
+func measureBudget(plan domain.EncodePlan, n int) sampleBudget {
+	threads, n := max(plan.Threads, 1), max(n, 1)
+	budget := sampleBudget{encoders: 1, encodeThreads: threads, scorers: 1, scoreThreads: threads}
+	scoreBudget := threads
+	if hardwareEncoder(plan) {
+		if n > 1 {
+			budget.overlap = true
+			if threads >= 2 {
+				budget.encodeThreads = min(max(threads/4, 1), 4)
+				scoreBudget = threads - budget.encodeThreads
+			}
+		}
+	} else if threads >= 8 && n > 1 {
+		perEncode, limit := 4, 4
+		if width, height := distortedSize(plan); width > 1920 || height > 1080 {
+			perEncode, limit = 8, 2
+		}
+		budget.encoders = min(n, limit, max(threads/perEncode, 1))
+		budget.encodeThreads = threads / budget.encoders
+	}
+	switch {
+	case plan.Metric == domain.QualityMetricXPSNR:
+		budget.scorers = min(n, scoreBudget)
+	case scoreBudget >= 8:
+		budget.scorers = min(n, scoreBudget/4)
+	}
+	budget.scoreThreads = scoreBudget / budget.scorers
+	return budget
+}
+
+// hardwareEncoder reports whether the sample encodes run on a GPU.
+func hardwareEncoder(plan domain.EncodePlan) bool {
+	if video.ResolveAccelerator(plan.Accelerator) != video.AcceleratorSoftware {
+		return true
+	}
+	encoder, ok := video.EncoderByName(plan.VideoCodec)
+	return ok && encoder.Backend != video.AcceleratorSoftware
+}
+
+// measureSamples encodes and scores every sample at crf. The returned
+// measurements are in sample order whatever order the processes finish in.
+// The first failure cancels the processes still running, and the candidates
+// it leaves behind are removed.
+func measureSamples(ctx context.Context, runner process.Runner, plan domain.EncodePlan, samples []sample, dir string, crf int, bin tools) (measured []measurement, err error) {
+	budget := measureBudget(plan, len(samples))
+	measured = make([]measurement, len(samples))
+	encodedPath := func(i int) string { return filepath.Join(dir, fmt.Sprintf("candidate-%d-%d.mkv", crf, i)) }
+	defer func() {
+		if err == nil {
+			return
+		}
+		for i := range samples {
+			if removeErr := os.Remove(encodedPath(i)); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+				err = errors.Join(err, fmt.Errorf("remove encoded sample: %w", removeErr))
+			}
+		}
+	}()
+	// How many qualities the search will try is not known until it ends, so there is no total.
+	progress := newSampleProgress(ctx, len(samples), fmt.Sprintf("quality %d", crf))
+	g, gctx := newGroup(ctx)
+	next := indexes(len(samples))
+	// Buffered for every sample, so an encoder never waits on a scorer.
+	encoded := make(chan int, len(samples))
+	var encoding sync.WaitGroup
+	for range budget.encoders {
+		encoding.Add(1)
+		g.Go(func() error {
+			defer encoding.Done()
+			for i := range next {
+				if err := gctx.Err(); err != nil {
+					return err
+				}
+				samplePlan := plan
+				samplePlan.InputPath, samplePlan.OutputPath, samplePlan.CRF = samples[i].path, encodedPath(i), crf
+				samplePlan.Threads = budget.encodeThreads
+				if _, err := runner.Run(gctx, process.Command{Name: bin.ffmpegName(), Args: ffmpeg.SampleArgs(samplePlan)}); err != nil {
+					return fmt.Errorf("encode sample %d at CRF %d: %w", i+1, crf, err)
+				}
+				encoded <- i
+			}
+			return nil
+		})
+	}
+	score := func() error {
+		for i := range encoded {
+			if err := gctx.Err(); err != nil {
+				return err
+			}
+			path := encodedPath(i)
+			info, err := os.Stat(path)
+			if err != nil {
+				return fmt.Errorf("stat encoded sample: %w", err)
+			}
+			if info.Size() <= 0 {
+				return errors.New("encoded sample is empty")
+			}
+			scorePlan := plan
+			scorePlan.Threads = budget.scoreThreads
+			value, err := measureQuality(gctx, runner, scorePlan, samples[i], path, dir, bin.ffmpegName())
+			if err != nil {
+				return fmt.Errorf("score sample %d at CRF %d: %w", i+1, crf, err)
+			}
+			if err := os.Remove(path); err != nil {
+				return fmt.Errorf("remove encoded sample: %w", err)
+			}
+			measured[i] = measurement{score: value, inputBytes: samples[i].bytes, encodedBytes: info.Size()}
+			progress.done(ctx)
+		}
+		return nil
+	}
+	if budget.overlap {
+		g.Go(func() error {
+			encoding.Wait()
+			close(encoded)
+			return nil
+		})
+	} else {
+		encoding.Wait()
+		close(encoded)
+		if err := gctx.Err(); err != nil {
+			if waitErr := g.Wait(); waitErr != nil {
+				return nil, waitErr
+			}
 			return nil, err
 		}
-		// How many qualities the search will try is not known until it ends, so there is no total.
-		process.ReportProgress(ctx, process.StepProgress{Detail: fmt.Sprintf("quality %d, sample %d of %d", crf, i+1, len(samples))})
-		encoded := filepath.Join(dir, fmt.Sprintf("candidate-%d-%d.mkv", crf, i))
-		samplePlan := plan
-		samplePlan.InputPath, samplePlan.OutputPath, samplePlan.CRF = ref.path, encoded, crf
-		samplePlan.Threads = max(plan.Threads, 1)
-		if _, err := runner.Run(ctx, process.Command{Name: bin.ffmpegName(), Args: ffmpeg.SampleArgs(samplePlan)}); err != nil {
-			return nil, fmt.Errorf("encode sample %d at CRF %d: %w", i+1, crf, err)
-		}
-		frames, err := sampleFrames(ctx, runner, bin.ffprobeName(), encoded, plan.Threads)
-		if err != nil {
-			return nil, fmt.Errorf("inspect encoded sample %d at CRF %d: %w", i+1, crf, err)
-		}
-		if frames != ref.frames {
-			return nil, fmt.Errorf("sample %d at CRF %d has %d frames, expected %d", i+1, crf, frames, ref.frames)
-		}
-		score, err := measureQuality(ctx, runner, plan, ref, encoded, dir, bin.ffmpegName())
-		if err != nil {
-			return nil, fmt.Errorf("score sample %d at CRF %d: %w", i+1, crf, err)
-		}
-		info, err := os.Stat(encoded)
-		if err != nil {
-			return nil, fmt.Errorf("stat encoded sample: %w", err)
-		}
-		if info.Size() <= 0 {
-			return nil, errors.New("encoded sample is empty")
-		}
-		if err := os.Remove(encoded); err != nil {
-			return nil, fmt.Errorf("remove encoded sample: %w", err)
-		}
-		measured = append(measured, measurement{score: score, inputBytes: ref.bytes, encodedBytes: info.Size()})
+	}
+	for range budget.scorers {
+		g.Go(score)
+	}
+	if err := g.Wait(); err != nil {
+		return nil, err
 	}
 	return measured, nil
+}
+
+// indexes returns a closed channel holding 0 through n-1: the work queue the
+// workers of a group drain.
+func indexes(n int) <-chan int {
+	next := make(chan int, n)
+	for i := range n {
+		next <- i
+	}
+	close(next)
+	return next
+}
+
+// group runs functions concurrently. The first error cancels the context the
+// others run under, and Wait returns that error once all have returned.
+type group struct {
+	wg     sync.WaitGroup
+	cancel context.CancelFunc
+	once   sync.Once
+	err    error
+}
+
+func newGroup(ctx context.Context) (*group, context.Context) {
+	ctx, cancel := context.WithCancel(ctx)
+	return &group{cancel: cancel}, ctx
+}
+
+func (g *group) Go(fn func() error) {
+	g.wg.Go(func() {
+		if err := fn(); err != nil {
+			g.once.Do(func() {
+				g.err = err
+				g.cancel()
+			})
+		}
+	})
+}
+
+func (g *group) Wait() error {
+	g.wg.Wait()
+	g.cancel()
+	return g.err
+}
+
+// sampleProgress reports how many of a step's samples are finished. Samples
+// finish concurrently, so the count is kept under a lock and reported in
+// order.
+type sampleProgress struct {
+	label    string
+	total    int
+	mu       sync.Mutex
+	finished int
+}
+
+func newSampleProgress(ctx context.Context, total int, label string) *sampleProgress {
+	p := &sampleProgress{label: label, total: total}
+	p.report(ctx)
+	return p
+}
+
+func (p *sampleProgress) done(ctx context.Context) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.finished++
+	p.report(ctx)
+}
+
+func (p *sampleProgress) report(ctx context.Context) {
+	process.ReportProgress(ctx, process.StepProgress{Detail: fmt.Sprintf("%s, %d of %d samples done", p.label, p.finished, p.total)})
 }
 
 func sampleFrameArgs(path string, threads int) []string {

@@ -456,8 +456,9 @@ func (r Runner) loadOccurrence(ctx context.Context, sourceID domain.MediaSourceI
 
 // DefaultPipeline is the fixed order of steps every job runs. The flow step
 // sits right after the probe: it needs nothing but the probe, and every step
-// behind it needs the profile it resolves.
-func DefaultPipeline(tempDir string, journal replacepkg.PublishJournal, capabilities func() ffmpeg.EncoderCapabilities) pipeline.Runner {
+// behind it needs the profile it resolves. history, when not nil, gives the
+// CRF search its warm-start hints.
+func DefaultPipeline(tempDir string, journal replacepkg.PublishJournal, capabilities func() ffmpeg.EncoderCapabilities, history search.History) pipeline.Runner {
 	stageManager := staging.Manager{Root: staging.Root(tempDir)}
 	prober := probe.FFProbe{}
 	publishManager := replacepkg.Manager{Journal: journal}
@@ -469,7 +470,7 @@ func DefaultPipeline(tempDir string, journal replacepkg.PublishJournal, capabili
 			audio.Block{},
 			subtitle.Block{},
 			staging.StageBlock{Manager: stageManager},
-			search.Block{},
+			search.Block{History: history},
 			ffmpeg.Block{},
 			validate.Block{Validator: validate.Validator{Prober: prober}},
 			replacepkg.PublishBlock{Manager: publishManager},

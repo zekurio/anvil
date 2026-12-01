@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -41,6 +42,7 @@ func TestHardestSamplesKeepsLowestScoresInTimelineOrder(t *testing.T) {
 // and every encode is half the size of its reference.
 func screeningRunner(t *testing.T, base []float64, encodes map[string]int) runnerFunc {
 	t.Helper()
+	var mu sync.Mutex
 	lastInput := func(args []string) string {
 		input := ""
 		for i := range args[:len(args)-1] {
@@ -69,16 +71,16 @@ func screeningRunner(t *testing.T, base []float64, encodes map[string]int) runne
 			if _, err := fmt.Sscanf(filepath.Base(command.Args[slices.Index(command.Args, "-i")+1]), "candidate-%d-", &crf); err != nil {
 				return result, err
 			}
-			score := base[index] - 1.5*float64(crf-20)
-			frames := strings.TrimSuffix(strings.Repeat("{},", 24), ",")
-			log := fmt.Sprintf(`{"frames":[%s],"pooled_metrics":{"vmaf":{"mean":%f}}}`, frames, score)
-			return result, os.WriteFile(filepath.Join(command.Dir, "metric.json"), []byte(log), 0o600)
+			result.Stdout = progressOutput(24)
+			return result, writeMetricLog(t, command, 24, base[index]-1.5*float64(crf-20))
 		default:
 			var crf int
 			if _, err := fmt.Sscanf(filepath.Base(output), "candidate-%d-", &crf); err != nil {
 				return result, err
 			}
+			mu.Lock()
 			encodes[fmt.Sprintf("%s@%d", filepath.Base(lastInput(command.Args)), crf)]++
+			mu.Unlock()
 			return result, os.WriteFile(output, make([]byte, 500), 0o600)
 		}
 		return result, nil

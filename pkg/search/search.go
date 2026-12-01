@@ -1,6 +1,7 @@
 package search
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"math/bits"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/zekurio/anvil/pkg/domain"
@@ -73,20 +75,26 @@ func (s FFmpeg) Search(ctx context.Context, plan domain.EncodePlan, scratchDir s
 	if err != nil {
 		return result, fmt.Errorf("resolve search input: %w", err)
 	}
-	source, err := (probe.FFProbe{Runner: runner, Binary: bin.ffprobeName()}).Probe(ctx, plan.InputPath)
-	if err != nil {
-		return result, err
+	duration := plan.InputDurationSeconds
+	// A plan built from the job's probe already names the video stream and
+	// the duration; probing the same file again would only repeat them.
+	if duration <= 0 || !plan.VideoSelectionApplied {
+		source, err := (probe.FFProbe{Runner: runner, Binary: bin.ffprobeName()}).Probe(ctx, plan.InputPath)
+		if err != nil {
+			return result, err
+		}
+		stream, ok := domain.PrimaryVideoStream(source.Streams)
+		if !ok {
+			return result, errors.New("search input has no video stream")
+		}
+		if plan.VideoSelectionApplied && plan.VideoStreamIndex != stream.Index {
+			return result, errors.New("search input video stream changed since probing")
+		}
+		plan.VideoSelectionApplied, plan.VideoStreamIndex = true, stream.Index
+		plan.InputPixelFormat = stream.PixelFormat
+		duration = source.DurationSeconds
 	}
-	stream, ok := domain.PrimaryVideoStream(source.Streams)
-	if !ok {
-		return result, errors.New("search input has no video stream")
-	}
-	if plan.VideoSelectionApplied && plan.VideoStreamIndex != stream.Index {
-		return result, errors.New("search input video stream changed since probing")
-	}
-	plan.VideoSelectionApplied, plan.VideoStreamIndex = true, stream.Index
-	plan.InputPixelFormat = stream.PixelFormat
-	windows, err := sampleWindows(source.DurationSeconds, plan.SearchSamples, plan.SearchSampleDuration)
+	windows, err := sampleWindows(duration, plan.SearchSamples, plan.SearchSampleDuration)
 	if err != nil {
 		return result, err
 	}
@@ -123,7 +131,7 @@ func (s FFmpeg) Search(ctx context.Context, plan domain.EncodePlan, scratchDir s
 		}
 		screening = &found
 	}
-	result, err = searchCRF(ctx, plan, func(ctx context.Context, crf int) (domain.SearchCandidate, error) {
+	result, err = searchCRF(ctx, plan, screening != nil, func(ctx context.Context, crf int) (domain.SearchCandidate, error) {
 		// The screening already measured the kept samples at its CRF.
 		if screening != nil && crf == screening.CRF {
 			return screened, nil
@@ -168,16 +176,26 @@ type crfSearch struct {
 	measure  func(context.Context, int) (domain.SearchCandidate, error)
 	measured map[int]domain.SearchCandidate
 	result   domain.SearchResult
+	// screened is set when the highest CRF was measured while screening the
+	// samples, which makes it the free first trial.
+	screened bool
 	// estimatesLeft caps interpolated (non-midpoint) quality trials.
 	estimatesLeft int
+	// hintTrials counts the trials taken because of plan.SearchHintCRF.
+	hintTrials int
 }
 
-func searchCRF(ctx context.Context, plan domain.EncodePlan, measure func(context.Context, int) (domain.SearchCandidate, error)) (domain.SearchResult, error) {
+// maxHintTrials caps the trials a warm-start hint may choose: the hint, and
+// the neighbour that confirms it is the quality edge.
+const maxHintTrials = 2
+
+func searchCRF(ctx context.Context, plan domain.EncodePlan, screened bool, measure func(context.Context, int) (domain.SearchCandidate, error)) (domain.SearchResult, error) {
 	s := &crfSearch{
 		plan:     plan,
 		measure:  measure,
 		measured: make(map[int]domain.SearchCandidate),
 		result:   domain.SearchResult{Metric: plan.Metric},
+		screened: screened,
 	}
 	if err := s.findQualityEdge(ctx); err != nil {
 		return s.result, err
@@ -228,57 +246,92 @@ func (s *crfSearch) evaluate(ctx context.Context, crf int) (domain.SearchCandida
 }
 
 // findQualityEdge searches for the highest CRF that still meets the target.
+// Every CRF below low is known to pass, or to be too large to matter, and
+// every CRF above high is known to fail, so the edge is low-1 once the two
+// meet, with both of its sides measured.
+//
+// Without a forced encode, a candidate above the size limit rules out every
+// lower CRF: they are larger still. A candidate that is too large and fails
+// the target ends the search, since nothing can fit.
 //
 // Caveat: search assumes quality falls and size shrinks as CRF rises. A sweep
 // is needed to guarantee an optimum for non-monotonic encoders.
 func (s *crfSearch) findQualityEdge(ctx context.Context) error {
 	plan := s.plan
-	endpoint, err := s.evaluate(ctx, plan.CRFMax)
-	if err != nil {
-		return err
-	}
-	low, high := plan.CRFMin, plan.CRFMax-1
-	if endpoint.Score >= plan.Target {
-		low = plan.CRFMax
-	}
+	maxPercent := 100 - plan.MinSavingsPercent
+	low, high := plan.CRFMin, plan.CRFMax
 	// Allow local estimates to approach the boundary without requiring each
 	// trial to halve the interval. Cap non-midpoint trials at the number of
 	// bisections the original interval needs, then finish with bisection.
-	// Including the endpoint, quality search takes at most 1+2*bits.Len(span)
-	// measurements even when the score curve makes interpolation unhelpful.
+	// Including the first trial, quality search takes at most 1+2*bits.Len(span)
+	// measurements even when the score curve makes interpolation unhelpful,
+	// and a hint adds at most maxHintTrials to that.
 	s.estimatesLeft = bits.Len(uint(plan.CRFMax - plan.CRFMin))
 	for low <= high {
-		candidate, err := s.evaluate(ctx, s.nextQualityTrial(low, high))
+		candidate, err := s.evaluate(ctx, s.nextTrial(low, high))
 		if err != nil {
 			return err
 		}
+		if !plan.ForceEncodeOnNoFit && candidate.EncodedPercent > maxPercent {
+			low = max(low, candidate.CRF+1)
+		}
 		if candidate.Score >= plan.Target {
-			low = candidate.CRF + 1
+			low = max(low, candidate.CRF+1)
 		} else {
-			high = candidate.CRF - 1
+			high = min(high, candidate.CRF-1)
 		}
 	}
 	return nil
 }
 
-// nextQualityTrial picks the next CRF in [low, high]: a linear estimate from
-// the last two measurements while the estimate budget lasts, else the midpoint.
+// nextTrial picks the next CRF in [low, high]. The first trial is the
+// highest CRF, unless a hint is there and no screening measured that CRF
+// already. A hint is then tried, and its neighbour on the side the hint's
+// result points to, before estimates take over.
+func (s *crfSearch) nextTrial(low, high int) int {
+	if crf, ok := s.hintTrial(low, high); ok {
+		s.hintTrials++
+		return crf
+	}
+	if len(s.result.Candidates) == 0 {
+		return high
+	}
+	return s.nextQualityTrial(low, high)
+}
+
+func (s *crfSearch) hintTrial(low, high int) (int, bool) {
+	hint := s.plan.SearchHintCRF
+	if !s.plan.HasSearchHint || s.hintTrials >= maxHintTrials || hint < s.plan.CRFMin || hint > s.plan.CRFMax {
+		return 0, false
+	}
+	if len(s.result.Candidates) == 0 && s.screened {
+		return 0, false
+	}
+	candidate, measured := s.measured[hint]
+	if !measured {
+		return hint, hint >= low && hint <= high
+	}
+	// A passing hint is confirmed by a failing hint+1, and a failing one by a
+	// passing hint-1. Either side may already be out of range: hint+1 above
+	// the highest CRF, or hint-1 ruled out by the size limit.
+	next := hint - 1
+	if candidate.Score >= s.plan.Target {
+		next = hint + 1
+	}
+	return next, next >= low && next <= high
+}
+
+// nextQualityTrial picks the next CRF in [low, high]: an estimate from the
+// tightest measured bracket while the estimate budget lasts, else the
+// midpoint.
 func (s *crfSearch) nextQualityTrial(low, high int) int {
 	mid := low + (high-low)/2
-	n := len(s.result.Candidates)
-	if n < 2 || s.estimatesLeft <= 0 {
+	if len(s.result.Candidates) < 2 || s.estimatesLeft <= 0 {
 		return mid
 	}
-	a, b := s.result.Candidates[n-2], s.result.Candidates[n-1]
-	if a.CRF > b.CRF {
-		a, b = b, a
-	}
-	// Flat or reversed slopes give no usable estimate.
-	if a.Score <= b.Score {
-		return mid
-	}
-	estimate := float64(a.CRF) + (a.Score-s.plan.Target)*float64(b.CRF-a.CRF)/(a.Score-b.Score)
-	if !finite(estimate) {
+	a, b, bracketed := s.bracket(low, high)
+	estimate, ok := interpolateCRF(s.plan.Metric, a, b, s.plan.Target, bracketed)
+	if !ok {
 		return mid
 	}
 	next := int(math.Floor(max(float64(low), min(float64(high), estimate))))
@@ -286,6 +339,63 @@ func (s *crfSearch) nextQualityTrial(low, high int) int {
 		s.estimatesLeft--
 	}
 	return next
+}
+
+// bracket returns the two measurements to estimate the edge in [low, high]
+// from, lower CRF first: the highest passing and the lowest failing CRF when
+// they enclose the interval, else the two measured CRFs closest to it. The
+// last result says which of the two it is.
+func (s *crfSearch) bracket(low, high int) (domain.SearchCandidate, domain.SearchCandidate, bool) {
+	var pass, fail domain.SearchCandidate
+	havePass, haveFail := false, false
+	for _, c := range s.result.Candidates {
+		if c.Score >= s.plan.Target {
+			if !havePass || c.CRF > pass.CRF {
+				pass, havePass = c, true
+			}
+		} else if !haveFail || c.CRF < fail.CRF {
+			fail, haveFail = c, true
+		}
+	}
+	if havePass && haveFail && pass.CRF < low && fail.CRF > high {
+		return pass, fail, true
+	}
+	distance := func(c domain.SearchCandidate) int {
+		if c.CRF < low {
+			return low - c.CRF
+		}
+		return max(c.CRF-high, 0)
+	}
+	nearest := slices.Clone(s.result.Candidates)
+	slices.SortStableFunc(nearest, func(x, y domain.SearchCandidate) int {
+		return cmp.Or(cmp.Compare(distance(x), distance(y)), cmp.Compare(x.CRF, y.CRF))
+	})
+	a, b := nearest[0], nearest[1]
+	if a.CRF > b.CRF {
+		a, b = b, a
+	}
+	return a, b, false
+}
+
+// interpolateCRF estimates the CRF where the score crosses target on the line
+// through a and b, a at the lower CRF. VMAF approaches 100 asymptotically, so
+// its loss 100-score is close to exponential in CRF, and between a passing
+// and a failing measurement the line is drawn through the log of the loss.
+// Outside such a bracket the estimate extrapolates, where the log's curvature
+// carries it further than two measurements support, so it stays a straight
+// line, as it does for a score or target of 100, which has no log. XPSNR is
+// already logarithmic, in dB. Flat or reversed slopes give no estimate.
+func interpolateCRF(metric domain.QualityMetric, a, b domain.SearchCandidate, target float64, bracketed bool) (float64, bool) {
+	if a.CRF >= b.CRF || !finite(a.Score) || !finite(b.Score) || !finite(target) || a.Score <= b.Score {
+		return 0, false
+	}
+	fa, fb, ft := a.Score, b.Score, target
+	if metric == domain.QualityMetricVMAF && bracketed && a.Score < 100 && b.Score < 100 && target < 100 {
+		// Negated so that, like the score, it falls as CRF rises.
+		fa, fb, ft = -math.Log(100-a.Score), -math.Log(100-b.Score), -math.Log(100-target)
+	}
+	estimate := float64(a.CRF) + (fa-ft)*float64(b.CRF-a.CRF)/(fa-fb)
+	return estimate, finite(estimate)
 }
 
 // highestFit is the highest measured CRF meeting both the quality target and
@@ -305,7 +415,16 @@ func (s *crfSearch) highestFit(maxPercent float64) (domain.SearchCandidate, bool
 // finds the quality-favoring edge of the size limit, then picks the best
 // measured candidate. A failed process or score never becomes a no-fit result.
 func (s *crfSearch) forcedChoice(ctx context.Context, maxPercent float64) (domain.SearchCandidate, error) {
+	// The quality search already bounds the size edge: a CRF that fits rules
+	// out searching above it, and one that does not rules out below it.
 	low, high := s.plan.CRFMin, s.plan.CRFMax
+	for _, candidate := range s.measured {
+		if candidate.EncodedPercent <= maxPercent {
+			high = min(high, candidate.CRF-1)
+		} else {
+			low = max(low, candidate.CRF+1)
+		}
+	}
 	for low <= high {
 		mid := low + (high-low)/2
 		candidate, err := s.evaluate(ctx, mid)
@@ -352,7 +471,12 @@ func finite(value float64) bool {
 	return !math.IsNaN(value) && !math.IsInf(value, 0)
 }
 
-type Block struct{ Searcher Searcher }
+// Block is the crf-search step. History, when set, supplies the warm-start
+// hint; without it every search starts cold.
+type Block struct {
+	Searcher Searcher
+	History  History
+}
 
 func (Block) Name() string { return "crf-search" }
 func (b Block) Run(ctx context.Context, job *pipeline.JobContext) error {
@@ -384,10 +508,26 @@ func (b Block) Run(ctx context.Context, job *pipeline.JobContext) error {
 	if searcher == nil {
 		searcher = FFmpeg{}
 	}
+	hintNote := ""
+	if b.History != nil {
+		hint, ok, err := lookupHint(ctx, b.History, job, plan)
+		switch {
+		case err != nil && ctx.Err() != nil:
+			return ctx.Err()
+		case err != nil:
+			// A hint only orders the trials: without one the search is
+			// slower, never wrong, so a failed lookup does not fail the job.
+			hintNote = "no crf hint: " + err.Error() + "\n"
+		case ok:
+			plan.SearchHintCRF, plan.HasSearchHint = hint.crf, true
+			hintNote = hint.String() + "\n"
+		}
+	}
 	result, err := searcher.Search(ctx, plan, job.StagingDir)
 	if err != nil {
 		return err
 	}
+	result.RawOutput = hintNote + result.RawOutput
 	job.Search = &result
 	return nil
 }

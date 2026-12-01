@@ -696,7 +696,7 @@ func startSchedulerLoop(ctx context.Context, workerCtx context.Context, wg *sync
 		Store:            state,
 		ConfigProvider:   cfgProvider,
 		MetadataResolver: metadata.Resolver{},
-		Pipeline:         worker.DefaultPipeline(cfgProvider().Daemon.TempDir, state, runtime.Encoders),
+		Pipeline:         worker.DefaultPipeline(cfgProvider().Daemon.TempDir, state, runtime.Encoders, state),
 		Progress:         progress,
 		TempDir:          cfgProvider().Daemon.TempDir,
 	}
