@@ -60,6 +60,11 @@
 h3.av-sec-head { box-sizing: border-box; margin: 0; cursor: default; }
 .av-sec-body { display: flex; flex-direction: column; gap: var(--space-4); padding: 0 var(--space-4) var(--space-4); }
 .av-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
+@media (max-width: 760px) {
+  .av-grid-2 { grid-template-columns: minmax(0, 1fr); }
+  /* The sheet's name is usually a long file name; on a phone it gets two lines. */
+  .av-sheet-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+}
 
 /* command preview */
 .av-code { margin: 0; padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-sunken); color: var(--text); font: 400 12px/18px var(--font-mono); white-space: pre-wrap; word-break: break-all; }

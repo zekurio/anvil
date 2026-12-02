@@ -47,9 +47,9 @@ export interface FormBarProps {
 /** The bar under a form that saves explicitly: whether there are changes, Discard, and Save. It stays in view while the form scrolls. */
 export function FormBar(props: FormBarProps) {
   return (
-    <div class="av-formbar">
+    <div class="av-formbar" data-dirty={props.dirty ? "true" : undefined}>
       <span class={["av-formbar-state", { "av-formbar-dirty": props.dirty }]} role="status">
-        {props.dirty ? "Unsaved changes" : "No unsaved changes"}
+        {props.dirty ? "Unsaved changes" : "Saved"}
       </span>
       <span class="av-spacer" />
       <Button disabled={!props.dirty || props.saving} onClick={() => props.onDiscard()}>

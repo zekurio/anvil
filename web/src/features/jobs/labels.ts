@@ -29,23 +29,6 @@ export function stepLabel(step: string): string {
 
 /* ---------- job states ---------- */
 
-const STATE_LABELS: Record<JobState, string> = {
-  pending: "Pending",
-  leased: "Assigned",
-  running: "Running",
-  validating: "Validating",
-  replacing: "Publishing",
-  complete: "Complete",
-  failed: "Failed",
-  retrying: "Waiting to retry",
-  skipped: "Skipped",
-  canceled: "Canceled",
-};
-
-export function stateLabel(state: string): string {
-  return STATE_LABELS[state as JobState] ?? state;
-}
-
 /** How pkg/webapi groups job states into the statuses the UI filters by. */
 export const STATES_OF_STATUS: Record<Exclude<FileStatus, "none">, JobState[]> = {
   queued: ["pending", "leased", "retrying"],
@@ -110,7 +93,7 @@ const VIDEO_RESULT_LABELS: Record<VideoResult, string | undefined> = {
 export function videoResultSentence(result: VideoResult): string {
   switch (result) {
     case "encoded":
-      return "Encoded.";
+      return "Encoded";
     case "copied_by_flow":
       return "Copied. The flow keeps the source video.";
     case "copied_dolby_vision":
@@ -128,7 +111,7 @@ export function badgeOf(status: FileStatus, state?: string, progress?: Progress,
     case "running":
       return { status: "running", label: progress && progress.percent >= 0 ? `Running ${formatPercent(progress.percent)}` : state === "validating" ? "Validating" : state === "replacing" ? "Publishing" : undefined };
     case "queued":
-      return { status: "queued", label: state === "retrying" ? "Retrying" : undefined };
+      return { status: "queued", label: state === "retrying" ? "Retrying" : state === "leased" ? "Assigned" : undefined };
     case "skipped":
       return { status: "skipped", label: state === "canceled" ? "Canceled" : alreadyProcessed(message) ? "Already processed" : deniedLabel(message) };
     case "done":

@@ -6,7 +6,7 @@ import { createDraft } from "../../lib/draft";
 import { formatCount } from "../../lib/format";
 import { useUnsavedChanges } from "../../lib/guard";
 import { run } from "../../lib/mutate";
-import { setTheme, theme, type Theme } from "../../lib/theme";
+import { setTheme, themeChoice, type ThemeChoice } from "../../lib/theme";
 import { useTitle } from "../../lib/title";
 import { useAppData } from "../../shell/data";
 import { signOut } from "../../shell/session";
@@ -31,10 +31,10 @@ const DAEMON_KEYS: { key: DaemonKeyName; hint?: string }[] = [
   { key: "max_attempts", hint: "Before a job stays failed." },
   { key: "scan_interval", hint: "Unless a library sets one." },
   { key: "filesystem_event_debounce", hint: "Quiet time before a scan." },
-  { key: "scheduler_interval", hint: "How often the queue is planned." },
-  { key: "lease_duration", hint: "Silence before a job is abandoned." },
+  { key: "scheduler_interval", hint: "How often queued jobs are handed to workers." },
+  { key: "lease_duration", hint: "Before an unrenewed lease is reclaimed." },
   { key: "shutdown_policy", hint: "drain lets running jobs finish." },
-  { key: "shutdown_timeout", hint: "0s waits for ever." },
+  { key: "shutdown_timeout", hint: "0s waits forever." },
   { key: "staging_cleanup_age", hint: "0s keeps leftover scratch." },
   { key: "log_level" },
 ];
@@ -138,7 +138,7 @@ function SettingsForm(props: { settings: Settings }) {
   return (
     <>
       <div class="av-form">
-        <FormSection title="Daemon" description="An empty key uses its default.">
+        <FormSection title="Daemon" description="An empty field uses its default.">
           <div class="av-grid-2">
             <For each={DAEMON_KEYS} keyed={(entry) => entry.key}>
               {(entry) => <DaemonField daemon={props.settings.daemon} name={entry().key} hint={entry().hint} value={draft.value()[entry().key] ?? null} error={errors()[entry().key]} onChange={(value) => set(entry().key, value)} />}
@@ -253,7 +253,7 @@ function WebSection(props: { settings: Settings }) {
       <dl class="av-dl av-dl-keys">
         <dt>listen</dt>
         <dd>
-          <span class="av-mono">{web().listen}</span> <span class="av-cell-muted">{isLoopback(web().listen) ? "this machine only" : "reachable from the network"}</span>
+          <span class="av-mono">{web().listen}</span> <span class="av-cell-muted">· {isLoopback(web().listen) ? "this machine only" : "reachable from the network"}</span>
         </dd>
         <dt>password</dt>
         <dd>{web().auth_required ? "On" : "Off"}</dd>
@@ -291,9 +291,9 @@ function ArrSection() {
   };
 
   const columns: DataTableColumn<Arr>[] = [
-    { key: "name", label: "Name", mono: true, width: 112, sortable: false },
-    { key: "type", label: "Type", width: 80, sortable: false },
-    { key: "base_url", label: "Base URL", mono: true, sortable: false },
+    { key: "name", label: "Name", mono: true, width: 112, sortable: false, phone: "title" },
+    { key: "type", label: "Type", width: 80, sortable: false, phone: "meta" },
+    { key: "base_url", label: "Base URL", mono: true, sortable: false, phone: "meta" },
     { key: "key", label: "API key", width: 192, sortable: false, render: (arr) => <KeyCell arr={arr} /> },
     { key: "libraries", label: "Used by", width: 160, sortable: false, render: (arr) => (arr.libraries.length > 0 ? arr.libraries.join(", ") : <span class="av-cell-muted">No library</span>) },
     {
@@ -301,6 +301,7 @@ function ArrSection() {
       label: "",
       width: 56,
       sortable: false,
+      phone: "aside",
       render: (arr) => (
         // A press on the menu must not also open the row.
         <span class="av-row-actions" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
@@ -363,9 +364,10 @@ function AppearanceSection() {
       <div>
         <Segmented
           label="Theme"
-          value={theme()}
-          onChange={(value) => setTheme(value as Theme)}
+          value={themeChoice()}
+          onChange={(value) => setTheme(value as ThemeChoice)}
           options={[
+            { value: "system", label: "System", icon: "monitor" },
             { value: "dark", label: "Dark", icon: "moon" },
             { value: "light", label: "Light", icon: "sun" },
           ]}

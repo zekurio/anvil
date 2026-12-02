@@ -20,7 +20,7 @@
 .fe-name-input:focus { border-color: var(--line-control); background: var(--surface-raised); }
 .fe-name-input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .fe-name-input[aria-invalid="true"] { border-color: var(--danger); }
-.fe-status { display: flex; align-items: center; gap: var(--space-3); min-width: 0; margin-left: var(--space-1); }
+.fe-status { display: flex; align-items: center; gap: var(--space-1); min-width: 0; margin-left: var(--space-1); }
 .fe-status > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fe-status > span:first-child { flex: none; }
 .fe-draft { color: var(--warn); }
@@ -80,3 +80,23 @@
 .fe-test-failed-title { font: var(--text-body-strong); }
 
 @media (prefers-reduced-motion: reduce) { .fe-name-input, .fe-problems { transition: none; } }
+
+/* phones: the palette is a sheet from the bottom that "Add node" opens, and the top bar wraps */
+.fe-add, .fe-palette-scrim { display: none; }
+@media (max-width: 760px) {
+  .fe-topbar .av-topbar-titles { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0 var(--space-1); }
+  .fe-name { flex: 0 1 auto; min-width: 0; max-width: calc(100% - var(--control-sm) - var(--space-1)); }
+  .fe-name::after, .fe-name-input { font-size: 18px; line-height: 24px; }
+  .fe-status { flex-basis: 100%; gap: var(--space-1); margin-left: 0; }
+  .fe-topbar .av-topbar-actions { flex-basis: 100%; }
+  .fe-topbar .av-topbar-actions > .av-btn-primary { margin-left: auto; }
+  .av-workspace > .av-palette { position: absolute; z-index: 5; inset: auto 0 0 0; width: auto; height: min(70%, 560px); border-right: 0; border-top: 1px solid var(--line); box-shadow: var(--shadow-overlay); transform: translateY(100%); visibility: hidden; transition: transform 200ms ease-out, visibility 0s linear 200ms; }
+  .fe-palette-open > .av-palette { transform: none; visibility: visible; transition: transform 200ms ease-out; }
+  .fe-palette-scrim { display: block; position: absolute; z-index: 4; inset: 0; padding: 0; border: 0; background: var(--scrim); opacity: 0; pointer-events: none; transition: opacity 200ms ease-out; }
+  .fe-palette-open > .fe-palette-scrim { opacity: 1; pointer-events: auto; }
+  .fe-add { display: inline-flex; position: absolute; z-index: 6; top: var(--space-3); right: var(--space-3); }
+  .av-canvas-tools { max-width: calc(100% - 2 * var(--space-3)); overflow-x: auto; scrollbar-width: none; }
+}
+@media (max-width: 760px) and (prefers-reduced-motion: reduce) {
+  .av-workspace > .av-palette, .fe-palette-open > .av-palette, .fe-palette-scrim { transition: none; }
+}

@@ -57,21 +57,19 @@ export function RulesTab(props: { library: Library }) {
   };
 
   const fallback = () => draft.value().rule_fallback;
-  const count = () => draft.value().rules.length;
 
   return (
     <div class="av-page-body av-surface">
       <div class="av-rulespage">
-        <p class="av-rules-intro">The first matching rule decides whether a scan queues a file. Paths are relative to the library folder.</p>
-        <p class="av-rules-intro">The next scan skips queued files a rule now denies. Running jobs are not stopped.</p>
+        <p class="av-rules-intro">The first matching rule decides whether a scan queues a file. Paths are relative to the library folder. Queued files a rule now denies are skipped; running jobs finish.</p>
         <Show when={general()}>{(message) => <Banner tone="danger">{message()}</Banner>}</Show>
-        <RuleList rules={draft.value().rules} fallback={fallback()} errors={errors()} disabled={saving()} onChange={(rules) => change({ rules })} />
+        <RuleList rules={draft.value().rules} errors={errors()} disabled={saving()} onChange={(rules) => change({ rules })} />
         <div class="av-row">
           <Button icon="plus" disabled={saving()} onClick={() => change({ rules: [...draft.value().rules, { ...NEW_RULE }] })}>
             Add rule
           </Button>
         </div>
-        <Field label="Files matching no rule" hint={fallbackSentence(fallback(), count())}>
+        <Field label="Files matching no rule">
           <div>
             <Segmented
               label="Files matching no rule"
@@ -89,10 +87,4 @@ export function RulesTab(props: { library: Library }) {
       <FormBar dirty={draft.dirty()} saving={saving()} saveLabel="Save rules" onSave={save} onDiscard={() => (clearErrors(), draft.reset())} />
     </div>
   );
-}
-
-/** What the fallback means when there is no rule at all; the options already say the rest. */
-function fallbackSentence(fallback: RuleAction, count: number): string | undefined {
-  if (count > 0) return undefined;
-  return fallback === "deny" ? "With no rules, nothing is queued." : "With no rules, every file is queued.";
 }

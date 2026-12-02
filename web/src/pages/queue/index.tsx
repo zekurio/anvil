@@ -90,12 +90,12 @@ export default function QueuePage() {
       <Topbar title="Queue" meta={joinDot(`${formatCount(running())} running`, `${formatCount(queued())} queued`, `${formatCount(failed())} failed`)}>
         <Show when={queued() > 0}>
           <Button icon="square" busy={busy() === "cancel"} disabled={busy() !== null} onClick={cancelQueued}>
-            Cancel {plural(queued(), "queued job")}
+            Cancel queued
           </Button>
         </Show>
         <Show when={failed() > 0}>
           <Button icon="rotate-ccw" busy={busy() === "retry"} disabled={busy() !== null} onClick={retryFailed}>
-            Retry {plural(failed(), "failed job")}
+            Retry failed
           </Button>
         </Show>
       </Topbar>
@@ -214,12 +214,12 @@ function JobsTable(props: { activeId?: number; onOpen: (id: number) => void }) {
     });
 
   const columns: DataTableColumn<Job>[] = [
-    { key: "path", label: "File", sortable: false, render: (job) => <PathCell path={job.path} /> },
-    { key: "library", label: "Library", width: 104, sortable: false },
-    { key: "status", label: "Status", width: 148, sortable: false, render: (job) => <JobBadge status={job.status} state={job.state} progress={status().running.find((live) => live.job_id === job.id) ?? job.progress} message={job.last_error} videoResult={job.video_result} /> },
+    { key: "path", label: "File", sortable: false, phone: "title", render: (job) => <PathCell path={job.path} /> },
+    { key: "library", label: "Library", width: 104, sortable: false, phone: "meta" },
+    { key: "status", label: "Status", width: 148, sortable: false, phone: "aside", render: (job) => <JobBadge status={job.status} state={job.state} progress={status().running.find((live) => live.job_id === job.id) ?? job.progress} message={job.last_error} videoResult={job.video_result} /> },
     { key: "attempt_count", label: "Attempts", width: 76, align: "right", sortable: false },
     { key: "size", label: "Size", width: 160, mono: true, sortable: false, render: (job) => <SizeCell input={job.input_size_bytes} output={job.output_size_bytes} /> },
-    { key: "updated_at", label: "Updated", width: 108, sortable: false, render: (job) => <TimeCell iso={job.updated_at} now={now()} /> },
+    { key: "updated_at", label: "Updated", width: 108, sortable: false, phone: "meta", render: (job) => <TimeCell iso={job.updated_at} now={now()} /> },
     { key: "last_error", label: "Last error", width: 176, sortable: false, render: (job) => <ErrorCell text={job.last_error} failed={job.status === "failed"} /> },
   ];
 

@@ -10,7 +10,7 @@ import { cancelJobs, requeueFiles, retryJobs } from "./actions";
 import { JobAttemptsSection } from "./JobAttempts";
 import { JobFlowSection, type NodeCatalog } from "./JobFlow";
 import { hasQuality, hasStreams, JobQualitySection, JobStreamsSection } from "./JobStreams";
-import { alreadyProcessed, cancelable, channelLayout, processedByJob, publishSentence, retryable, savedLabel, stateLabel, stepLabel, videoResultSentence } from "./labels";
+import { alreadyProcessed, cancelable, channelLayout, processedByJob, publishSentence, retryable, savedLabel, stepLabel, videoResultSentence } from "./labels";
 import { Copyable, copyText, JobBadge, StepProgress } from "./parts";
 
 import "../layout/layout.css";
@@ -181,7 +181,7 @@ function LoadedSheet(props: { detail: JobDetail; catalog: NodeCatalog; onClose: 
       </SheetSection>
       <Show when={props.detail.file}>
         {(file) => (
-          <SheetSection title="File" collapsible>
+          <SheetSection title="Source file" collapsible>
             <Facts file={file()} />
           </SheetSection>
         )}
@@ -204,7 +204,7 @@ function LoadedSheet(props: { detail: JobDetail; catalog: NodeCatalog; onClose: 
         </SheetSection>
       </Show>
       <SheetSection title={`Attempts (${formatCount(props.detail.attempts.length)})`} collapsible>
-        <Show when={props.detail.attempts.length > 0} fallback={<p class="av-note">{props.detail.status === "queued" ? `No attempts yet. It starts when a worker is free${job().state === "pending" ? " and the library is not paused" : ""}.` : "No attempts. The job ended before it started."}</p>}>
+        <Show when={props.detail.attempts.length > 0} fallback={<p class="av-note">{props.detail.status === "queued" ? `The first one starts when a worker is free${job().state === "pending" ? " and the library is not paused" : ""}.` : "No attempts. The job ended before it started."}</p>}>
           <JobAttemptsSection jobId={job().id} attempts={props.detail.attempts} />
         </Show>
       </SheetSection>
@@ -215,7 +215,7 @@ function LoadedSheet(props: { detail: JobDetail; catalog: NodeCatalog; onClose: 
 function Time(props: { iso: string; now: number }) {
   return (
     <>
-      <span class="av-mono">{formatDateTime(props.iso)}</span> <span class="av-muted">{formatRelative(props.iso, props.now)}</span>
+      <span class="av-mono">{formatDateTime(props.iso)}</span> <span class="av-muted">· {formatRelative(props.iso, props.now)}</span>
     </>
   );
 }
@@ -227,23 +227,23 @@ function Summary(props: { detail: JobDetail }) {
   const input = () => props.detail.input_size_bytes || (props.detail.file?.size_bytes ?? 0);
   const output = () => props.detail.output_size_bytes;
   const publish = () => props.detail.publish_operation;
+  const source = () => props.detail.input_path || job().path;
   // Before a publish the destination is only planned. It is worth showing while the job can still get there.
   const planned = () => (!publish() && props.detail.destination_path && (cancelable(props.detail.status) || props.detail.status === "failed") ? props.detail.destination_path : undefined);
   return (
     <>
+      {/* The badge above names the state and the Attempts section counts them; the summary says the rest, each time once. */}
       <dl class="av-dl av-dl-sheet">
-        <dt>State</dt>
-        <dd>{stateLabel(job().state)}</dd>
-        <dt>Attempts</dt>
-        <dd class="av-mono">{formatCount(job().attempt_count)}</dd>
         <dt>Created</dt>
         <dd>
           <Time iso={job().created_at} now={now()} />
         </dd>
-        <dt>Updated</dt>
-        <dd>
-          <Time iso={job().updated_at} now={now()} />
-        </dd>
+        <Show when={job().updated_at !== job().completed_at && job().updated_at !== job().created_at}>
+          <dt>Updated</dt>
+          <dd>
+            <Time iso={job().updated_at} now={now()} />
+          </dd>
+        </Show>
         <Show when={job().completed_at}>
           {(completed) => (
             <>
@@ -257,7 +257,7 @@ function Summary(props: { detail: JobDetail }) {
         <Show when={job().video_result}>
           {(result) => (
             <>
-              <dt>Video</dt>
+              <dt>Video result</dt>
               <dd>{videoResultSentence(result())}</dd>
             </>
           )}
@@ -268,16 +268,26 @@ function Summary(props: { detail: JobDetail }) {
         </Show>
         <dt>Source</dt>
         <dd>
-          <Copyable text={props.detail.input_path || job().path} label="source path" />
+          <Copyable text={source()} label="source path" />
         </dd>
         <Show when={planned()}>
           {(destination) => (
             <>
               <dt>Destination</dt>
-              <dd>
-                <Copyable text={destination()} label="destination path" />
-                <span class="av-dl-note">Planned. Nothing is written there until the job publishes.</span>
-              </dd>
+              {/* A replace in place plans the source's own path; printing it twice would hide that. */}
+              <Show
+                when={destination() !== source()}
+                fallback={
+                  <dd>
+                    <span class="av-dl-note">The source, replaced when the job publishes.</span>
+                  </dd>
+                }
+              >
+                <dd>
+                  <Copyable text={destination()} label="destination path" />
+                  <span class="av-dl-note">Planned. Nothing is written there until the job publishes.</span>
+                </dd>
+              </Show>
             </>
           )}
         </Show>
@@ -344,8 +354,6 @@ function Facts(props: { file: FileFacts }) {
         <dd class="av-mono">{props.file.bitrate_kbps > 0 ? formatBitrate(props.file.bitrate_kbps) : "unknown"}</dd>
         <dt>Duration</dt>
         <dd class="av-mono">{props.file.duration_seconds > 0 ? formatDuration(props.file.duration_seconds) : "unknown"}</dd>
-        <dt>Size</dt>
-        <dd class="av-mono">{formatBytes(props.file.size_bytes)}</dd>
       </dl>
       <Tracks title="Audio tracks" tracks={props.file.audio} none="No audio tracks." />
       <Tracks title="Subtitle tracks" tracks={props.file.subtitles} none="No subtitle tracks." />

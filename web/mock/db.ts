@@ -1,5 +1,5 @@
 // The mock daemon's in-memory state. It lives for one dev-server run; restart
-// `npm run dev:mock` to get the fixtures back.
+// `pnpm dev:mock` to get the fixtures back.
 
 import type { Arr, DaemonValues, EncoderProbeState, FileFacts, FileStatus, JobState, Library, LibraryFile, LibraryStats, LibraryWrite, Progress } from "../src/api/types.ts";
 import { generateFiles, type MockFile } from "./fixtures/files.ts";

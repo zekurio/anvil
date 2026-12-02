@@ -41,3 +41,34 @@ a.av-nav-item { text-decoration: none; }
 .av-page-tabs { padding-top: var(--space-2); background: var(--surface); }
 /* Positioned so nothing absolutely positioned inside can escape the scroller. */
 .av-page-body { position: relative; flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
+
+/* phones: the Sidebar is a drawer behind the Topbar's menu button, and the document scrolls, not the regions */
+.av-topbar-menu, .av-nav-scrim { display: none; }
+@media (max-width: 760px) {
+  .av-app { grid-template-columns: minmax(0, 1fr); height: auto; min-height: 100%; }
+  .av-app > .av-sidebar { position: fixed; z-index: 30; inset: 0 auto 0 0; width: min(288px, 85vw); height: auto; transform: translateX(-100%); visibility: hidden; transition: transform 200ms ease-out, visibility 0s linear 200ms; }
+  .av-app[data-nav="open"] > .av-sidebar { transform: none; visibility: visible; box-shadow: var(--shadow-overlay); transition: transform 200ms ease-out; }
+  .av-nav-scrim { display: block; position: fixed; z-index: 29; inset: 0; padding: 0; border: 0; background: var(--scrim); opacity: 0; pointer-events: none; transition: opacity 200ms ease-out; }
+  .av-app[data-nav="open"] > .av-nav-scrim { opacity: 1; pointer-events: auto; }
+  .av-sidebar-brand { padding-right: var(--space-2); }
+  .av-sidebar-actions { margin-right: 0; }
+
+  .av-app .av-main, .av-app .av-page-body, .av-app .av-tablearea, .av-app .av-tablearea > .av-table-wrap { flex: none; min-height: auto; overflow: visible; }
+  /* A row on wide screens (the table beside a docked panel); one column here. */
+  .av-app .av-workspace { display: block; }
+
+  .av-topbar { flex-wrap: wrap; height: auto; min-height: var(--topbar); padding: var(--space-2) var(--space-4); gap: var(--space-2) var(--space-3); }
+  .av-topbar-menu { display: inline-flex; margin-left: calc(-1 * var(--space-2)); margin-right: calc(-1 * var(--space-2)); }
+  .av-topbar-titles { flex: 1 1 140px; flex-direction: column; align-items: stretch; gap: 0; }
+  .av-topbar-title { font-size: 18px; line-height: 24px; overflow: hidden; text-overflow: ellipsis; }
+  .av-topbar-actions { flex: 1 1 auto; flex-wrap: wrap; justify-content: flex-end; }
+  /* Two or more actions take a row of their own and share it. */
+  .av-topbar-actions:has(> :nth-child(2)) { flex-basis: 100%; }
+  .av-topbar-actions:has(> :nth-child(2)) > * { flex: 1 1 0; min-width: 0; }
+  .av-page-stats:not(.av-page-stats-files) { display: none; }
+  .av-toolbar, .av-bulk { padding: var(--space-2) var(--space-4); }
+  .av-page-stats { padding: var(--space-3) var(--space-4) 0; }
+}
+@media (max-width: 760px) and (prefers-reduced-motion: reduce) {
+  .av-app > .av-sidebar, .av-app[data-nav="open"] > .av-sidebar, .av-nav-scrim { transition: none; }
+}

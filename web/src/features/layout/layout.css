@@ -59,5 +59,24 @@
 
 @media (max-width: 1100px) {
   .av-formsec, .av-formsec-wide { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
-  .av-dl { grid-template-columns: 160px minmax(0, 1fr); }
+  .av-dl:not(.av-dl-sheet) { grid-template-columns: 160px minmax(0, 1fr); }
+}
+
+@media (max-width: 760px) {
+  .av-table-wide .av-table, .av-table-queue .av-table { min-width: 0; }
+  .av-toolbar-search { flex: 1 1 100%; width: auto; }
+  .av-toolbar-select { flex: 1 1 100%; width: auto; }
+  .av-tablefoot { padding: 0 var(--space-2) 0 var(--space-4); white-space: nowrap; }
+  .av-formsec { padding: var(--space-4); }
+  .av-formbar { padding: var(--space-2) var(--space-4); }
+  .av-dl:not(.av-dl-sheet) { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .av-dl:not(.av-dl-sheet) dd { margin-bottom: var(--space-3); }
+  .av-dl:not(.av-dl-sheet) dd:last-child { margin-bottom: 0; }
+  .av-narrow { max-width: none; }
+  .av-dl-sheet { grid-template-columns: 96px minmax(0, 1fr); }
+  /* A path gets the sheet's whole width, under its label. */
+  .av-dl-sheet dt:has(+ dd > .av-copy), .av-dl-sheet dd:has(> .av-copy) { grid-column: 1 / -1; }
+  .av-dl-sheet dd:has(> .av-copy) { margin-top: calc(-1 * var(--space-2)); }
+  /* A clean form has nothing to save, and a phone has no room for a bar that says so. */
+  .av-formbar:not([data-dirty]) { display: none; }
 }

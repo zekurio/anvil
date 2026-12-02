@@ -108,9 +108,9 @@ export function EditorTopbar(props: EditorTopbarProps) {
     return undefined;
   };
   const state = () => {
-    if (props.isNew) return "Draft · not saved";
+    if (props.isNew) return "Not saved yet";
     const changes = draft.changes();
-    return changes > 0 ? `Draft · ${plural(changes, "unsaved change")}` : "No unsaved changes";
+    return changes > 0 ? plural(changes, "unsaved change") : "Saved";
   };
 
   return (
@@ -149,7 +149,7 @@ export function EditorTopbar(props: EditorTopbarProps) {
                 <span class={{ "fe-draft": dirty() }}>{state()}</span>
                 <Show when={props.usedBy.length > 0}>
                   <span class="fe-used" title="Saving applies to files queued from now on.">
-                    Used by {props.usedBy.join(", ")}
+                    · used by {props.usedBy.join(", ")}
                   </span>
                 </Show>
               </>

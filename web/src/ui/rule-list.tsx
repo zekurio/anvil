@@ -18,7 +18,7 @@ const fieldOf = (field: RuleField) => FIELDS.find((f) => f.value === field) ?? (
 export interface RuleListProps {
   rules: Rule[];
   onChange: (rules: Rule[]) => void;
-  /** What happens to a file no rule matches. */
+  /** What happens to a file no rule matches, said under the last rule. Leave it out where a control beside the list says it. */
   fallback?: RuleAction;
   /** Problems the daemon found, keyed by the rule's index. Each shows under its row. */
   errors?: Record<number, string>;
@@ -139,12 +139,16 @@ export function RuleList(props: RuleListProps) {
           </div>
         )}
       </For>
-      <div class="av-rule-fallback">
-        <Icon name="arrow-up-down" size={12} />
-        <span>
-          Rules run top to bottom, first match wins. No match: <b>{props.fallback === "deny" ? "deny" : "allow"}</b>.
-        </span>
-      </div>
+      <Show when={props.fallback}>
+        {(fallback) => (
+          <div class="av-rule-fallback">
+            <Icon name="arrow-up-down" size={12} />
+            <span>
+              Rules run top to bottom, first match wins. No match: <b>{fallback()}</b>.
+            </span>
+          </div>
+        )}
+      </Show>
     </div>
   );
 }

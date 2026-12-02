@@ -90,6 +90,16 @@
   --text-mono: 400 13px/18px var(--font-mono); /* Paths, glob patterns, codec ids, ffmpeg arguments, sizes and durations in tables. Tabular figures. */
   --text-mono-small: 400 12px/16px var(--font-mono); /* Node summaries on the canvas, the command preview, fps and ETA next to progress bars. */
 }
+/* Phones: the width at which the Sidebar becomes a drawer and tables become cards (max-width: 760px in every
+   phone rule). Controls and rows grow to a finger's size; type stays as it is. */
+@media (max-width: 760px) {
+  :root {
+    --control-sm: 36px;
+    --control-md: 40px;
+    --row: 44px;
+    --topbar: 56px;
+  }
+}
 .heading {
   font-family: var(--font-sans);
   font-size: 20px;

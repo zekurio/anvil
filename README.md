@@ -80,7 +80,7 @@ Open <http://127.0.0.1:8484>. Then:
 3. In the flow editor, choose Test on a file and pick a file from the
    library. Anvil probes it and shows the path it takes through the flow, each
    decision, the plan, and the ffmpeg command. Nothing is encoded or written.
-4. On the library page, choose Resume library. The Queue page shows each
+4. On the library page, choose Resume. The Queue page shows each
    running job with its step, percent, fps, speed, and time left.
 
 `anvilctl` talks to the same daemon:

@@ -18,8 +18,7 @@ const notBuiltPage = `anvil is running, but this binary was built without the we
 
 Build the UI and the daemon again:
 
-    npm --prefix web ci && npm --prefix web run build
-    make build
+    make all
 
 The JSON API is available under /api/v1, and anvilctl works as usual.
 `

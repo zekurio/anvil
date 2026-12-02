@@ -240,6 +240,7 @@ function Editor(props: { data: Loaded; onReload: () => void }) {
     return result;
   });
 
+  const [paletteOpen, setPaletteOpen] = createSignal(false);
   const [ghost, setGhost] = createSignal<{ item: PaletteItem; x: number; y: number; over: boolean } | null>(null);
   const overCanvas = (x: number, y: number) => {
     const hit = document.elementFromPoint(x, y);
@@ -349,10 +350,22 @@ function Editor(props: { data: Loaded; onReload: () => void }) {
           This flow was changed elsewhere after you opened it. Your draft cannot be saved over the newer version.
         </Banner>
       </Show>
-      <div class="av-workspace">
-        <NodePalette groups={groups()} onPick={(item) => editor.addFromPalette(item.id)} onDrag={paletteDrag} />
+      {/* On a phone the palette is a sheet over the canvas that "Add node" opens; a pick closes it. */}
+      <div class={["av-workspace", { "fe-palette-open": paletteOpen() }]}>
+        <NodePalette
+          groups={groups()}
+          onPick={(item) => {
+            setPaletteOpen(false);
+            editor.addFromPalette(item.id);
+          }}
+          onDrag={paletteDrag}
+        />
+        <button type="button" class="fe-palette-scrim" tabindex={-1} aria-hidden="true" onClick={() => setPaletteOpen(false)} />
         <div class="fe-stage">
           <EditorCanvas editor={editor} />
+          <Button class="fe-add" variant={paletteOpen() ? "secondary" : "primary"} icon={paletteOpen() ? "x" : "plus"} onClick={() => setPaletteOpen(!paletteOpen())}>
+            {paletteOpen() ? "Close" : "Add node"}
+          </Button>
           <NodeSheet editor={editor} focus={focus()} onClose={() => editor.select(null)} />
           <Show when={!editor.selectedId()}>
             <TestSheet editor={editor} onChoose={() => setPicking(true)} />

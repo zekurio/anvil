@@ -26,3 +26,9 @@
 .av-stat-ok .av-stat-value { color: var(--ok); }
 .av-stat-danger .av-stat-value { color: var(--danger); }
 .av-stat-running .av-stat-value { color: var(--accent); }
+
+@media (max-width: 760px) {
+  /* Cells wrap and grow to fill each row; the 1px gaps over the line colour draw the rules between them. */
+  .av-stats { flex-wrap: wrap; gap: 1px; overflow: hidden; background: var(--line); }
+  .av-stat { flex: 1 1 80px; padding: var(--space-2) var(--space-3); border-left: 0; background: var(--surface); }
+}

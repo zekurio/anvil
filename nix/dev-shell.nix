@@ -1,6 +1,6 @@
-# The development shell: Go, its linters, Node.js for the web UI, ffmpeg, and
-# SQLite from the same nixpkgs the packages build with. `nix develop` enters
-# it; `.envrc` does the same through direnv.
+# The development shell: Go, its linters, Node.js and pnpm for the web UI,
+# ffmpeg, and SQLite from the same nixpkgs the packages build with.
+# `nix develop` enters it; `.envrc` does the same through direnv.
 {
   lib,
   stdenv,
@@ -10,6 +10,7 @@
   gopls,
   gotools,
   nodejs_24,
+  pnpm_11,
   ffmpeg,
   jellyfin-ffmpeg ? null,
   sqlite-interactive,
@@ -34,6 +35,8 @@ mkShell {
     gotools
     # Keep in step with the Node.js the flake's web package uses.
     nodejs_24
+    # Keep in step with the pnpm that fetches the flake's web dependencies.
+    pnpm_11
     ffmpegPackage
     sqlite-interactive
     gnumake

@@ -19,22 +19,21 @@ import { Button, DataTable, EmptyState, ErrorState, Input, LoadingRows, Segmente
 // One page of rows is in the DOM at a time, so a library of 50,000 files costs the same as one of 100.
 const PAGE_SIZE = 100;
 
-type Filter = "all" | "pending" | "running" | "failed" | "done" | "skipped";
+type Filter = "all" | "queued" | "running" | "failed" | "done" | "skipped";
 
 const FILTERS: { value: Filter; label: string }[] = [
   { value: "all", label: "All" },
-  { value: "pending", label: "Pending" },
+  { value: "queued", label: "Queued" },
   { value: "running", label: "Running" },
   { value: "failed", label: "Failed" },
   { value: "done", label: "Done" },
   { value: "skipped", label: "Skipped" },
 ];
 
-// "Pending" is the UI's word for the contract's "queued" status.
-const STATUS_OF_FILTER: Record<Exclude<Filter, "all">, FileStatus> = { pending: "queued", running: "running", failed: "failed", done: "done", skipped: "skipped" };
+const STATUS_OF_FILTER: Record<Exclude<Filter, "all">, FileStatus> = { queued: "queued", running: "running", failed: "failed", done: "done", skipped: "skipped" };
 
 const EMPTY: Record<Exclude<Filter, "all">, string> = {
-  pending: "Nothing pending",
+  queued: "Nothing queued",
   running: "Nothing running",
   failed: "No failed files",
   done: "No finished files",
@@ -108,15 +107,15 @@ export function FilesTab(props: { id: number; library: Library | undefined }) {
   const requeueable = () => selected().filter((file) => !cancelable(file.status));
 
   const columns: DataTableColumn<LibraryFile>[] = [
-    { key: "path", label: "File", path: true },
+    { key: "path", label: "File", path: true, phone: "title" },
     // The probe columns come from each job's checkpoint; the daemon cannot order by them.
     { key: "container", label: "Container", mono: true, width: 92, sortable: false, render: (file) => probed(file.container) },
     { key: "video_codec", label: "Video", mono: true, width: 76, sortable: false, render: (file) => probed(file.video_codec) },
     { key: "resolution", label: "Resolution", mono: true, width: 96, sortable: false, render: (file) => probed(file.resolution) },
     { key: "audio", label: "Audio", mono: true, width: 100, sortable: false, render: (file) => probed(file.audio) },
-    { key: "size", label: "Size", mono: true, width: 160, render: (file) => <SizeCell input={file.input_size_bytes || file.size_bytes} output={file.output_size_bytes} /> },
-    { key: "status", label: "Status", width: 148, render: (file) => <JobBadge status={file.status} state={file.job_state} progress={progressOf(file)} message={file.last_error} videoResult={file.video_result} /> },
-    { key: "updated_at", label: "Updated", width: 108, render: (file) => <TimeCell iso={file.updated_at} now={now()} /> },
+    { key: "size", label: "Size", mono: true, width: 160, phone: "meta", render: (file) => <SizeCell input={file.input_size_bytes || file.size_bytes} output={file.output_size_bytes} /> },
+    { key: "status", label: "Status", width: 148, phone: "aside", render: (file) => <JobBadge status={file.status} state={file.job_state} progress={progressOf(file)} message={file.last_error} videoResult={file.video_result} /> },
+    { key: "updated_at", label: "Updated", width: 108, phone: "meta", render: (file) => <TimeCell iso={file.updated_at} now={now()} /> },
   ];
 
   return (

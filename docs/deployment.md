@@ -76,7 +76,7 @@ TOML. Keys under `settings.web` override the `web` options one by one.
 
 ## Without Nix
 
-Build with `make all`, which needs Go, Node.js, and npm, and install
+Build with `make all`, which needs Go, Node.js, and pnpm, and install
 `bin/anvild` and `bin/anvilctl` together. They share a private, versioned
 protocol, and a client that speaks another protocol version is refused with
 exit status 3. `make build` alone needs no Node.js. That daemon serves the

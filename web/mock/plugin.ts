@@ -1,5 +1,5 @@
 // Dev-only mock of the daemon's /api/v1, mounted on the Vite dev server by
-// `npm run dev:mock`. It is imported from vite.config.ts only, so nothing
+// `pnpm dev:mock`. It is imported from vite.config.ts only, so nothing
 // here reaches the production bundle.
 
 import type { IncomingMessage, ServerResponse } from "node:http";

@@ -35,6 +35,15 @@ export interface DataTableColumn<R> {
   sortable?: boolean;
   /** Renders the cell. Without it the cell shows `row[key]`. */
   render?: (row: R) => JSX.Element;
+  /**
+   * Where the cell goes on a narrow screen, where each row is a card:
+   * `title` leads the first line and `aside` ends it, `meta` cells share
+   * the second line, `detail` gets a line of its own. A column without one
+   * is left out there. A table with no phone roles scrolls sideways instead.
+   */
+  phone?: "title" | "aside" | "meta" | "detail";
+  /** A word before a phone `meta` value, standing in for the column header cards do not show: "edited". */
+  phoneLabel?: string;
 }
 
 export interface DataTableProps<R> {
@@ -63,6 +72,7 @@ export interface DataTableProps<R> {
 }
 
 const columnKey = (column: { key: string }) => column.key;
+const phoneClass = (column: { phone?: string }) => `av-ph-${column.phone ?? "none"}`;
 
 function Cell<R>(props: { column: DataTableColumn<R>; row: R }) {
   const value = () => (props.row as Record<string, unknown>)[props.column.key];
@@ -74,10 +84,15 @@ export function DataTable<R>(props: DataTableProps<R>) {
   const selected = () => props.selected ?? [];
   const allSelected = () => props.rows.length > 0 && props.rows.every((row) => selected().includes(props.rowId(row)));
   const toggle = (id: RowId) => props.onSelect?.(selected().includes(id) ? selected().filter((other) => other !== id) : [...selected(), id]);
+  const cards = () => props.columns.some((column) => column.phone);
+  // As cards, the header row is only there for select-all and the sort keys; with neither it goes.
+  const phoneSorts = () => props.columns.some((column) => column.phone && column.sortable !== false);
+  const phoneHead = () => !!props.onSelect || phoneSorts();
+  const selectAll = () => props.onSelect?.(allSelected() ? [] : props.rows.map(props.rowId));
 
   return (
     <div class="av-table-wrap" style={props.height ? { "max-height": `${props.height}px` } : undefined}>
-      <table class={["av-table", { "av-table-compact": props.compact }]} aria-label={props.label}>
+      <table class={["av-table", { "av-table-compact": props.compact, "av-table-cards": cards(), "av-table-nohead": cards() && !phoneHead(), "av-table-selonly": cards() && !phoneSorts() }]} aria-label={props.label}>
         <colgroup>
           <Show when={props.onSelect}>
             <col style={{ width: "40px" }} />
@@ -92,15 +107,19 @@ export function DataTable<R>(props: DataTableProps<R>) {
                   aria-label="Select all"
                   checked={allSelected()}
                   indeterminate={selected().length > 0 && !allSelected()}
-                  onChange={() => props.onSelect?.(allSelected() ? [] : props.rows.map(props.rowId))}
+                  onChange={selectAll}
                 />
+                {/* Phones only, when the header row has nothing else in it; the checkbox carries the name. */}
+                <span class="av-sel-label" aria-hidden="true" onClick={selectAll}>
+                  Select all
+                </span>
               </th>
             </Show>
             <For each={props.columns} keyed={columnKey}>
               {(column) => {
                 const sorted = () => props.sortKey === column().key;
                 return (
-                  <th class={["av-th", { "av-num": column().align === "right" }]} aria-sort={sorted() ? (props.sortDir === "desc" ? "descending" : "ascending") : undefined}>
+                  <th class={["av-th", phoneClass(column()), { "av-num": column().align === "right", "av-th-static": column().sortable === false }]} aria-sort={sorted() ? (props.sortDir === "desc" ? "descending" : "ascending") : undefined}>
                     <Show when={column().sortable !== false} fallback={column().label}>
                       <button type="button" onClick={() => props.onSort?.(column().key)}>
                         {column().label}
@@ -138,7 +157,7 @@ export function DataTable<R>(props: DataTableProps<R>) {
                   </Show>
                   <For each={props.columns} keyed={columnKey}>
                     {(column) => (
-                      <td class={{ "av-num": column().align === "right", "av-mono": column().mono }}>
+                      <td class={[phoneClass(column()), { "av-num": column().align === "right", "av-mono": column().mono }]} data-ph-label={column().phoneLabel}>
                         <Cell column={column()} row={row()} />
                       </td>
                     )}

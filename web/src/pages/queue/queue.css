@@ -19,3 +19,13 @@
 @media (max-width: 1100px) {
   .av-running-row { grid-template-columns: minmax(0, 1fr) 96px 120px minmax(160px, 220px); gap: var(--space-3); }
 }
+
+@media (max-width: 760px) {
+  .av-running { max-height: none; }
+  .av-running-list { overflow: visible; }
+  /* File on the first line, library and step under it, progress across the bottom. */
+  .av-running-row { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1) var(--space-3); padding: var(--space-2) var(--space-4); }
+  .av-running-row > .av-path { grid-column: 1 / -1; flex-direction: column; }
+  .av-running-row > .av-path .av-path-file { white-space: normal; overflow-wrap: anywhere; }
+  .av-running-row > :last-child { grid-column: 1 / -1; min-width: 0; }
+}

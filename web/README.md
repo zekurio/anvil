@@ -1,27 +1,28 @@
 # anvil web UI
 
 The browser UI for `anvild`. SolidJS 2, TypeScript, Vite, and UI SDK
-primitives under the anvil design system. `npm run build` writes `web/dist`,
+primitives under the anvil design system. `pnpm build` writes `web/dist`,
 which the daemon embeds (`embed.go`) and serves next to the API.
 
 ## Commands
 
-Node 22.12 or newer. On a Nix machine: `nix shell nixpkgs#nodejs -c npm <command>`.
+Node 22.12 or newer and pnpm 11, both in the Nix dev shell (`nix develop`).
+npm refuses to install here: `package.json` names pnpm in `devEngines`.
 
 | Command | What it does |
 | --- | --- |
-| `npm ci` | Install the pinned dependencies. |
-| `npm run dev:mock` | Dev server on <http://localhost:5173> with an in-memory fake API. No daemon needed. |
-| `npm run dev` | Dev server that proxies `/api` to a running daemon at `http://127.0.0.1:8484`. Set `ANVIL_API` to point elsewhere. The proxy sends the browser's host as `X-Forwarded-Host`, so sign-in and changes work through it. |
-| `npm run typecheck` | `tsc --noEmit`. |
-| `npm run build` | Production bundle in `dist/`. `dist/.gitkeep` is kept. |
-| `npm run preview` | Serve the built bundle. |
-| `npm run icons` | Regenerate `src/ui/icon-data.ts` after editing the icon list in `scripts/vendor-icons.mjs`. |
+| `pnpm install --frozen-lockfile` | Install the pinned dependencies. |
+| `pnpm dev:mock` | Dev server on <http://localhost:5173> with an in-memory fake API. No daemon needed. |
+| `pnpm dev` | Dev server that proxies `/api` to a running daemon at `http://127.0.0.1:8484`. Set `ANVIL_API` to point elsewhere. The proxy sends the browser's host as `X-Forwarded-Host`, so sign-in and changes work through it. |
+| `pnpm typecheck` | `tsc --noEmit`. |
+| `pnpm build` | Production bundle in `dist/`. `dist/.gitkeep` is kept. |
+| `pnpm preview` | Serve the built bundle. |
+| `pnpm icons` | Regenerate `src/ui/icon-data.ts` after editing the icon list in `scripts/vendor-icons.mjs`. |
 
-`VITE_MOCK_AUTH=1 npm run dev:mock` turns on the sign-in screen; the password
-is `anvil`. `VITE_MOCK_LISTEN=0.0.0.0:8484 npm run dev:mock` makes the mock
+`VITE_MOCK_AUTH=1 pnpm dev:mock` turns on the sign-in screen; the password
+is `anvil`. `VITE_MOCK_LISTEN=0.0.0.0:8484 pnpm dev:mock` makes the mock
 report an open listen address, which the Settings page warns about.
-`VITE_MOCK_LATENCY=400 npm run dev:mock` answers after 400 ms instead of 120,
+`VITE_MOCK_LATENCY=400 pnpm dev:mock` answers after 400 ms instead of 120,
 for looking at loading states and at Solid's `SILENT_HOLD` and
 `ASYNC_WATERFALL` diagnostics, which only fire once a wait is long enough.
 The mock keeps its state in memory and resets when the dev server restarts.

@@ -43,3 +43,4 @@ Thumbs.db
 /web/vite.config.*.timestamp-*
 /web/*.tsbuildinfo
 npm-debug.log*
+pnpm-debug.log*
