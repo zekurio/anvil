@@ -36,13 +36,13 @@ export function HistoryTab(props: { name: string }) {
   const now = () => Date.parse(status().server_time);
 
   const columns: DataTableColumn<Job>[] = [
-    { key: "path", label: "File", sortable: false, render: (job) => <PathCell path={job.path} /> },
-    { key: "status", label: "Result", width: 148, sortable: false, render: (job) => <JobBadge status={job.status} state={job.state} message={job.last_error} videoResult={job.video_result} /> },
-    { key: "size", label: "Size", width: 160, mono: true, sortable: false, render: (job) => <SizeCell input={job.input_size_bytes} output={job.output_size_bytes} /> },
-    { key: "saved", label: "Change", width: 104, mono: true, sortable: false, render: (job) => savedLabel(job.input_size_bytes, job.output_size_bytes) || <span class="av-cell-muted">—</span> },
+    { key: "path", label: "File", sortable: false, phone: "title", render: (job) => <PathCell path={job.path} /> },
+    { key: "status", label: "Result", width: 148, sortable: false, phone: "aside", render: (job) => <JobBadge status={job.status} state={job.state} message={job.last_error} videoResult={job.video_result} /> },
+    { key: "size", label: "Size", width: 160, mono: true, sortable: false, phone: "meta", render: (job) => <SizeCell input={job.input_size_bytes} output={job.output_size_bytes} /> },
+    { key: "saved", label: "Change", width: 104, mono: true, sortable: false, phone: "meta", render: (job) => savedLabel(job.input_size_bytes, job.output_size_bytes) || <span class="av-cell-muted">—</span> },
     { key: "attempt_count", label: "Attempts", width: 76, align: "right", sortable: false },
     { key: "duration", label: "Took", width: 88, mono: true, sortable: false, render: (job) => took(job) || <span class="av-cell-muted">—</span> },
-    { key: "completed_at", label: "Finished", width: 108, sortable: false, render: (job) => <TimeCell iso={job.completed_at ?? job.updated_at} now={now()} /> },
+    { key: "completed_at", label: "Finished", width: 108, sortable: false, phone: "meta", render: (job) => <TimeCell iso={job.completed_at ?? job.updated_at} now={now()} /> },
     { key: "last_error", label: "Last error", width: 200, sortable: false, render: (job) => <ErrorCell text={job.last_error} failed={job.status === "failed"} /> },
   ];
 

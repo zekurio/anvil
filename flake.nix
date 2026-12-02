@@ -51,9 +51,14 @@
           runtimePackages = [
             ffmpegPackage
           ];
-          # Keep in step with the Node.js in nix/dev-shell.nix so the packaged UI and
-          # a local `make web` come from the same toolchain.
+          # Keep in step with the Node.js and pnpm in nix/dev-shell.nix so the
+          # packaged UI and a local `make web` come from the same toolchain.
           nodejs = pkgs.nodejs_24;
+          pnpm = pkgs.pnpm_11;
+          # The store of every package web/pnpm-lock.yaml names. Bump it
+          # whenever the lockfile changes: set it to lib.fakeHash, build
+          # .#web, and copy the hash the error reports.
+          pnpmDepsHash = "sha256-hk6AH8kDODog/NYordzIQWnAJSHcVOqJJQw4KI63OUQ=";
 
           # Two filtered sources. Editing docs, examples, or the Nix module
           # rebuilds nothing, a frontend edit leaves anvilctl alone, and a Go
@@ -89,23 +94,26 @@
           };
 
           # web is the built frontend, exactly the tree the daemon embeds.
-          # importNpmLock reads web/package-lock.json and fetches each tarball
-          # against the lockfile's integrity hash, so a JS dependency change
-          # needs no hash bump here.
-          web = pkgs.stdenvNoCC.mkDerivation {
+          web = pkgs.stdenvNoCC.mkDerivation (finalAttrs: {
             pname = "anvil-web";
             inherit version;
             src = webSrc;
 
-            npmDeps = pkgs.importNpmLock { npmRoot = ./web; };
+            pnpmDeps = pkgs.fetchPnpmDeps {
+              inherit (finalAttrs) pname version src;
+              inherit pnpm;
+              fetcherVersion = 4;
+              hash = pnpmDepsHash;
+            };
             nativeBuildInputs = [
               nodejs
-              pkgs.importNpmLock.npmConfigHook
+              pnpm
+              pkgs.pnpmConfigHook
             ];
 
             buildPhase = ''
               runHook preBuild
-              npm run build
+              pnpm build
               runHook postBuild
             '';
 
@@ -119,7 +127,7 @@
               description = "Web UI embedded in the Anvil daemon";
               platforms = lib.platforms.linux;
             };
-          };
+          });
 
           # web/embed.go embeds web/dist, so the built frontend replaces the
           # placeholder before Go compiles. This runs in preConfigure because

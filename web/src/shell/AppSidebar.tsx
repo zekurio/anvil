@@ -33,8 +33,12 @@ function currentItem(pathname: string): string | undefined {
   }
 }
 
-/** The app navigation, filled from the API: libraries with their pending counts, the queue with its size. */
-export function AppSidebar() {
+/**
+ * The app navigation, filled from the API: libraries with their pending
+ * counts, the queue with its size. `onPick` hears every item chosen, so the
+ * drawer of a narrow screen can close.
+ */
+export function AppSidebar(props: { onPick?: () => void }) {
   const { session, status, libraries } = useAppData();
   const location = useLocation();
 
@@ -68,6 +72,7 @@ export function AppSidebar() {
       items={items()}
       value={currentItem(appPath(location.pathname))}
       onChange={(id) => {
+        props.onPick?.();
         if (id === ADD_LIBRARY) openAddLibrary();
       }}
       footer={joinDot(version(), plural(status().workers.configured, "worker"))}

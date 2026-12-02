@@ -93,3 +93,19 @@ a.av-tab { text-decoration: none; }
 .av-tab[aria-selected="true"] { color: var(--text); }
 .av-tab[aria-selected="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--accent); }
 .av-tab-count { font: 400 12px/16px var(--font-mono); color: var(--text-muted); }
+
+@media (max-width: 760px) {
+  /* Under 16px, iOS zooms the page into a field that takes focus. */
+  .av-input, .av-select, .av-input-sm, .av-select-sm, .av-input.av-mono, .av-tokens-input, .av-tokens.av-mono .av-tokens-input { font-size: 16px; }
+  .av-check { width: 20px; height: 20px; }
+  .av-switch { width: 44px; height: 24px; border-radius: 12px; }
+  .av-switch::after { width: 18px; height: 18px; border-radius: 9px; }
+  .av-switch[aria-checked="true"]::after { transform: translateX(20px); }
+  /* A segmented control or a tab row wider than the screen scrolls; its options never wrap or squeeze. */
+  .av-seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .av-seg button { flex: 1 0 auto; justify-content: center; }
+  .av-toolbar .av-seg { flex: 1 1 100%; }
+  .av-select { text-overflow: ellipsis; }
+  .av-tabs { overflow-x: auto; scrollbar-width: none; }
+  .av-tab { flex: none; }
+}

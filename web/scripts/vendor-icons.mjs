@@ -1,7 +1,7 @@
 // Regenerates src/ui/icon-data.ts from lucide-static (ISC). lucide-solid has no
 // Solid 2 release, so the icons anvil uses are vendored as inline SVG markup.
 //
-// To add an icon: add its Lucide id to ICONS below, then run `npm run icons`.
+// To add an icon: add its Lucide id to ICONS below, then run `pnpm icons`.
 
 import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -28,6 +28,7 @@ const ICONS = [
   "file-video",
   "hard-drive",
   "lock",
+  "menu",
   // Actions.
   "play",
   "pause",
@@ -52,6 +53,7 @@ const ICONS = [
   "external-link",
   "sun",
   "moon",
+  "monitor",
   // Direction.
   "chevron-down",
   "chevron-up",

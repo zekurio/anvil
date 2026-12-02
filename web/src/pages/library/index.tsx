@@ -157,23 +157,23 @@ function LibraryView(props: { library: Library; tab: LibraryTab; children: JSX.E
           />
         </div>
         <Button icon="refresh-cw" busy={isScanning(id())} disabled={library().disabled} title={library().disabled ? "Enable the library to scan it" : undefined} onClick={() => void scanLibrary(id(), name())}>
-          Scan library
+          Scan
         </Button>
         <Switch
           fallback={
             <Button icon="pause" busy={busy() === "state"} disabled={busy() !== null} onClick={pause}>
-              Pause library
+              Pause
             </Button>
           }
         >
           <Match when={library().disabled}>
             <Button icon="play" busy={busy() === "state"} disabled={busy() !== null} onClick={() => void activate(true)}>
-              Enable library
+              Enable
             </Button>
           </Match>
           <Match when={library().paused}>
             <Button icon="play" busy={busy() === "state"} disabled={busy() !== null} onClick={() => void activate(false)}>
-              Resume library
+              Resume
             </Button>
           </Match>
         </Switch>
@@ -188,12 +188,13 @@ function LibraryView(props: { library: Library; tab: LibraryTab; children: JSX.E
           Paused. Scans still queue files, but no new job starts.{runningNote()}
         </Banner>
       </Show>
-      <div class="av-page-stats">
+      {/* On a phone the stats sit above the Files tab only; the other tabs start under the tab row. */}
+      <div class={["av-page-stats", { "av-page-stats-files": props.tab === "files" }]}>
         <StatBar
           items={[
             { label: "Files", value: formatCount(stats().files) },
             { label: "Total size", value: formatBytes(stats().total_bytes) },
-            { label: "Pending", value: formatCount(stats().pending), tone: stats().pending > 0 ? "running" : undefined },
+            { label: "Queued", value: formatCount(stats().pending), tone: stats().pending > 0 ? "running" : undefined },
             { label: "Failed", value: formatCount(stats().failed), tone: stats().failed > 0 ? "danger" : undefined },
             { label: "Space saved", value: formatBytes(stats().saved_bytes), tone: "ok" },
           ]}
@@ -204,7 +205,7 @@ function LibraryView(props: { library: Library; tab: LibraryTab; children: JSX.E
           label={`Views of ${name()}`}
           value={props.tab}
           tabs={[
-            { id: "files", label: "Files", count: formatCount(stats().files), href: base() },
+            { id: "files", label: "Files", href: base() },
             { id: "rules", label: "Rules", count: library().rules.length, href: `${base()}/rules` },
             { id: "history", label: "History", href: `${base()}/history` },
             { id: "settings", label: "Settings", href: `${base()}/settings` },

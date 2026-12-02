@@ -197,7 +197,7 @@ function SettingsForm(props: { library: Library; daemon: Settings; arrs: Arr[] }
             hint={arrs().length > 0 ? "Looks up the original language for the orig token in flows." : "No connections. Add one in Settings."}
             error={errors().arr}
           >
-            <Select id="library-arr" value={form().arr} invalid={!!errors().arr} options={[{ value: "", label: "None" }, ...arrs().map((arr) => ({ value: arr.name, label: `${arr.name} (${arr.type})` }))]} onChange={(event) => set({ arr: event.currentTarget.value }, "arr")} />
+            <Select id="library-arr" value={form().arr} invalid={!!errors().arr} options={[{ value: "", label: "None" }, ...arrs().map((arr) => ({ value: arr.name, label: arr.name.toLowerCase() === arr.type ? arr.name : `${arr.name} (${arr.type})` }))]} onChange={(event) => set({ arr: event.currentTarget.value }, "arr")} />
           </Field>
         </FormSection>
 

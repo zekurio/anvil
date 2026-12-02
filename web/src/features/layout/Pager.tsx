@@ -57,9 +57,6 @@ export function Pager(props: PagerProps) {
       </span>
       <span class="av-spacer" />
       <Show when={pages() > 1}>
-        <span>
-          Page {formatCount(props.page + 1)} of {formatCount(pages())}
-        </span>
         <Button size="sm" variant="ghost" icon="chevron-left" label="Previous page" disabled={props.page <= 0} onClick={() => props.onPage(props.page - 1)} />
         <Button size="sm" variant="ghost" icon="chevron-right" label="Next page" disabled={props.page >= pages() - 1} onClick={() => props.onPage(props.page + 1)} />
       </Show>

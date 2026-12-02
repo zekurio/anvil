@@ -51,8 +51,8 @@ The flake exposes `packages.default` with both binaries, `packages.anvild`
 wrapped with its media tools, `packages.anvilctl` standalone and deliberately
 unwrapped, `packages.web` with the built UI, `apps.*`, and
 `nixosModules.anvil`. Bump `vendorHash` in `flake.nix` when Go dependencies
-change. JavaScript dependencies need no hash, because the build reads
-`web/package-lock.json`.
+change, and `pnpmDepsHash` when `web/pnpm-lock.yaml` does (the comment beside
+it says how).
 
 Before opening a pull request, run `make fmt`, `make lint`, and
 `go test ./...`, plus `make web-check` when you touched `web/`.

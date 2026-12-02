@@ -1,5 +1,5 @@
 import type { JSX } from "@solidjs/web";
-import { For, Show } from "solid-js";
+import { createContext, For, Show, useContext } from "solid-js";
 
 import { Icon, Logo, type IconName } from "./icon";
 
@@ -96,6 +96,15 @@ export function Sidebar(props: SidebarProps) {
   );
 }
 
+/* ---------- Navigation drawer ---------- */
+
+/**
+ * Opens the Sidebar where it is a drawer, on narrow screens. The app frame
+ * provides it; a Topbar under it shows the menu button there. A frame without
+ * a Sidebar, such as the flow editor's, provides none.
+ */
+export const NavDrawer = createContext<{ open: () => void } | undefined>(undefined);
+
 /* ---------- Topbar ---------- */
 
 export interface TopbarProps {
@@ -110,8 +119,16 @@ export interface TopbarProps {
 
 /** The 48px bar at the top of every view: the object's name, one line of metadata, actions on the right. */
 export function Topbar(props: TopbarProps) {
+  const drawer = useContext(NavDrawer);
   return (
     <header class="av-topbar">
+      <Show when={drawer}>
+        {(nav) => (
+          <button type="button" class="av-btn av-btn-ghost av-btn-icon av-topbar-menu" aria-label="Menu" title="Menu" onClick={() => nav().open()}>
+            <Icon name="menu" size={18} />
+          </button>
+        )}
+      </Show>
       <Show when={props.back}>
         {(back) => (
           <a class="av-btn av-btn-ghost av-btn-icon av-topbar-back" href={back().href} aria-label={back().label} title={back().label}>

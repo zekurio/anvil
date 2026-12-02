@@ -32,7 +32,7 @@
   wake the scanner and scheduler through `Reconfigured` channels. Flows
   are not in the snapshot: the worker reads the library's flow from the store
   when an attempt starts and records it on the attempt.
-- The web UI lives in `web/` (SolidJS 2, TypeScript, Vite). `npm run build`
+- The web UI lives in `web/` (SolidJS 2, TypeScript, Vite). `pnpm build`
   writes `web/dist`, which `web/embed.go` embeds. A checkout without a build
   embeds only `web/dist/.gitkeep`, and the daemon then serves the API alone.
 - Deployment is Linux-only, but the dev shell and `go build` must keep working
@@ -56,8 +56,8 @@
   `nix develop`), and `go test ./...`. Add `make build` (`bin/anvild`,
   `bin/anvilctl`) when entrypoints, package wiring, command construction, or
   build tags changed, and `make all` when the embedded UI is part of the
-  change. When `web/` changed, also run `npm --prefix web run typecheck` and
-  `npm --prefix web run build` (`make web-check` runs both). `make lint-fix`
+  change. When `web/` changed, also run `pnpm -C web typecheck` and
+  `pnpm -C web build` (`make web-check` runs both). `make lint-fix`
   applies autofixes.
 - Lint policy is `.golangci.yml`: `errcheck` (including blank assignments),
   `govet`, `ineffassign`, `staticcheck`, `unused`. Format with `gofmt` only;
@@ -66,12 +66,13 @@
   behavior you change. Tests that run real ffmpeg are opt-in:
   `ANVIL_MEDIA_TEST=1 go test ./pkg/ffmpeg ./pkg/search` inside the dev shell.
   The frontend has no test runner; its checks are the typecheck and the build.
-- External tools (`ffmpeg`/`ffprobe`) and Node.js are provided by the Nix dev
-  shell (`flake.nix`, `nix/dev-shell.nix`, `direnv allow`). Bump `vendorHash` in
-  `flake.nix` whenever Go dependencies change. JavaScript dependencies need no
-  hash: the flake reads `web/package-lock.json` through `importNpmLock`. The
-  `goSrc` fileset in `flake.nix` is an allow-list, so add every new top-level
-  Go directory to it or the Nix build will not see it.
+- External tools (`ffmpeg`/`ffprobe`), Node.js, and pnpm are provided by the
+  Nix dev shell (`flake.nix`, `nix/dev-shell.nix`, `direnv allow`). Bump
+  `vendorHash` in `flake.nix` whenever Go dependencies change, and
+  `pnpmDepsHash` whenever `web/pnpm-lock.yaml` does (`fetchPnpmDeps`; the
+  comment beside it says how). The `goSrc` fileset in `flake.nix` is an
+  allow-list, so add every new top-level Go directory to it or the Nix build
+  will not see it.
 - Early WIP; sweeping changes that improve long-term maintainability are
   encouraged. Priorities in order: reliability, data safety (replace, handoff,
   cleanup), predictable behavior under cancellation and retries, then
@@ -543,7 +544,7 @@ func (s *Server) getLibrary(w http.ResponseWriter, r *http.Request) {
 conventions. The rules that matter most:
 
 - This is Solid 2.0, not 1.x. Most Solid examples are 1.x and do not compile
-  here. After `npm ci`, `web/node_modules/solid-js/CHEATSHEET.md` is the
+  here. After `pnpm install`, `web/node_modules/solid-js/CHEATSHEET.md` is the
   reference for the installed version.
   - Import from `solid-js` and `@solidjs/web`. `render`, `Dynamic`, and the
     `JSX` types come from `@solidjs/web`. There is no `solid-js/web` and no
@@ -613,7 +614,10 @@ createEffect(() => {
   routes in `mock/handlers/`, state in `mock/db.ts`, seed data in
   `mock/fixtures/`. A new or changed route lands in the mock in the same
   commit. Mock-only routes carry an underscore (`_mock/...`, `_touch`).
-- npm with the committed `web/package-lock.json`. Install with `npm ci`. Pin
-  exact versions, and commit the lockfile with any dependency change.
+- pnpm 11 from the dev shell, with the committed `web/pnpm-lock.yaml`. Install
+  with `pnpm install --frozen-lockfile`. Pin exact versions, and commit the
+  lockfile and the new `pnpmDepsHash` with any dependency change. npm is
+  refused through `devEngines`; `web/pnpm-workspace.yaml` keeps pnpm from
+  pinning or downloading its own version, since Nix provides it.
 - `localStorage` is for per-browser conveniences only, such as the theme.
   Everything else is server state.

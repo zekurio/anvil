@@ -61,16 +61,17 @@ export default function FlowsPage() {
   };
 
   const columns: DataTableColumn<FlowSummary>[] = [
-    { key: "name", label: "Name", width: 240, sortable: false },
-    { key: "description", label: "Description", sortable: false, render: (flow) => flow.description || <span class="av-muted">No description</span> },
+    { key: "name", label: "Name", width: 240, sortable: false, phone: "title" },
+    { key: "description", label: "Description", sortable: false, phone: "detail", render: (flow) => flow.description || <span class="av-muted">No description</span> },
     { key: "node_count", label: "Nodes", align: "right", width: 72, sortable: false, render: (flow) => formatCount(flow.node_count) },
-    { key: "libraries", label: "Used by", width: 220, sortable: false, render: (flow) => (flow.libraries.length > 0 ? <span title={flow.libraries.join(", ")}>{flow.libraries.join(", ")}</span> : <span class="av-muted">Not assigned</span>) },
-    { key: "updated_at", label: "Updated", width: 112, sortable: false, render: (flow) => <span title={formatDateTime(flow.updated_at)}>{formatRelative(flow.updated_at, Date.parse(status().server_time))}</span> },
+    { key: "libraries", label: "Used by", width: 220, sortable: false, phone: "meta", phoneLabel: "used by", render: (flow) => (flow.libraries.length > 0 ? <span title={flow.libraries.join(", ")}>{flow.libraries.join(", ")}</span> : <span class="av-cell-muted">Not assigned</span>) },
+    { key: "updated_at", label: "Updated", width: 112, sortable: false, phone: "meta", phoneLabel: "edited", render: (flow) => <span title={formatDateTime(flow.updated_at)}>{formatRelative(flow.updated_at, Date.parse(status().server_time))}</span> },
     {
       key: "actions",
       label: "",
       width: 56,
       sortable: false,
+      phone: "aside",
       render: (flow) => (
         // The row opens the flow on a press; a press on its menu must not.
         <span class="fl-row-menu" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>

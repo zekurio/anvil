@@ -1,6 +1,8 @@
 import { render } from "@solidjs/web";
 
 import "./ui/styles/index.css";
+// After the styles: it follows the system theme and reads --bg for the browser chrome.
+import "./lib/theme";
 
 import { App } from "./app";
 import { appHref } from "./lib/base";

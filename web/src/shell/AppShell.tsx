@@ -1,10 +1,10 @@
-import { useIsRouting } from "@solidjs/router";
+import { useIsRouting, useLocation } from "@solidjs/router";
 import type { JSX } from "@solidjs/web";
-import { Errored, Loading, Show } from "solid-js";
+import { createEffect, createSignal, Errored, Loading, Show } from "solid-js";
 
 import { unreachable } from "../api";
 import { appHref } from "../lib/base";
-import { Banner, ErrorState, LinkButton, LoadingState } from "../ui";
+import { Banner, ErrorState, LinkButton, LoadingState, NavDrawer } from "../ui";
 import { AddLibraryDialog } from "./AddLibraryDialog";
 import { AppSidebar } from "./AppSidebar";
 
@@ -36,19 +36,55 @@ export function PageBoundary(props: { children: JSX.Element; escape?: JSX.Elemen
   );
 }
 
-/** The app frame: Sidebar on the left, the routed view on the right. */
+/**
+ * The app frame: Sidebar on the left, the routed view on the right. On a
+ * narrow screen the Sidebar is a drawer that the Topbar's menu button opens;
+ * picking an item, the scrim, Escape and any navigation close it.
+ */
 export function AppShell(props: { children?: JSX.Element }) {
   // A navigation keeps the old view until the next one is ready; aria-busy draws the accent line that says so.
   const routing = useIsRouting();
+  const location = useLocation();
+  const [navOpen, setNavOpen] = createSignal(false);
+  let frame: HTMLDivElement | undefined;
+
+  createEffect(
+    () => location.pathname,
+    () => {
+      setNavOpen(false);
+    },
+  );
+
+  const open = () => {
+    setNavOpen(true);
+    // Into the drawer, on the current item when there is one, once it is visible.
+    requestAnimationFrame(() => frame?.querySelector<HTMLElement>(".av-sidebar [aria-current='page'], .av-sidebar .av-nav-item")?.focus());
+  };
+  const close = () => {
+    if (!navOpen()) return;
+    setNavOpen(false);
+    frame?.querySelector<HTMLElement>(".av-topbar-menu")?.focus();
+  };
+
   return (
-    <div class="av-app">
-      <AppSidebar />
-      <div class="av-main" aria-busy={routing() ? "true" : undefined}>
-        <ConnectionBanner />
-        <PageBoundary>{props.children}</PageBoundary>
+    <NavDrawer value={{ open }}>
+      <div
+        ref={frame}
+        class="av-app"
+        data-nav={navOpen() ? "open" : undefined}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && navOpen()) close();
+        }}
+      >
+        <AppSidebar onPick={() => setNavOpen(false)} />
+        <button type="button" class="av-nav-scrim" tabindex={-1} aria-hidden="true" onClick={close} />
+        <div class="av-main" aria-busy={routing() ? "true" : undefined}>
+          <ConnectionBanner />
+          <PageBoundary>{props.children}</PageBoundary>
+        </div>
+        <AddLibraryDialog />
       </div>
-      <AddLibraryDialog />
-    </div>
+    </NavDrawer>
   );
 }
 

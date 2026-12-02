@@ -1,8 +1,8 @@
 NIX_DEVELOP ?= nix develop --command
 
-# npm rewrites this file on every install, so it doubles as the stamp that
+# pnpm rewrites this file on every install, so it doubles as the stamp that
 # says node_modules matches the lockfile.
-WEB_DEPS := web/node_modules/.package-lock.json
+WEB_DEPS := web/node_modules/.modules.yaml
 
 .PHONY: fmt build lint lint-fix all web web-check web-dev web-mock clean
 
@@ -26,25 +26,25 @@ lint-fix:
 all: web
 	$(MAKE) build
 
-$(WEB_DEPS): web/package-lock.json
-	cd web && npm ci
+$(WEB_DEPS): web/pnpm-lock.yaml web/package.json
+	cd web && pnpm install --frozen-lockfile
 	touch $@
 
 web: $(WEB_DEPS)
-	cd web && npm run build
+	cd web && pnpm build
 
 web-check: $(WEB_DEPS)
-	cd web && npm run typecheck
-	cd web && npm run build
+	cd web && pnpm typecheck
+	cd web && pnpm build
 
 # Vite dev server that proxies /api to a running daemon. ANVIL_API overrides
 # the default http://127.0.0.1:8484.
 web-dev: $(WEB_DEPS)
-	cd web && npm run dev
+	cd web && pnpm dev
 
 # Vite dev server with the in-memory mock API. No daemon needed.
 web-mock: $(WEB_DEPS)
-	cd web && npm run dev:mock
+	cd web && pnpm dev:mock
 
 clean:
 	rm -rf bin

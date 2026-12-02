@@ -12,6 +12,7 @@
 .av-table .av-num { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .av-table td.av-mono { font-size: 12px; }
 .av-table .av-sel { width: 16px; padding-right: 0; }
+.av-sel-label { display: none; }
 .av-table-compact td, .av-table-compact th { height: var(--control-sm); }
 .av-table tr.av-row-link { cursor: pointer; }
 .av-table tr.av-row-active td { background: var(--accent-soft); }
@@ -24,6 +25,7 @@
 .av-rules { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
 .av-rule { display: grid; grid-template-columns: 16px 24px 140px 140px 120px minmax(0, 1fr) var(--control-sm); align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-2); border-top: 1px solid var(--line); }
 .av-rule:first-child { border-top: 0; }
+.av-rules:not(:has(*)) { display: none; }
 .av-rule-n { font: 400 12px/16px var(--font-mono); color: var(--text-muted); text-align: right; }
 .av-rule-grip { display: flex; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--text-muted); cursor: grab; touch-action: none; }
 .av-rule-grip:disabled { color: var(--text-disabled); cursor: not-allowed; }
@@ -32,3 +34,50 @@
 .av-rule-fallback { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-top: 1px solid var(--line); font: 400 12px/16px var(--font-sans); color: var(--text-muted); background: var(--bg); border-radius: 0 0 var(--radius-md) var(--radius-md); }
 .av-seg button.av-allow[aria-checked="true"] { color: var(--ok); }
 .av-seg button.av-deny[aria-checked="true"] { color: var(--danger); }
+
+/* phones: a table whose columns name phone roles shows each row as a card (DataTableColumn.phone) */
+@media (max-width: 760px) {
+  .av-table-cards, .av-table-cards tbody { display: block; width: 100%; min-width: 0; }
+  .av-table-cards thead { display: block; }
+  .av-table-cards colgroup, .av-table-cards .av-ph-none, .av-table-cards .av-th-static, .av-table-nohead thead { display: none; }
+  .av-table-cards thead tr { display: flex; align-items: center; gap: var(--space-4); padding: 0 var(--space-4); overflow-x: auto; border-bottom: 1px solid var(--line); scrollbar-width: none; }
+  .av-table-cards th { position: static; flex: none; height: var(--row); padding: 0; border: 0; }
+  .av-table-cards th.av-sel { display: flex; align-items: center; justify-content: center; width: 52px; margin-left: calc(-1 * var(--space-4)); margin-right: calc(-1 * var(--space-4)); }
+  .av-table-cards th.av-th button { height: 100%; }
+  .av-table-selonly th.av-sel { justify-content: flex-start; width: auto; gap: var(--space-4); padding-left: var(--space-4); }
+  .av-table-selonly .av-sel-label { display: inline; font: var(--text-label); color: var(--text-muted); cursor: pointer; }
+  .av-table-cards tbody tr { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--space-2); padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--line); }
+  .av-table-cards tbody tr:has(> .av-sel) { padding-left: 52px; }
+  .av-table-cards tbody tr::after { content: ""; order: 2; flex-basis: 100%; }
+  .av-table-cards td { display: block; height: auto; max-width: none; padding: 0; border: 0; background: none; }
+  .av-table-cards tr:hover td, .av-table-cards tr[aria-selected="true"] td, .av-table-cards tr.av-row-active td { background: none; }
+  .av-table-cards tbody tr:hover { background: var(--surface-hover); }
+  .av-table-cards tbody tr[aria-selected="true"], .av-table-cards tbody tr.av-row-active { background: var(--accent-soft); }
+  .av-table-cards td.av-sel { position: absolute; inset: 0 auto 0 0; display: flex; align-items: center; justify-content: center; width: 52px; }
+  .av-table-cards td.av-ph-title { order: 1; flex: 1 1 0; min-width: 0; font: var(--text-body); }
+  .av-table-cards td.av-ph-aside { order: 1; flex: none; text-align: right; }
+  .av-table-cards td.av-ph-aside:has(.av-badge) { order: 4; margin-left: auto; }
+  .av-table-cards td.av-ph-meta { order: 3; font: var(--text-mono-small); color: var(--text-muted); }
+  .av-table-cards td.av-ph-meta[data-ph-label]::before { content: attr(data-ph-label) " "; }
+  /* A separator only after a value that shows. */
+  .av-table-cards td.av-ph-meta:not(:has(> .av-cell-muted:only-child)) ~ td.av-ph-meta::before { content: "· "; }
+  .av-table-cards td.av-ph-meta:not(:has(> .av-cell-muted:only-child)) ~ td.av-ph-meta[data-ph-label]::before { content: "· " attr(data-ph-label) " "; }
+  /* A muted placeholder ("—", "Not assigned") says nothing on a card; the cell goes. */
+  .av-table-cards td.av-ph-meta:has(> .av-cell-muted:only-child) { display: none; }
+  .av-table-cards td.av-ph-detail { order: 3; flex-basis: 100%; white-space: normal; font: var(--text-small); color: var(--text-muted); }
+  .av-table-cards td.av-ph-meta .av-size { display: inline-flex; gap: var(--space-1); }
+  /* The folder over the name, and the name in full: on a phone the file is what the row is about. */
+  .av-table-cards .av-ph-title .av-path { flex-direction: column; }
+  .av-table-cards .av-ph-title .av-path-file { white-space: normal; overflow-wrap: anywhere; }
+
+  /* A rule: grip, number, Allow or Deny and remove on the first line; field and operator; then the value. */
+  .av-rules .av-rule { grid-template-columns: 20px 20px auto minmax(0, 1fr) var(--control-sm); grid-template-areas: "grip n action . remove" "field field field op op" "value value value value value" "error error error error error"; padding: var(--space-2); }
+  .av-rule > :nth-child(1) { grid-area: grip; justify-content: center; }
+  .av-rule > :nth-child(2) { grid-area: n; }
+  .av-rule > :nth-child(3) { grid-area: action; }
+  .av-rule > :nth-child(4) { grid-area: field; }
+  .av-rule > :nth-child(5) { grid-area: op; }
+  .av-rule > :nth-child(6) { grid-area: value; }
+  .av-rule > :nth-child(7) { grid-area: remove; }
+  .av-rules .av-rule > .av-rule-error { grid-area: error; }
+}

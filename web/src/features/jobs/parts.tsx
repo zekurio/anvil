@@ -53,7 +53,8 @@ export async function copyText(text: string, what: string): Promise<void> {
 export function Copyable(props: { text: string; label: string }) {
   return (
     <div class="av-copy">
-      <span class="av-copy-text">{props.text}</span>
+      {/* A break opportunity after each slash: a long path wraps between folders before it wraps inside a name. */}
+      <span class="av-copy-text">{props.text.split(/(?<=\/)/).map((part) => [part, <wbr />])}</span>
       <Button size="sm" variant="ghost" icon="copy" label={`Copy the ${props.label}`} onClick={() => copyText(props.text, props.label)} />
     </div>
   );

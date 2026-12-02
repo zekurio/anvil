@@ -1,0 +1,8 @@
+# pnpm reads its settings from here. web/ is a single package, not a
+# workspace of several.
+
+# devEngines.packageManager in package.json is there to stop npm, which
+# refuses to install for another package manager. pnpm itself comes from
+# the Nix dev shell, so it must not pin its own version into the lockfile
+# or download another one.
+pmOnFail: ignore
