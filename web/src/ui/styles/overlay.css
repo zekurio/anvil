@@ -59,3 +59,44 @@
 .av-toast-desc { color: var(--text-muted); overflow-wrap: anywhere; }
 
 @media (prefers-reduced-motion: reduce) { .av-toast { transition: none; } }
+
+/* sheets: on a phone a dialog, a side sheet or a menu slides up from the bottom edge (isPhone in media.ts).
+   The SDK hosts it in a full-screen viewport and writes its position and motion; these rules give it its shape. */
+.av-dialog[data-presentation="sheet"], .av-sheet[data-presentation="sheet"], .av-menu[data-presentation="sheet"] {
+  inset: auto; width: 100%; max-width: none; height: auto; max-height: calc(100dvh - var(--space-6)); margin: 0;
+  border: 0; border-top: 1px solid var(--line); border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+/* The grabber: says the sheet can be swiped down. */
+.av-dialog[data-presentation="sheet"]::before, .av-sheet[data-presentation="sheet"]::before, .av-menu[data-presentation="sheet"]::before {
+  content: ""; flex: none; align-self: center; width: 36px; height: 4px; margin-top: var(--space-2); border-radius: 2px; background: var(--line-control);
+}
+.av-dialog[data-presentation="sheet"] .av-dialog-head { padding-top: var(--space-2); }
+/* Buttons share the footer's width, where a thumb reaches them. */
+.av-dialog[data-presentation="sheet"] .av-dialog-foot > .av-btn { flex: 1 1 0; min-width: 0; }
+.av-dialog[data-presentation="sheet"] .av-dialog-foot > .av-spacer { display: none; }
+/* Job details and node options: never a sliver, even while a job loads. */
+.av-sheet[data-presentation="sheet"] { min-height: 50dvh; }
+.av-sheet[data-presentation="sheet"] .av-sheet-head { padding-top: var(--space-2); }
+/* A docked sheet on a phone (the flow editor's node options and test): a drawer that leaves the canvas above it live.
+   Sized to its largest snap point; the SDK slides it down to the smaller one. */
+.av-sheet-docked { position: static; z-index: 41; width: 100%; height: 92dvh; border: 0; border-top: 1px solid var(--line); border-radius: var(--radius-lg) var(--radius-lg) 0 0; padding-bottom: env(safe-area-inset-bottom); }
+.av-sheet-grip { flex: none; align-self: center; width: 48px; height: 20px; margin: 0; padding: 0; border: 0; background: none; cursor: grab; touch-action: none; }
+.av-sheet-grip::before { content: ""; display: block; width: 36px; height: 4px; margin: 0 auto; border-radius: 2px; background: var(--line-control); }
+.av-sheet-docked .av-sheet-head { padding-top: 0; }
+/* A panel of the page as a sheet (BottomSheet), such as the node palette, which fills it. */
+.av-bottomsheet { box-sizing: border-box; display: flex; flex-direction: column; z-index: 41; width: 100%; height: min(75dvh, 600px); margin: 0; padding: 0 0 env(safe-area-inset-bottom); overflow: hidden; border: 0; border-top: 1px solid var(--line); border-radius: var(--radius-lg) var(--radius-lg) 0 0; background: var(--surface); color: var(--text); box-shadow: var(--shadow-overlay); outline: none; }
+.av-bottomsheet::before { content: ""; flex: none; align-self: center; width: 36px; height: 4px; margin: var(--space-2) 0 var(--space-1); border-radius: 2px; background: var(--line-control); }
+.av-bottomsheet > .av-palette { flex: 1; min-height: 0; width: auto; height: auto; border-right: 0; }
+/* A menu as an action sheet: what it acts on, then a finger's room for each action. */
+.av-menu-title { padding: var(--space-3) var(--space-2) var(--space-2); font: var(--text-label); color: var(--text-muted); text-align: left; overflow-wrap: anywhere; }
+.av-menu[data-presentation="sheet"] { display: flex; flex-direction: column; padding: 0 var(--space-2) calc(var(--space-2) + env(safe-area-inset-bottom)); background: var(--surface); font: var(--text-body); }
+.av-menu[data-presentation="sheet"] .av-menu-item { flex: none; height: 48px; padding: 0 var(--space-2); border-radius: var(--radius-md); }
+.av-menu[data-presentation="sheet"] .av-menu-sep { margin: var(--space-1) 0; }
+
+@media (max-width: 760px) {
+  /* A confirmation sits at the bottom too, its buttons stacked full width with the action on top. */
+  .av-dialog:not([data-presentation="sheet"]) { inset: auto var(--space-2) calc(var(--space-2) + env(safe-area-inset-bottom)); width: auto; margin: 0; }
+  .av-dialog-foot-bare { flex-direction: column-reverse; align-items: stretch; }
+  .av-toasts { inset: auto var(--space-2) calc(var(--space-2) + env(safe-area-inset-bottom)); width: auto; max-width: none; }
+}

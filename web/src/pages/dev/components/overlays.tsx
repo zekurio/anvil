@@ -1,10 +1,12 @@
 import { createSignal, Show } from "solid-js";
 
-import { Banner, Button, confirm, ContextMenu, createContextMenu, Dialog, EmptyState, ErrorState, Field, FolderPicker, Input, LoadingRows, LoadingState, Menu, Spinner, StatusBadge, toast, Tooltip } from "../../../ui";
+import { Banner, BottomSheet, Button, confirm, ContextMenu, createContextMenu, Dialog, EmptyState, ErrorState, Field, FolderPicker, Input, LoadingRows, LoadingState, Menu, NodePalette, Spinner, StatusBadge, toast, Tooltip } from "../../../ui";
 import { Item, Section } from "./parts";
+import { PALETTE } from "./samples";
 
 export function Overlays() {
   const [dialog, setDialog] = createSignal(false);
+  const [bottom, setBottom] = createSignal(false);
   const [picker, setPicker] = createSignal<"folder" | "file" | null>(null);
   const [picked, setPicked] = createSignal("");
   const [answer, setAnswer] = createSignal("");
@@ -64,6 +66,16 @@ export function Overlays() {
             setPicker(null);
           }}
         />
+      </Item>
+      <Item title="BottomSheet">
+        <div class="av-row">
+          <Button icon="plus" onClick={() => setBottom(true)}>
+            Add node
+          </Button>
+        </div>
+        <BottomSheet label="Add node" open={bottom()} onClose={() => setBottom(false)}>
+          <NodePalette groups={PALETTE} onPick={() => setBottom(false)} />
+        </BottomSheet>
       </Item>
       <Item title="Menu, Tooltip">
         <div class="av-row">

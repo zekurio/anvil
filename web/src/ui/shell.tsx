@@ -1,7 +1,9 @@
 import type { JSX } from "@solidjs/web";
-import { createContext, For, Show, useContext } from "solid-js";
+import { Drawer, DrawerBackdrop, DrawerContent } from "@ui-sdk/solid/drawer";
+import { children, createContext, For, Show, useContext } from "solid-js";
 
 import { Icon, Logo, type IconName } from "./icon";
+import { isPhone } from "./media";
 
 /* ---------- Sidebar ---------- */
 
@@ -105,6 +107,32 @@ export function Sidebar(props: SidebarProps) {
  */
 export const NavDrawer = createContext<{ open: () => void } | undefined>(undefined);
 
+/**
+ * The Sidebar as a drawer from the left edge, for phones. Modal: the page
+ * behind is inert and does not scroll. A swipe back, the scrim and Escape
+ * close it, and focus returns to the Topbar's menu button.
+ */
+export function SidebarDrawer(props: { open: boolean; onClose: () => void; children: JSX.Element }) {
+  let content: HTMLElement | undefined;
+  // Into the drawer on the current item, so Tab and Enter pick up where the page is.
+  const initialFocus = () => content?.querySelector<HTMLElement>(".av-nav-item[aria-current='page']") ?? content?.querySelector<HTMLElement>(".av-nav-item");
+  return (
+    <Drawer
+      side="left"
+      open={props.open}
+      onOpenChange={(open) => {
+        if (!open) props.onClose();
+      }}
+    >
+      <DrawerBackdrop class="av-scrim" />
+      {/* Back to the Topbar's menu button, which opened it without being the drawer's own trigger. */}
+      <DrawerContent ref={(el) => (content = el)} class="av-drawer" aria-label="Navigation" initialFocus={initialFocus} finalFocus={() => document.querySelector<HTMLElement>(".av-topbar-menu")}>
+        {props.children}
+      </DrawerContent>
+    </Drawer>
+  );
+}
+
 /* ---------- Topbar ---------- */
 
 export interface TopbarProps {
@@ -117,34 +145,47 @@ export interface TopbarProps {
   children?: JSX.Element;
 }
 
-/** The 48px bar at the top of every view: the object's name, one line of metadata, actions on the right. */
+/**
+ * The 48px bar at the top of every view: the object's name, one line of
+ * metadata, actions on the right. On a phone the bar stays at the top of the
+ * window while the page scrolls, and two or more actions take a row of their
+ * own under it that scrolls away with the page.
+ */
 export function Topbar(props: TopbarProps) {
   const drawer = useContext(NavDrawer);
+  const actions = children(() => props.children);
+  const count = () => actions.toArray().filter(Boolean).length;
+  const ownRow = () => isPhone() && count() > 1;
   return (
-    <header class="av-topbar">
-      <Show when={drawer}>
-        {(nav) => (
-          <button type="button" class="av-btn av-btn-ghost av-btn-icon av-topbar-menu" aria-label="Menu" title="Menu" onClick={() => nav().open()}>
-            <Icon name="menu" size={18} />
-          </button>
-        )}
-      </Show>
-      <Show when={props.back}>
-        {(back) => (
-          <a class="av-btn av-btn-ghost av-btn-icon av-topbar-back" href={back().href} aria-label={back().label} title={back().label}>
-            <Icon name="arrow-left" size={16} />
-          </a>
-        )}
-      </Show>
-      <div class="av-topbar-titles">
-        <h1 class="av-topbar-title">{props.title}</h1>
-        <Show when={props.meta}>
-          <span class="av-topbar-meta">{props.meta}</span>
+    <>
+      <header class="av-topbar">
+        <Show when={drawer}>
+          {(nav) => (
+            <button type="button" class="av-btn av-btn-ghost av-btn-icon av-topbar-menu" aria-label="Menu" title="Menu" onClick={() => nav().open()}>
+              <Icon name="menu" size={18} />
+            </button>
+          )}
         </Show>
-      </div>
-      <Show when={props.children}>
-        <div class="av-topbar-actions">{props.children}</div>
+        <Show when={props.back}>
+          {(back) => (
+            <a class="av-btn av-btn-ghost av-btn-icon av-topbar-back" href={back().href} aria-label={back().label} title={back().label}>
+              <Icon name="arrow-left" size={16} />
+            </a>
+          )}
+        </Show>
+        <div class="av-topbar-titles">
+          <h1 class="av-topbar-title">{props.title}</h1>
+          <Show when={props.meta}>
+            <span class="av-topbar-meta">{props.meta}</span>
+          </Show>
+        </div>
+        <Show when={count() > 0 && !ownRow()}>
+          <div class="av-topbar-actions">{actions()}</div>
+        </Show>
+      </header>
+      <Show when={ownRow()}>
+        <div class="av-topbar-actions av-topbar-row">{actions()}</div>
       </Show>
-    </header>
+    </>
   );
 }

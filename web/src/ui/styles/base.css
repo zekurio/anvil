@@ -22,7 +22,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--
 .av-seg button:focus-visible, .av-tab:focus-visible, .av-nav-item:focus-visible, .av-pal-item:focus-visible,
 .av-node:focus-visible, .av-check:focus-visible, .av-th button:focus-visible, .av-sheet-x:focus-visible, .av-sec-head:focus-visible,
 .av-token-x:focus-visible, .av-tokens:has(.av-tokens-input:focus-visible), .av-picker-item:focus-visible, .av-rule-grip:focus-visible,
-.av-tip-target:focus-visible, .av-sidebar-home:focus-visible, .av-link:focus-visible, .av-dialog:focus-visible {
+.av-tip-target:focus-visible, .av-sidebar-home:focus-visible, .av-sheet-grip:focus-visible, .av-link:focus-visible, .av-dialog:focus-visible {
   outline: 2px solid var(--focus-ring); outline-offset: 2px;
 }
 

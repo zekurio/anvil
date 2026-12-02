@@ -4,6 +4,7 @@ import { Dialog as DialogRoot, DialogBackdrop, DialogClose, DialogContent, Dialo
 import { Show } from "solid-js";
 
 import { Icon } from "./icon";
+import { isPhone, openOnceMounted } from "./media";
 
 /* ---------- Dialog ---------- */
 
@@ -29,13 +30,15 @@ export interface DialogProps {
  * inside, and closing returns focus to where it came from.
  */
 export function Dialog(props: DialogProps) {
+  const open = openOnceMounted(() => props.open);
   let content: HTMLElement | undefined;
   // Start in the first field rather than on the close button; a dialog without fields starts on its primary action.
   const initialFocus = () => content?.querySelector<HTMLElement>(".av-dialog-body :is(input, select, textarea):not(:disabled)") ?? content?.querySelector<HTMLElement>(".av-dialog-foot .av-btn-primary:not(:disabled)");
   return (
     <DialogRoot
-      open={props.open}
+      open={open()}
       dismissible={props.dismissible}
+      presentation={isPhone() ? "sheet" : "dialog"}
       onOpenChange={(open) => {
         if (!open) props.onClose();
       }}
