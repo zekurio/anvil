@@ -9,7 +9,7 @@ import { useUnsavedChanges } from "../../lib/guard";
 import { run } from "../../lib/mutate";
 import { useTitle } from "../../lib/title";
 import { useAppData } from "../../shell/data";
-import { Banner, Button, confirm, Dialog, Field, FlowNode, FolderPicker, Input, NodePalette, Textarea, toast, type PaletteDrag, type PaletteItem } from "../../ui";
+import { Banner, BottomSheet, Button, confirm, Dialog, Field, FlowNode, FolderPicker, Input, isPhone, NodePalette, Textarea, toast, type PaletteDrag, type PaletteItem } from "../../ui";
 import { EditorCanvas } from "./Canvas";
 import { createEditor } from "./editor";
 import { EditorTopbar } from "./EditorTopbar";
@@ -350,22 +350,29 @@ function Editor(props: { data: Loaded; onReload: () => void }) {
           This flow was changed elsewhere after you opened it. Your draft cannot be saved over the newer version.
         </Banner>
       </Show>
-      {/* On a phone the palette is a sheet over the canvas that "Add node" opens; a pick closes it. */}
-      <div class={["av-workspace", { "fe-palette-open": paletteOpen() }]}>
-        <NodePalette
-          groups={groups()}
-          onPick={(item) => {
-            setPaletteOpen(false);
-            editor.addFromPalette(item.id);
-          }}
-          onDrag={paletteDrag}
-        />
-        <button type="button" class="fe-palette-scrim" tabindex={-1} aria-hidden="true" onClick={() => setPaletteOpen(false)} />
+      {/* On a phone the palette is a sheet over the canvas that "Add node" opens; a pick closes it, and a node is placed by a tap, not a drag. */}
+      <div class="av-workspace">
+        <Show
+          when={isPhone()}
+          fallback={<NodePalette groups={groups()} onPick={(item) => editor.addFromPalette(item.id)} onDrag={paletteDrag} />}
+        >
+          <BottomSheet label="Add node" open={paletteOpen()} onClose={() => setPaletteOpen(false)}>
+            <NodePalette
+              groups={groups()}
+              onPick={(item) => {
+                setPaletteOpen(false);
+                editor.addFromPalette(item.id);
+              }}
+            />
+          </BottomSheet>
+        </Show>
         <div class="fe-stage">
           <EditorCanvas editor={editor} />
-          <Button class="fe-add" variant={paletteOpen() ? "secondary" : "primary"} icon={paletteOpen() ? "x" : "plus"} onClick={() => setPaletteOpen(!paletteOpen())}>
-            {paletteOpen() ? "Close" : "Add node"}
-          </Button>
+          <Show when={isPhone()}>
+            <Button class="fe-add" variant="primary" icon="plus" onClick={() => setPaletteOpen(true)}>
+              Add node
+            </Button>
+          </Show>
           <NodeSheet editor={editor} focus={focus()} onClose={() => editor.select(null)} />
           <Show when={!editor.selectedId()}>
             <TestSheet editor={editor} onChoose={() => setPicking(true)} />

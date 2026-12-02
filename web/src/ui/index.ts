@@ -11,6 +11,7 @@ export * from "./flow";
 export * from "./folder-picker";
 export * from "./icon";
 export * from "./inputs";
+export * from "./media";
 export * from "./overlays";
 export * from "./rule-list";
 export * from "./sheet";

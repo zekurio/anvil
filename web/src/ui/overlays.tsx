@@ -5,6 +5,7 @@ import { Tooltip as TooltipRoot, TooltipContent, TooltipTrigger } from "@ui-sdk/
 import { For, Show } from "solid-js";
 
 import { Icon, type IconName } from "./icon";
+import { isPhone } from "./media";
 
 /* ---------- Menu ---------- */
 
@@ -31,15 +32,24 @@ export interface MenuProps {
   children?: JSX.Element;
 }
 
-/** Secondary actions behind a button: the "..." at the end of a row. Arrow keys, typeahead, Escape. */
+/**
+ * Secondary actions behind a button: the "..." at the end of a row. Arrow
+ * keys, typeahead, Escape. On a phone the actions slide up in a sheet under
+ * the trigger's label, with a finger's room for each.
+ */
 export function Menu(props: MenuProps) {
   return (
-    <MenuRoot>
+    <MenuRoot presentation={isPhone() ? "sheet" : "popover"}>
       <MenuTrigger class={["av-btn", "av-btn-ghost", { "av-btn-sm": props.size === "sm", "av-btn-icon": !props.children }]} aria-label={props.label} title={props.children ? undefined : props.label}>
         <Icon name={props.icon ?? "ellipsis"} size={props.size === "sm" ? 14 : 16} />
         {props.children}
       </MenuTrigger>
       <MenuContent class="av-menu" align="end" sideOffset={4}>
+        <Show when={isPhone()}>
+          <div class="av-menu-title" aria-hidden="true">
+            {props.label}
+          </div>
+        </Show>
         <MenuEntries items={props.items} />
       </MenuContent>
     </MenuRoot>
@@ -79,7 +89,7 @@ export const createContextMenu = (): ContextMenuController => createMenuControll
  */
 export function ContextMenu(props: { controller: ContextMenuController; label: string }) {
   return (
-    <MenuRoot controller={props.controller}>
+    <MenuRoot controller={props.controller} presentation="popover">
       <MenuContent<MenuEntry[]> class="av-menu" aria-label={props.label} side="bottom" align="start" sideOffset={2}>
         {(state) => <MenuEntries items={state.payload ?? []} />}
       </MenuContent>

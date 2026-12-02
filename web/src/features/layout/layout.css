@@ -64,9 +64,12 @@
 
 @media (max-width: 760px) {
   .av-table-wide .av-table, .av-table-queue .av-table { min-width: 0; }
-  .av-toolbar-search { flex: 1 1 100%; width: auto; }
-  .av-toolbar-select { flex: 1 1 100%; width: auto; }
-  .av-tablefoot { padding: 0 var(--space-2) 0 var(--space-4); white-space: nowrap; }
+  /* The filter and a select share a row; the segmented control below takes the next. */
+  .av-toolbar-search { flex: 3 1 160px; width: auto; }
+  .av-toolbar-select { flex: 2 1 120px; width: auto; }
+  /* What a selection can do stays in reach under the top bar, and the pager at the bottom of the window. */
+  .av-app .av-bulk { position: sticky; top: var(--topbar); z-index: 4; }
+  .av-app .av-tablefoot { position: sticky; bottom: 0; z-index: 2; padding: 0 var(--space-2) env(safe-area-inset-bottom) var(--space-4); white-space: nowrap; }
   .av-formsec { padding: var(--space-4); }
   .av-formbar { padding: var(--space-2) var(--space-4); }
   .av-dl:not(.av-dl-sheet) { grid-template-columns: minmax(0, 1fr); gap: 0; }

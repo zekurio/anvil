@@ -1,9 +1,11 @@
 import type { JSX } from "@solidjs/web";
 import { Dialog as DialogRoot, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from "@ui-sdk/solid/dialog";
+import { Drawer, DrawerBackdrop, DrawerContent, DrawerHandle } from "@ui-sdk/solid/drawer";
 import { createSignal, For, Show } from "solid-js";
 
 import { shellQuote } from "../lib/shell";
 import { Icon, type IconName } from "./icon";
+import { isPhone, openOnceMounted } from "./media";
 
 /* ---------- SheetSection ---------- */
 
@@ -90,27 +92,59 @@ function SheetHead(props: { title: string; subtitle?: string; icon?: IconName; d
  * The one place where details are edited. By default a modal panel the full
  * height of the window, on its right edge, over a scrim: the page behind is
  * inert, Tab stays inside, and Escape, a press on the scrim, or the close
- * button closes it and returns focus to where it came from. A non-modal
- * sheet is docked in its stage instead and leaves the rest of the page live.
+ * button closes it and returns focus to where it came from. On a phone it
+ * slides up from the bottom instead, nearly the window's height, and a swipe
+ * down closes it too. A non-modal sheet is docked in its stage instead and
+ * leaves the rest of the page live; on a phone it rests on the lower half of
+ * the window, its grabber pulls it up to nearly the full height, and a swipe
+ * down closes it.
  */
+/** Where a docked sheet rests on a phone: over the lower half of the window, or pulled up over nearly all of it. */
+const DOCKED_SNAPS = [0.5, 0.92];
+
 export function SideSheet(props: SideSheetProps) {
+  const open = openOnceMounted(() => props.open !== false);
   return (
     <Show
       when={props.modal !== false}
       fallback={
-        <Show when={props.open !== false}>
-          <aside class={["av-sheet", "av-sheet-panel", { "av-sheet-wide": props.size === "wide" }]} aria-label={props.title}>
-            <SheetHead title={props.title} subtitle={props.subtitle} icon={props.icon} dialog={false} onClose={props.onClose} />
-            <div class="av-sheet-body">{props.children}</div>
-            <Show when={props.footer}>
-              <footer class="av-sheet-foot">{props.footer}</footer>
+        <Show
+          when={isPhone()}
+          fallback={
+            <Show when={props.open !== false}>
+              <aside class={["av-sheet", "av-sheet-panel", { "av-sheet-wide": props.size === "wide" }]} aria-label={props.title}>
+                <SheetHead title={props.title} subtitle={props.subtitle} icon={props.icon} dialog={false} onClose={props.onClose} />
+                <div class="av-sheet-body">{props.children}</div>
+                <Show when={props.footer}>
+                  <footer class="av-sheet-foot">{props.footer}</footer>
+                </Show>
+              </aside>
             </Show>
-          </aside>
+          }
+        >
+          <Drawer
+            open={open()}
+            modal={false}
+            snapPoints={DOCKED_SNAPS}
+            onOpenChange={(open) => {
+              if (!open) props.onClose?.();
+            }}
+          >
+            <DrawerContent class="av-sheet av-sheet-docked" aria-label={props.title} initialFocus="none">
+              <DrawerHandle class="av-sheet-grip" aria-label="Resize" />
+              <SheetHead title={props.title} subtitle={props.subtitle} icon={props.icon} dialog={false} onClose={props.onClose} />
+              <div class="av-sheet-body">{props.children}</div>
+              <Show when={props.footer}>
+                <footer class="av-sheet-foot">{props.footer}</footer>
+              </Show>
+            </DrawerContent>
+          </Drawer>
         </Show>
       }
     >
       <DialogRoot
-        open={props.open !== false}
+        open={open()}
+        presentation={isPhone() ? "sheet" : "dialog"}
         onOpenChange={(open) => {
           if (!open) props.onClose?.();
         }}
@@ -125,6 +159,39 @@ export function SideSheet(props: SideSheetProps) {
         </DialogContent>
       </DialogRoot>
     </Show>
+  );
+}
+
+/* ---------- BottomSheet ---------- */
+
+export interface BottomSheetProps {
+  /** Names the sheet for screen readers: "Add node". */
+  label: string;
+  open: boolean;
+  /** Runs for every way of closing: a swipe down, Escape, a press on the scrim. */
+  onClose: () => void;
+  children?: JSX.Element;
+}
+
+/**
+ * A panel of the page that slides up from the bottom edge over a scrim, on a
+ * phone, where the page has no room for it beside the content: the flow
+ * editor's node palette. Modal, like a dialog.
+ */
+export function BottomSheet(props: BottomSheetProps) {
+  const open = openOnceMounted(() => props.open);
+  return (
+    <Drawer
+      open={open()}
+      onOpenChange={(open) => {
+        if (!open) props.onClose();
+      }}
+    >
+      <DrawerBackdrop class="av-scrim" />
+      <DrawerContent class="av-bottomsheet" aria-label={props.label}>
+        {props.children}
+      </DrawerContent>
+    </Drawer>
   );
 }
 

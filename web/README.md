@@ -95,6 +95,12 @@ scripts/      vendor-icons.mjs
   because Vite's config loader runs them unbundled.
 - **Styles.** Plain CSS with the `av-` prefix and the tokens in
   `ui/styles/tokens.css`. No raw colours or sizes in pages.
+- **Phones.** At 760px and below (`max-width: 760px` in CSS, `isPhone()` in
+  code) the Sidebar is a drawer, tables are cards, and the overlays from `ui`
+  slide up from the bottom edge as sheets that a swipe down closes: `Dialog`,
+  `SideSheet` and `Menu` do it themselves, and `BottomSheet` holds a panel the
+  page has no room for, like the flow editor's palette. A page needs no
+  overlay of its own for a phone.
 
 ## Third-party assets
 
