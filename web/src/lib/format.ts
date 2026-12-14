@@ -93,7 +93,7 @@ export function formatDateTime(iso: string): string {
 
 /**
  * How long ago something happened: "just now", "4 min ago", "3 h ago",
- * "5 d ago", then the date. `now` is injectable so callers can tick it.
+ * "5 d ago", then months and years. `now` is injectable so callers can tick it.
  */
 export function formatRelative(iso: string, now: number = Date.now()): string {
   const then = new Date(iso).getTime();
@@ -103,7 +103,8 @@ export function formatRelative(iso: string, now: number = Date.now()): string {
   if (seconds < 3570) return `${Math.max(1, Math.round(seconds / 60))} min ago`;
   if (seconds < 84_600) return `${Math.round(seconds / 3600)} h ago`;
   if (seconds < 30 * 86_400) return `${Math.round(seconds / 86_400)} d ago`;
-  return formatDateTime(iso).slice(0, 10);
+  if (seconds < 365 * 86_400) return `${Math.round(seconds / (30.44 * 86_400))} mo ago`;
+  return `${Math.floor(seconds / (365 * 86_400))} y ago`;
 }
 
 const GO_UNITS: Record<string, string> = { h: "h", m: "min", s: "s", ms: "ms" };

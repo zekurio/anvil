@@ -11,6 +11,13 @@ replaces the source or moves the result to another folder (see
 replaces. A download folder has one that moves each result to the folder your
 importer watches.
 
+The Files tab compares output sizes with the original inputs. The coloured
+part of each bar shows the difference, with a minus sign for smaller outputs
+and a plus sign for larger ones. The library percentage uses the combined
+input size of completed jobs with both sizes recorded. These totals follow
+job history, even after files leave the folder. If a flow keeps the source,
+smaller outputs can still increase disk usage.
+
 Anvil queues every new or changed file, also one at a path the library has
 seen before, such as a download that replaced an earlier one under the same
 name. A file Anvil wrote itself is never processed twice. Its own replace in

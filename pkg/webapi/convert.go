@@ -116,7 +116,7 @@ func libraryWrite(library config.LibraryConfig) LibraryWrite {
 }
 
 func libraryStats(overview store.LibraryOverview) LibraryStats {
-	stats := LibraryStats{Files: overview.Files, TotalBytes: overview.TotalBytes, SavedBytes: overview.SavedBytes}
+	stats := LibraryStats{Files: overview.Files, TotalBytes: overview.TotalBytes, SavedBytes: overview.SavedBytes, MeasuredInputBytes: overview.MeasuredInputBytes}
 	for state, count := range overview.Jobs {
 		switch store.FileStatusOf(state) {
 		case store.FileStatusQueued:

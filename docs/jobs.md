@@ -11,6 +11,16 @@ them as Queued, Running, Done, Failed, and Skipped. A failed attempt is retried
 until the job has used `daemon.max_attempts` attempts, three by default. After
 that the job stays failed until you retry it.
 
+In Queue, **All** shows live progress above a table of the remaining jobs.
+The page count and **Select all** apply to that table. Choose **Running** to
+select active jobs. Searching or picking a library puts matching jobs in one
+table, including running jobs when the status filter allows them.
+
+**Queue actions** applies to every library, even when a filter is active.
+Selecting rows replaces those actions with controls for the selection.
+Selections persist across pages. A queued job may start after you select it,
+and canceling a running job discards its progress.
+
 A retry does not start from nothing. Anvil checkpoints the probe, the audio
 track selection, the crop, and a finished CRF search, and reuses them when the
 input file and what the flow does to it are unchanged. Moving nodes around or

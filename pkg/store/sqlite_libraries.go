@@ -500,7 +500,9 @@ type LibraryOverview struct {
 	// SavedBytes is input minus output size over completed jobs that
 	// recorded both.
 	SavedBytes int64
-	LastScanAt *time.Time
+	// MeasuredInputBytes covers the same jobs, including those whose output grew.
+	MeasuredInputBytes int64
+	LastScanAt         *time.Time
 }
 
 // LibraryOverviews returns the overview of every library that has anything
@@ -536,19 +538,20 @@ GROUP BY s.library_name`, nil, func(rows *sql.Rows) error {
 	}
 	err = s.eachRow(ctx, "library job totals", `
 SELECT library_name, state, count(*),
-	COALESCE(sum(CASE WHEN state = 'complete' AND input_size_bytes > 0 AND output_size_bytes > 0
-		THEN input_size_bytes - output_size_bytes ELSE 0 END), 0)
+	COALESCE(sum(input_size_bytes - output_size_bytes) FILTER (WHERE state = 'complete' AND input_size_bytes > 0 AND output_size_bytes > 0), 0),
+	COALESCE(sum(input_size_bytes) FILTER (WHERE state = 'complete' AND input_size_bytes > 0 AND output_size_bytes > 0), 0)
 FROM jobs
 GROUP BY library_name, state`, nil, func(rows *sql.Rows) error {
 		var name string
 		var state domain.JobState
-		var count, saved int64
-		if err := rows.Scan(&name, &state, &count, &saved); err != nil {
+		var count, saved, measured int64
+		if err := rows.Scan(&name, &state, &count, &saved, &measured); err != nil {
 			return err
 		}
 		overview := entry(name)
 		overview.Jobs[state] = count
 		overview.SavedBytes += saved
+		overview.MeasuredInputBytes += measured
 		overviews[name] = overview
 		return nil
 	})

@@ -599,3 +599,33 @@ func TestForceDeletesTheEndedJobsItSupersedes(t *testing.T) {
 		t.Fatal("a job with an unresolved journal was deleted")
 	}
 }
+
+func TestLibrarySavingsUseOnlyMeasuredCompletions(t *testing.T) {
+	ctx := t.Context()
+	s := scanStore(t)
+	applyEntries(t, s, scanToken(t, s), nil, pathEntry("a", 100), pathEntry("b", 50), pathEntry("c", 30), pathEntry("d", 20))
+	jobs, err := s.ListJobs(ctx, JobListFilter{LibraryName: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, job := range jobs {
+		state := "complete"
+		if job.SourcePath == "d" {
+			state = "failed"
+		}
+		input := map[string]int{"a": 100, "b": 50, "c": 30, "d": 20}[job.SourcePath]
+		output := map[string]int{"a": 60, "b": 60, "c": 0, "d": 10}[job.SourcePath]
+		if _, err := s.db.ExecContext(ctx, "UPDATE jobs SET state = ?, input_size_bytes = ?, output_size_bytes = ? WHERE id = ?", state, input, output, job.Job.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A later scan can find an empty folder after an importer took the files.
+	applyEntries(t, s, scanToken(t, s), nil)
+	overviews, err := s.LibraryOverviews(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := overviews["test"]; got.Files != 0 || got.MeasuredInputBytes != 150 || got.SavedBytes != 30 {
+		t.Fatalf("overview = %+v", got)
+	}
+}

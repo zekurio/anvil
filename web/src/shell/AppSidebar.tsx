@@ -53,14 +53,13 @@ export function AppSidebar(props: { onPick?: () => void }) {
       id: `library:${library.id}`,
       label: library.name,
       icon: "library-big",
-      count: library.disabled ? "off" : formatCount(library.stats.pending),
+      count: library.disabled ? "off" : library.stats.pending ? formatCount(library.stats.pending) : undefined,
+      countLabel: library.disabled ? "Disabled" : "Queued",
       href: appHref(`/libraries/${library.id}`),
     })),
     { id: ADD_LIBRARY, label: "Add library", icon: "plus" },
-    { section: "Processing" },
     { id: "flows", label: "Flows", icon: "workflow", href: appHref("/flows") },
-    { id: "queue", label: "Queue", icon: "list-video", count: formatCount(queued()), href: appHref("/queue") },
-    { section: "System" },
+    { id: "queue", label: "Queue", icon: "list-video", count: queued() ? formatCount(queued()) : undefined, countLabel: "Queued or running", href: appHref("/queue") },
     { id: "settings", label: "Settings", icon: "settings", href: appHref("/settings") },
   ];
 

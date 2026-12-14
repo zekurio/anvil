@@ -1,12 +1,10 @@
 /* anvil: the Queue page. Colours, spacing and radii come from tokens. */
 
-.av-queue { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-
 /* running jobs: one 48px row each, above the table */
-.av-running { flex: none; display: flex; flex-direction: column; max-height: 45%; background: var(--surface); border-bottom: 1px solid var(--line); }
+.av-running { flex: none; display: flex; flex-direction: column; max-height: 45%; background: var(--bg); border-bottom: 1px solid var(--line); }
 .av-running-head { display: flex; align-items: baseline; gap: var(--space-3); padding: var(--space-2) var(--space-4); }
 .av-running-title { margin: 0; font: var(--text-label); color: var(--text); }
-.av-running-meta { font: var(--text-mono-small); color: var(--text-muted); }
+.av-running-meta { font: var(--text-caption); color: var(--text-muted); }
 .av-running-list { margin: 0; padding: 0; overflow: auto; list-style: none; }
 .av-running-row { display: grid; grid-template-columns: minmax(0, 1fr) 112px 136px minmax(200px, 320px); align-items: center; gap: var(--space-4); min-height: 48px; padding: var(--space-1) var(--space-4); border-top: 1px solid var(--line); font: var(--text-small); cursor: pointer; }
 .av-running-row:hover { background: var(--surface-hover); }
@@ -28,4 +26,8 @@
   .av-running-row > .av-path { grid-column: 1 / -1; flex-direction: column; }
   .av-running-row > .av-path .av-path-file { white-space: normal; overflow-wrap: anywhere; }
   .av-running-row > :last-child { grid-column: 1 / -1; min-width: 0; }
+}
+
+@media (min-width: 761px) {
+  .av-running-head, .av-running-row, .av-running-empty { padding-inline: var(--space-5); }
 }

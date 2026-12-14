@@ -65,8 +65,9 @@ export interface LogoProps {
   class?: string;
 }
 
-/** The anvil mark or the lowercase wordmark, in the surrounding CSS color. */
+/** The anvil mark or the lowercase wordmark, with a play cutout in the waist. */
 export function Logo(props: LogoProps) {
+  const mark = `<path fill-rule="evenodd" d="${MARK} M30 24L41 31L30 38Z"/>`;
   return (
     <svg
       class={["av-logo", props.class]}
@@ -76,7 +77,7 @@ export function Logo(props: LogoProps) {
       fill="currentColor"
       role="img"
       aria-label="anvil"
-      innerHTML={props.variant === "wordmark" ? `<path transform="translate(0.5 -0.86) scale(0.76)" d="${MARK}"/><path d="${WORDMARK}"/>` : `<path d="${MARK}"/>`}
+      innerHTML={props.variant === "wordmark" ? `<g class="av-logo-mark" transform="translate(0.5 -0.86) scale(0.76)">${mark}</g><path d="${WORDMARK}"/>` : mark}
     />
   );
 }

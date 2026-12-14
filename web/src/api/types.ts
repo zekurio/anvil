@@ -770,6 +770,8 @@ export interface LibraryStats {
   skipped: number;
   /** Input minus output size summed over completed jobs. */
   saved_bytes: number;
+  /** Input total for the jobs included in saved_bytes. */
+  measured_input_bytes: number;
 }
 
 export interface ScanResult {

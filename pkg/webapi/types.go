@@ -490,6 +490,8 @@ type LibraryStats struct {
 	Skipped    int64 `json:"skipped"`
 	// SavedBytes is input minus output size summed over completed jobs.
 	SavedBytes int64 `json:"saved_bytes"`
+	// MeasuredInputBytes is the input total for the jobs included in SavedBytes.
+	MeasuredInputBytes int64 `json:"measured_input_bytes"`
 }
 
 // ScanResult reports one manual scan.
