@@ -5,13 +5,13 @@ import { createMemo, createSignal, Match, Show, Switch } from "solid-js";
 import { api, keys, type Library, type LibraryWrite } from "../../api";
 import { flowReplacesInPlace, isScanning, resumeConsequence, scanLibrary, toWrite } from "../../features/libraries/library";
 import { appHref } from "../../lib/base";
-import { formatBytes, formatCount, formatRelative, joinDot, plural } from "../../lib/format";
+import { formatBytes, formatCount, formatDateTime, formatRelative, joinDot, plural } from "../../lib/format";
 import { run } from "../../lib/mutate";
 import { useTitle } from "../../lib/title";
 import type { LibraryTab } from "../../routes";
 import { useAppData } from "../../shell/data";
-import { Banner, Button, confirm, ErrorState, LinkButton, Select, StatBar, Tabs, Topbar } from "../../ui";
-import { FilesTab } from "./tabs/Files";
+import { Banner, Button, confirm, ErrorState, LinkButton, Select, StatBar, Tabs, Topbar, type StatItem } from "../../ui";
+import { FilesTab, OutputChange } from "./tabs/Files";
 import { HistoryTab } from "./tabs/History";
 import { RulesTab } from "./tabs/Rules";
 import { SettingsTab } from "./tabs/Settings";
@@ -19,7 +19,7 @@ import { SettingsTab } from "./tabs/Settings";
 import "./library.css";
 
 /**
- * One library: Topbar, StatBar and the Files / Rules / History / Settings
+ * One library: Topbar and the Files / Rules / History / Settings
  * tabs. The tab is part of the URL (/libraries/:id/:tab?), so reloads and
  * links land on it. Each tab's body lives in ./tabs.
  */
@@ -91,6 +91,16 @@ function LibraryView(props: { library: Library; tab: LibraryTab; children: JSX.E
   const name = () => props.library.name;
   const base = () => appHref(`/libraries/${id()}`);
   const stats = () => library().stats;
+  const summary = createMemo(() => {
+    const { files, total_bytes, pending, failed } = stats();
+    const items: StatItem[] = [
+      { label: "Files", value: formatCount(files) },
+      { label: "Total size", value: formatBytes(total_bytes) },
+      { label: "Queued", value: formatCount(pending), tone: pending ? "running" : undefined },
+      { label: "Failed", value: formatCount(failed), tone: failed ? "danger" : undefined },
+    ];
+    return items;
+  });
 
   // The status poll carries the server's clock, so "4 min ago" keeps counting without a timer.
   const scanned = () => (library().last_scan_at ? `scanned ${formatRelative(library().last_scan_at ?? "", Date.parse(status().server_time))}` : "never scanned");
@@ -146,7 +156,7 @@ function LibraryView(props: { library: Library; tab: LibraryTab; children: JSX.E
 
   return (
     <>
-      <Topbar title={name()} meta={joinDot(library().path, scanned())}>
+      <Topbar title={name()} meta={<span title={joinDot(library().path, formatDateTime(library().last_scan_at ?? ""))}>{joinDot(library().path, scanned())}</span>}>
         <div class="av-topbar-select">
           <Select
             aria-label="Flow of this library"
@@ -188,30 +198,24 @@ function LibraryView(props: { library: Library; tab: LibraryTab; children: JSX.E
           Paused. Scans still queue files, but no new job starts.{runningNote()}
         </Banner>
       </Show>
-      {/* On a phone the stats sit above the Files tab only; the other tabs start under the tab row. */}
-      <div class={["av-page-stats", { "av-page-stats-files": props.tab === "files" }]}>
-        <StatBar
-          items={[
-            { label: "Files", value: formatCount(stats().files) },
-            { label: "Total size", value: formatBytes(stats().total_bytes) },
-            { label: "Queued", value: formatCount(stats().pending), tone: stats().pending > 0 ? "running" : undefined },
-            { label: "Failed", value: formatCount(stats().failed), tone: stats().failed > 0 ? "danger" : undefined },
-            { label: "Space saved", value: formatBytes(stats().saved_bytes), tone: "ok" },
-          ]}
-        />
-      </div>
       <div class="av-page-tabs">
         <Tabs
           label={`Views of ${name()}`}
           value={props.tab}
           tabs={[
             { id: "files", label: "Files", href: base() },
-            { id: "rules", label: "Rules", count: library().rules.length, href: `${base()}/rules` },
+            { id: "rules", label: "Rules", count: library().rules.length || undefined, href: `${base()}/rules` },
             { id: "history", label: "History", href: `${base()}/history` },
             { id: "settings", label: "Settings", href: `${base()}/settings` },
           ]}
         />
       </div>
+      <Show when={props.tab === "files" && stats().files > 0}>
+        <div class="av-page-stats av-library-summary">
+          <OutputChange library={library()} />
+          <StatBar items={summary()} />
+        </div>
+      </Show>
       {props.children}
     </>
   );

@@ -80,6 +80,7 @@
   --grid: 16px; /* Canvas dot pitch and the snap step for node positions. */
   --font-sans: "IBM Plex Sans", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --text-page: 600 24px/32px var(--font-sans);
   --text-heading: 600 20px/28px var(--font-sans); /* Page title in the top bar area: the library or flow name. One per view. */
   --text-title: 600 16px/24px var(--font-sans); /* Side sheet title, dialog title, empty-state headline. */
   --text-body: 400 14px/20px var(--font-sans); /* Default text: descriptions, buttons, inputs, nav. */

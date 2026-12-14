@@ -9,12 +9,16 @@ import { Checkbox } from "./inputs";
 /** A path whose folder truncates before the file name. The full path is the tooltip. */
 export function PathCell(props: { path: string }) {
   const cut = () => props.path.lastIndexOf("/");
+  const file = () => props.path.slice(cut() + 1);
+  // Importers often put each video in a folder named after the video.
+  const folder = () => props.path.slice(0, cut());
+
   return (
     <span class="av-path" title={props.path}>
-      <Show when={cut() >= 0}>
+      <Show when={cut() >= 0 && folder() !== file().replace(/\.[^.]+$/, "")}>
         <span class="av-path-dir">{props.path.slice(0, cut() + 1)}</span>
       </Show>
-      <span class="av-path-file">{props.path.slice(cut() + 1)}</span>
+      <span class="av-path-file">{file()}</span>
     </span>
   );
 }

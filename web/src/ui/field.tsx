@@ -5,6 +5,7 @@ import { Icon } from "./icon";
 
 export interface FieldProps {
   label: string;
+  title?: string;
   /** id of the control. */
   htmlFor?: string;
   hint?: string;
@@ -54,14 +55,14 @@ export function Field(props: FieldProps) {
     <Show
       when={props.inline}
       fallback={
-        <div class="av-field">
+        <div class="av-field" title={props.title}>
           {label()}
           {props.children}
           <Note hint={props.hint} error={props.error} warning={props.warning} />
         </div>
       }
     >
-      <div class="av-field av-field-inline">
+      <div class="av-field av-field-inline" title={props.title}>
         <div class="av-field-text">
           {label()}
           <Note hint={props.hint} error={props.error} warning={props.warning} />

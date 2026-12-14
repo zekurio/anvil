@@ -55,10 +55,7 @@ export function SignIn(props: { session: Accessor<Session> }) {
     // Escape does not dismiss it: there is nothing to go back to without a session.
     <dialog ref={(el) => (dialog = el)} class="av-signin" aria-label="Sign in" onCancel={(event) => event.preventDefault()}>
       <div class="av-signin-panel">
-        <div class="av-signin-head">
-          <Logo variant="wordmark" size={28} />
-          <p class="av-signin-text">This daemon is protected by a password.</p>
-        </div>
+        <Logo variant="wordmark" size={40} />
         <form class="av-signin-form" novalidate onSubmit={submit}>
           <Field label="Password" htmlFor="signin-password" error={error()}>
             <Input

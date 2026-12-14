@@ -18,7 +18,7 @@
 .av-table tr.av-row-active td { background: var(--accent-soft); }
 .av-table tr:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .av-path { display: flex; width: 100%; min-width: 0; }
-.av-path-dir { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font: 400 12px/18px var(--font-mono); flex: 0 1 auto; min-width: 0; }
+.av-path-dir { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font: var(--text-caption); line-height: 18px; flex: 0 1 auto; min-width: 0; }
 .av-path-file { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 0 auto; max-width: 100%; color: var(--text); }
 
 /* rule list */
@@ -57,7 +57,7 @@
   .av-table-cards td.av-ph-title { order: 1; flex: 1 1 0; min-width: 0; font: var(--text-body); }
   .av-table-cards td.av-ph-aside { order: 1; flex: none; text-align: right; }
   .av-table-cards td.av-ph-aside:has(.av-badge) { order: 4; margin-left: auto; }
-  .av-table-cards td.av-ph-meta { order: 3; font: var(--text-mono-small); color: var(--text-muted); }
+  .av-table-cards td.av-ph-meta { order: 3; font: var(--text-caption); color: var(--text-muted); }
   .av-table-cards td.av-ph-meta[data-ph-label]::before { content: attr(data-ph-label) " "; }
   /* A separator only after a value that shows. */
   .av-table-cards td.av-ph-meta:not(:has(> .av-cell-muted:only-child)) ~ td.av-ph-meta::before { content: "· "; }
@@ -65,7 +65,7 @@
   /* A muted placeholder ("—", "Not assigned") says nothing on a card; the cell goes. */
   .av-table-cards td.av-ph-meta:has(> .av-cell-muted:only-child) { display: none; }
   .av-table-cards td.av-ph-detail { order: 3; flex-basis: 100%; white-space: normal; font: var(--text-small); color: var(--text-muted); }
-  .av-table-cards td.av-ph-meta .av-size { display: inline-flex; gap: var(--space-1); }
+  .av-table-cards td.av-ph-meta .av-size { width: auto; grid-template-columns: auto auto auto; }
   /* The folder over the name, and the name in full: on a phone the file is what the row is about. */
   .av-table-cards .av-ph-title .av-path { flex-direction: column; }
   .av-table-cards .av-ph-title .av-path-file { white-space: normal; overflow-wrap: anywhere; }
@@ -80,4 +80,9 @@
   .av-rule > :nth-child(6) { grid-area: value; }
   .av-rule > :nth-child(7) { grid-area: remove; }
   .av-rules .av-rule > .av-rule-error { grid-area: error; }
+}
+
+.av-table :is(.av-badge-done, .av-badge-queued, .av-badge-skipped) { background: transparent; padding: 0; color: var(--text-muted); font: var(--text-caption); }
+@media (min-width: 761px) {
+  :is(.av-tablearea, .av-page-body) > .av-table-wrap .av-table :is(th, td):first-child { padding-left: var(--space-5); }
 }

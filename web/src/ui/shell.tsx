@@ -13,6 +13,7 @@ export type SidebarItem =
       label: string;
       icon: IconName;
       count?: number | string;
+      countLabel?: string;
       /** Makes the item a link. Without it the item is a button that reports `onChange(id)`. */
       href?: string;
     }
@@ -27,7 +28,7 @@ export interface SidebarProps {
   footer?: JSX.Element;
   /** Where the wordmark links to. */
   home?: string;
-  /** Small ghost icon buttons at the right of the wordmark: theme, sign out. */
+  /** Small ghost icon buttons in the footer: theme, sign out. */
   actions?: JSX.Element;
 }
 
@@ -42,7 +43,7 @@ function NavEntry(props: { item: NavItem; current: boolean; onSelect: () => void
       <Icon name={props.item.icon} size={16} />
       <span class="av-nav-label">{props.item.label}</span>
       <Show when={props.item.count != null}>
-        <span class="av-nav-count">{props.item.count}</span>
+        <span class="av-nav-count" title={props.item.countLabel}>{props.item.count}<span class="av-sr-only"> {props.item.countLabel}</span></span>
       </Show>
     </>
   );
@@ -71,15 +72,12 @@ export function Sidebar(props: SidebarProps) {
   return (
     <nav class="av-sidebar" aria-label="Main">
       <div class="av-sidebar-brand">
-        <Show when={props.home} fallback={<Logo variant="wordmark" size={22} />}>
+        <Show when={props.home} fallback={<Logo variant="wordmark" size={32} />}>
           {(home) => (
             <a class="av-sidebar-home" href={home()} aria-label="anvil, home">
-              <Logo variant="wordmark" size={22} />
+              <Logo variant="wordmark" size={32} />
             </a>
           )}
-        </Show>
-        <Show when={props.actions}>
-          <div class="av-sidebar-actions">{props.actions}</div>
         </Show>
       </div>
       <div class="av-sidebar-nav">
@@ -91,8 +89,13 @@ export function Sidebar(props: SidebarProps) {
           )}
         </For>
       </div>
-      <Show when={props.footer}>
-        <div class="av-sidebar-foot">{props.footer}</div>
+      <Show when={props.footer || props.actions}>
+        <div class="av-sidebar-foot">
+          <span>{props.footer}</span>
+          <Show when={props.actions}>
+            <div class="av-sidebar-actions">{props.actions}</div>
+          </Show>
+        </div>
       </Show>
     </nav>
   );

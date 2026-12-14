@@ -43,7 +43,6 @@ export function JobBulkBar(props: JobBulkBarProps) {
   const [busy, setBusy] = createSignal<"retry" | "cancel" | "requeue" | null>(null);
   const retryIds = () => props.jobs.filter((job) => retryable(job.status, job.state, job.last_error)).map((job) => job.id);
   const cancelIds = () => props.jobs.filter((job) => cancelable(job.status)).map((job) => job.id);
-  const running = () => props.jobs.filter((job) => job.status === "running").length;
   const failedOnly = () => props.jobs.every((job) => !retryable(job.status, job.state, job.last_error) || job.status === "failed");
 
   const act = async (kind: "retry" | "cancel" | "requeue", work: () => Promise<unknown>) => {
@@ -55,16 +54,15 @@ export function JobBulkBar(props: JobBulkBarProps) {
 
   const cancel = async () => {
     const ids = cancelIds();
-    if (running() > 0) {
-      const agreed = await confirm({
-        title: `Cancel ${plural(ids.length, "job")}?`,
-        description: `${running() === 1 ? "1 is running and loses its progress" : `${formatCount(running())} are running and lose their progress`}. Source files are not changed.`,
-        confirmLabel: `Cancel ${plural(ids.length, "job")}`,
-        cancelLabel: "Keep them",
-        danger: true,
-      });
-      if (!agreed) return;
-    }
+    // A selected job can start after it leaves the current page.
+    const agreed = await confirm({
+      title: `Cancel ${plural(ids.length, "selected job")}?`,
+      description: "Any selected job already running loses its progress. Source files are not changed.",
+      confirmLabel: `Cancel ${plural(ids.length, "job")}`,
+      cancelLabel: ids.length === 1 ? "Keep it" : "Keep them",
+      danger: true,
+    });
+    if (!agreed) return;
     await act("cancel", () => cancelJobs(ids));
   };
 

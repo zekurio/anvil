@@ -211,14 +211,17 @@ export function findLibraryById(id: number): StoredLibrary | undefined {
 }
 
 export function statsOf(name: string): LibraryStats {
-  const stats: LibraryStats = { files: 0, total_bytes: 0, pending: 0, running: 0, done: 0, failed: 0, skipped: 0, saved_bytes: 0 };
+  const stats: LibraryStats = { files: 0, total_bytes: 0, pending: 0, running: 0, done: 0, failed: 0, skipped: 0, saved_bytes: 0, measured_input_bytes: 0 };
   for (const file of db.files) {
     if (file.library !== name) continue;
     stats.files += 1;
     stats.total_bytes += file.size_bytes;
     if (file.status === "queued") stats.pending += 1;
     else if (file.status !== "none") stats[file.status] += 1;
-    if (file.status === "done" && file.output_size_bytes) stats.saved_bytes += file.size_bytes - file.output_size_bytes;
+    if (file.status === "done" && file.size_bytes > 0 && file.output_size_bytes && file.output_size_bytes > 0) {
+      stats.measured_input_bytes += file.size_bytes;
+      stats.saved_bytes += file.size_bytes - file.output_size_bytes;
+    }
   }
   return stats;
 }

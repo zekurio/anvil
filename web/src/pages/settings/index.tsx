@@ -16,27 +16,27 @@ import { ArrDialog } from "./ArrDialog";
 import "./settings.css";
 
 // The [daemon] keys only anvil.toml sets, in the order of pkg/config. The hint shows on hover only.
-const FILE_KEYS: { key: "media_roots" | "temp_dir" | "store_path" | "control_socket"; hint: string }[] = [
-  { key: "media_roots", hint: "Folders the web UI may browse and use for libraries." },
-  { key: "temp_dir", hint: "Search samples and process logs." },
-  { key: "store_path", hint: "Libraries, flows and job history." },
-  { key: "control_socket", hint: "Where anvilctl connects." },
+const FILE_KEYS: { key: "media_roots" | "temp_dir" | "store_path" | "control_socket"; label: string; hint: string }[] = [
+  { key: "media_roots", label: "Media folders", hint: "Folders the web UI may browse and use for libraries." },
+  { key: "temp_dir", label: "Temporary folder", hint: "Search samples and process logs." },
+  { key: "store_path", label: "Database", hint: "Libraries, flows and job history." },
+  { key: "control_socket", label: "Control socket", hint: "Where anvilctl connects." },
 ];
 
-// The [daemon] keys the daemon lets the web UI change, in the order of pkg/config. Labels are anvil.toml's key names.
-const DAEMON_KEYS: { key: DaemonKeyName; hint?: string }[] = [
-  { key: "worker_count", hint: "Jobs that run at once." },
-  { key: "total_threads", hint: "Shared by all jobs." },
-  { key: "max_threads_per_job", hint: "0 splits total_threads." },
-  { key: "max_attempts", hint: "Before a job stays failed." },
-  { key: "scan_interval", hint: "Unless a library sets one." },
-  { key: "filesystem_event_debounce", hint: "Quiet time before a scan." },
-  { key: "scheduler_interval", hint: "How often queued jobs are handed to workers." },
-  { key: "lease_duration", hint: "Before an unrenewed lease is reclaimed." },
-  { key: "shutdown_policy", hint: "drain lets running jobs finish." },
-  { key: "shutdown_timeout", hint: "0s waits forever." },
-  { key: "staging_cleanup_age", hint: "0s keeps leftover scratch." },
-  { key: "log_level" },
+// The [daemon] keys the daemon lets the web UI change, in the order of pkg/config.
+const DAEMON_KEYS: { key: DaemonKeyName; label: string; hint?: string }[] = [
+  { key: "worker_count", label: "Workers", hint: "Jobs that run at once." },
+  { key: "total_threads", label: "Total threads", hint: "Shared by all jobs." },
+  { key: "max_threads_per_job", label: "Thread limit per job", hint: "Use 0 to divide threads among workers." },
+  { key: "max_attempts", label: "Maximum attempts", hint: "Includes the first attempt." },
+  { key: "scan_interval", label: "Default scan interval" },
+  { key: "filesystem_event_debounce", label: "Delay after file changes", hint: "Wait for changes to stop before scanning." },
+  { key: "scheduler_interval", label: "Scheduler interval", hint: "How often queued jobs are handed to workers." },
+  { key: "lease_duration", label: "Lease duration", hint: "Before an unrenewed lease is reclaimed." },
+  { key: "shutdown_policy", label: "Shutdown policy", hint: "drain lets running jobs finish." },
+  { key: "shutdown_timeout", label: "Shutdown timeout", hint: "Use 0s to wait indefinitely." },
+  { key: "staging_cleanup_age", label: "Scratch file retention", hint: "Use 0s to keep scratch files." },
+  { key: "log_level", label: "Log level" },
 ];
 
 /** What the form edits: the value saved in the web UI for each editable key, null for its default. */
@@ -141,7 +141,7 @@ function SettingsForm(props: { settings: Settings }) {
         <FormSection title="Daemon" description="An empty field uses its default.">
           <div class="av-grid-2">
             <For each={DAEMON_KEYS} keyed={(entry) => entry.key}>
-              {(entry) => <DaemonField daemon={props.settings.daemon} name={entry().key} hint={entry().hint} value={draft.value()[entry().key] ?? null} error={errors()[entry().key]} onChange={(value) => set(entry().key, value)} />}
+              {(entry) => <DaemonField daemon={props.settings.daemon} name={entry().key} label={entry().label} hint={entry().hint} value={draft.value()[entry().key] ?? null} error={errors()[entry().key]} onChange={(value) => set(entry().key, value)} />}
             </For>
           </div>
         </FormSection>
@@ -163,7 +163,7 @@ function SettingsForm(props: { settings: Settings }) {
  * shown, not edited. An editable key left empty is saved as null: its
  * default, which the placeholder shows.
  */
-function DaemonField(props: { daemon: DaemonSettings; name: DaemonKeyName; hint?: string; value: string | number | null; error?: string; onChange: (value: string | number | null) => void }) {
+function DaemonField(props: { daemon: DaemonSettings; name: DaemonKeyName; label: string; hint?: string; value: string | number | null; error?: string; onChange: (value: string | number | null) => void }) {
   const described = () => props.daemon.keys[props.name];
   const fallback = () => String(props.daemon.defaults[props.name]);
   const id = () => `daemon-${props.name}`;
@@ -172,12 +172,12 @@ function DaemonField(props: { daemon: DaemonSettings; name: DaemonKeyName; hint?
     <Show
       when={described().editable}
       fallback={
-        <Field label={props.name} hint={described().source === "flag" ? "Set on the anvild command line." : "Set in anvil.toml."}>
+        <Field label={props.label} hint={described().source === "flag" ? `Set by --${props.name.replaceAll("_", "-")}.` : `Set by ${props.name} in anvil.toml.`}>
           <p class="av-readonly">{String(props.daemon[props.name])}</p>
         </Field>
       }
     >
-      <Field label={props.name} htmlFor={id()} hint={hint()} error={props.error}>
+      <Field label={props.label} title={props.name} htmlFor={id()} hint={hint()} error={props.error}>
         <Switch
           fallback={
             <Input
@@ -215,13 +215,13 @@ function LocationSection(props: { settings: Settings }) {
   const daemon = () => props.settings.daemon;
   return (
     <FormSection title="Locations" description="Set in anvil.toml.">
-      <dl class="av-dl av-dl-keys">
-        <dt>config file</dt>
+      <dl class="av-dl">
+        <dt>Configuration file</dt>
         <dd class="av-mono">{props.settings.config_path}</dd>
         <For each={FILE_KEYS} keyed={(entry) => entry.key}>
           {(entry) => (
             <>
-              <dt title={entry().hint}>{entry().key}</dt>
+              <dt title={entry().hint}>{entry().label}<code class="av-dl-note">{entry().key}</code></dt>
               <dd class="av-mono">{entry().key === "media_roots" ? (daemon().media_roots.length > 0 ? daemon().media_roots.join(", ") : "unrestricted") : daemon()[entry().key]}</dd>
             </>
           )}
@@ -250,12 +250,12 @@ function WebSection(props: { settings: Settings }) {
       <Show when={open()}>
         <Banner tone="warning">Anyone on your network can reach {web().listen} without a password and replace files. Set a password or listen on 127.0.0.1.</Banner>
       </Show>
-      <dl class="av-dl av-dl-keys">
-        <dt>listen</dt>
+      <dl class="av-dl">
+        <dt>Listen address</dt>
         <dd>
           <span class="av-mono">{web().listen}</span> <span class="av-cell-muted">· {isLoopback(web().listen) ? "this machine only" : "reachable from the network"}</span>
         </dd>
-        <dt>password</dt>
+        <dt>Password</dt>
         <dd>{web().auth_required ? "On" : "Off"}</dd>
       </dl>
       <Show when={session().auth_required && session().authenticated}>
@@ -384,12 +384,12 @@ function AboutSection() {
   const version = () => (/^\d/.test(status().version) ? `v${status().version}` : status().version);
   return (
     <FormSection title="About">
-      <dl class="av-dl av-dl-keys">
-        <dt>version</dt>
+      <dl class="av-dl">
+        <dt>Version</dt>
         <dd class="av-mono">{version()}</dd>
-        <dt>uptime</dt>
+        <dt>Uptime</dt>
         <dd class="av-mono">{formatUptime(status().started_at, status().server_time)}</dd>
-        <dt>workers</dt>
+        <dt>Workers</dt>
         <dd class="av-mono">
           {formatCount(status().workers.active)} of {formatCount(status().workers.configured)} busy
         </dd>
