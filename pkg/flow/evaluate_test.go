@@ -533,6 +533,8 @@ func TestSummaries(t *testing.T) {
 		{typeCheckAudioLanguage, map[string]any{"languages": []string{"orig", "ENG"}}, "audio.language in orig, eng"},
 		{typeCheckAudioCodec, nil, "audio.codec in truehd, dts"},
 		{typeCheckAudioChannels, map[string]any{"more_than": "6"}, "audio.channels above 6"},
+		{typeCheckSubtitleFiles, nil, "has subtitle files"},
+		{typeCheckSubtitleFiles, map[string]any{"languages": []string{"ENG", "deu"}}, "subtitle files in eng, deu"},
 		{typeVideoEncode, nil, "libsvtav1 · vmaf 95 · preset 6"},
 		{typeVideoEncode, map[string]any{"codec": "hevc", "accelerator": "qsv", "quality_mode": "fixed", "crf": 22, "preset": ""}, "hevc_qsv · ICQ 22 · preset medium"},
 		{typeVideoEncode, map[string]any{"codec": "h264", "metric": "xpsnr", "target": 42.5, "preset": "slow"}, "libx264 · xpsnr 42.5 · preset slow"},
@@ -741,6 +743,22 @@ func TestProcessedProfileOnlyAddsSubtitleFiles(t *testing.T) {
 	if _, _, ok := ProcessedProfile(without); ok {
 		t.Error("ProcessedProfile found something to do for a profile that embeds no files")
 	}
+
+	// Standardize track titles carries through so newly added subtitle tracks
+	// get standardized titles while existing tracks stay untouched.
+	std := chain(
+		newNode("in", typeInput, nil),
+		newNode("files", typeSubtitlesEmbedFiles, nil),
+		newNode("metadata", typeContainerMetadata, map[string]any{"track_titles": "standardize"}),
+		newNode("out", typeOutputReplace, nil),
+	)
+	narrowedStd, planStd, ok := ProcessedProfile(mustEvaluate(t, viaJSON(t, std), probeOf()).Profile)
+	if !ok || narrowedStd.Metadata.TrackTitles != domain.TrackTitleModeStandardize {
+		t.Fatalf("narrowed standardize = %+v, %v; want TrackTitles=standardize", narrowedStd.Metadata, ok)
+	}
+	if !slices.Contains(planStd, "Container: mkv; standardize track titles") {
+		t.Errorf("plan = %v, want standardize track titles", planStd)
+	}
 }
 
 func TestEmbedsSubtitleFiles(t *testing.T) {
@@ -755,5 +773,93 @@ func TestEmbedsSubtitleFiles(t *testing.T) {
 	}
 	if EmbedsSubtitleFiles(Default()) || EmbedsSubtitleFiles(Graph{}) {
 		t.Error("EmbedsSubtitleFiles = true for a graph without the node")
+	}
+}
+
+func TestCheckSubtitleFiles(t *testing.T) {
+	graphWith := func(opts map[string]any) Graph {
+		return viaJSON(t, Graph{
+			Nodes: []Node{
+				newNode("in", typeInput, nil),
+				newNode("subs", typeCheckSubtitleFiles, opts),
+				newNode("out", typeOutputReplace, nil),
+				newNode("skip", typeOutputSkip, nil),
+			},
+			Edges: []Edge{
+				{From: "in", Port: 0, To: "subs"},
+				{From: "subs", Port: 0, To: "out"},
+				{From: "subs", Port: 1, To: "skip"},
+			},
+		})
+	}
+	tests := []struct {
+		name       string
+		opts       map[string]any
+		files      []SubtitleFileFact
+		want       Outcome
+		wantReason string
+	}{
+		{
+			name:       "no files beside video",
+			want:       OutcomeSkip,
+			wantReason: "Check subtitle files → false (no subtitle files beside the video)",
+		},
+		{
+			name:       "only unrecognized filename",
+			files:      []SubtitleFileFact{{Name: "Movie.en.2.srt", Valid: false}},
+			want:       OutcomeSkip,
+			wantReason: "Check subtitle files → false (subtitle file name is not recognized: Movie.en.2.srt)",
+		},
+		{
+			name:       "any language matches valid file without language",
+			files:      []SubtitleFileFact{{Name: "Movie.srt", Valid: true}},
+			want:       OutcomeProcess,
+			wantReason: "Check subtitle files → true (subtitle file is Movie.srt)",
+		},
+		{
+			name: "any language ignores invalid alongside valid",
+			files: []SubtitleFileFact{
+				{Name: "Movie.en.2.srt", Valid: false},
+				{Name: "Movie.de.srt", Language: "deu", Valid: true},
+				{Name: "Movie.en.srt", Language: "eng", Valid: true},
+			},
+			want:       OutcomeProcess,
+			wantReason: "Check subtitle files → true (subtitle files are Movie.de.srt, Movie.en.srt)",
+		},
+		{
+			name:       "language filter matches normalized tag",
+			opts:       map[string]any{"languages": []string{"de", "eng"}},
+			files:      []SubtitleFileFact{{Name: "Movie.de.forced.srt", Language: "deu", Valid: true}},
+			want:       OutcomeProcess,
+			wantReason: "Check subtitle files → true (subtitle file language is deu)",
+		},
+		{
+			name:       "language filter misses different language",
+			opts:       map[string]any{"languages": []string{"eng"}},
+			files:      []SubtitleFileFact{{Name: "Movie.de.srt", Language: "deu", Valid: true}, {Name: "Movie.srt", Valid: true}},
+			want:       OutcomeSkip,
+			wantReason: "Check subtitle files → false (subtitle file languages are deu, und)",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := graphWith(tt.opts)
+			if !ChecksSubtitleFiles(g) {
+				t.Fatal("ChecksSubtitleFiles = false")
+			}
+			res, err := Evaluate(g, Facts{SubtitleFiles: tt.files})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Outcome != tt.want {
+				t.Errorf("Outcome = %q, want %q (decisions = %v)", res.Outcome, tt.want, res.Decisions)
+			}
+			if !slices.Equal(res.Decisions, []string{tt.wantReason}) {
+				t.Errorf("Decisions = %v, want [%q]", res.Decisions, tt.wantReason)
+			}
+		})
+	}
+	if ChecksSubtitleFiles(Default()) || ChecksSubtitleFiles(Graph{}) {
+		t.Error("ChecksSubtitleFiles = true for a graph without the node")
 	}
 }

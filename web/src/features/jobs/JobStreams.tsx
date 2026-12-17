@@ -119,11 +119,13 @@ function StreamRow(props: { stream: StreamDecision; output?: AudioTrackPlan }) {
 
 /** One subtitle file found beside the input: embedded as a track, or left alone and why. */
 function FileRow(props: { file: SubtitleFileDecision }) {
-  const facts = () => [props.file.codec, props.file.language, props.file.forced && "forced", props.file.hearing_impaired && "SDH"].filter(Boolean).join(" ");
+  const facts = () => [props.file.codec, props.file.language, props.file.default && "default", props.file.forced && "forced", props.file.hearing_impaired && "SDH"].filter(Boolean).join(" ");
   const state = () => (props.file.embedded ? "Embedded" : props.file.reason === "already_embedded" ? "In the video" : "Left alone");
   return (
     <li class="av-stream">
-      <Icon class="av-stream-id" name="captions" size={12} />
+      <span class="av-stream-id av-stream-id-icon">
+        <Icon name="captions" size={12} />
+      </span>
       <div class="av-stream-body">
         <div class="av-stream-facts">
           {props.file.name}

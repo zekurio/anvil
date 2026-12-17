@@ -54,24 +54,28 @@ and the extension the file name may carry these parts, in any order:
 
 | Part | Meaning |
 | --- | --- |
-| A language | A code (`en`, `eng`, `ger`), a tag with a region (`pt-BR`), a name (`german`), or Bazarr's `pb`, `zt`, and `ea`. It becomes the track's language. A file without one is embedded untagged. |
+| A language | A code (`en`, `eng`, `ger`, `fil`, `yue`), a tag with a script or region (`pt-BR`, `zh-Hans`, `es-419`), a name (`german`), `und` for untagged, or Bazarr's `pb`/`pob`, `zt`/`zht`, `zhs`, and `ea`. It becomes the track's language. A file without one is embedded untagged. |
 | `forced`, `foreign` | A forced track. |
 | `sdh`, `cc`, `hi` | A track for the hearing impaired. `hi` on its own is Hindi. |
 | `default` | The default subtitle track. |
 
+Marks may also be joined to a language with `-` or `_`, as in `Film.en-forced.srt`
+or `Film.pt-BR_sdh.srt`.
+
 A file is embedded only when nothing about it has to be guessed. It stays
 where it is, and the job says why, when:
 
-- its name has a part that is none of the above, as in `Film.en.2.srt`,
+- its name has a part that is none of the above, as in `Film.en.2.srt` or `Film.en-commentary.srt`,
 - its language is not in the node's list,
-- its text is not UTF-8,
+- its text is not UTF-8 or UTF-16 with a byte order mark,
 - FFmpeg reads no subtitle from it in the format its extension names, or
 - it is a link, not a regular file, or larger than 32 MiB.
 
-Anvil does not guess an encoding, and FFmpeg damages UTF-16 text when it
-converts it, so save such a file as UTF-8. Bazarr can do that for what it
-downloads. Image subtitles (`.sup`, `.idx` with `.sub`) and files in a `Subs`
-folder are not picked up.
+Anvil decodes BOM-marked UTF-16 to UTF-8 itself before handing the file to
+FFmpeg, so Windows-saved UTF-16 files embed cleanly. Legacy 8-bit encodings
+(such as Windows-1252) and BOM-less UTF-16 are never guessed; save them as
+UTF-8. Bazarr can convert what it downloads to UTF-8. Image subtitles (`.sup`,
+`.idx` with `.sub`) and files in a `Subs` folder are not picked up.
 
 The new tracks follow the ones the video already has, in name order. Each
 carries the name and a hash of its file in the `anvil.subtitle_file` tag, so
@@ -91,11 +95,19 @@ files stay, and a later job sees the tag and does not embed them twice.
 A subtitle file that arrives after its video was processed queues the video
 again, and so does one that changed. That job copies every stream and only
 adds the file, and a file that changed replaces the track of the same name.
-The job shows as Subtitles added. The flow still decides: the processed file
-runs through it again, and the file is embedded only when the path it takes
-reaches an Embed subtitle files node. A flow that sends video that is already
-AV1 to Skip file ahead of the node never embeds a late file.
+When the flow standardizes track titles, only the newly added subtitle tracks
+are titled and existing tracks keep their titles. The job shows as Subtitles
+added. The flow still decides: the processed file runs through it again, and
+the file is embedded only when the path it takes reaches an Embed subtitle
+files node. A flow that skips video that is already AV1 can place a Check
+subtitle files node on the AV1 branch to route videos with sidecar files
+through Copy video and Embed subtitle files while still skipping the rest.
 
-Adding the node to a flow queues every video in its libraries that has
-subtitle files beside it. Test on a file lists the files and what would
+If you use Bazarr and leave Keep the files off, enable **Use Embedded
+Subtitles** (and disable **Ignore Embedded Subtitles**) in Bazarr's settings
+so Bazarr sees the embedded tracks and does not keep re-downloading files
+Anvil just deleted.
+
+Adding the node to a flow refreshes its libraries and queues every video that
+has subtitle files beside it. Test on a file lists the files and what would
 happen to each, without checking whether Anvil processed the video before.

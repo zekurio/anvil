@@ -151,6 +151,38 @@ func TestStandardizedTitlesNameSubtitleFileTracks(t *testing.T) {
 	}
 }
 
+func TestProcessedInputStandardizesOnlyNewSubtitleFileTitles(t *testing.T) {
+	request := subtitleFileRequest()
+	request.Processed = true
+	request.Profile.Metadata.Mode = domain.MetadataModePreserve
+	request.Profile.Metadata.TrackTitles = domain.TrackTitleModeStandardize
+	plan, err := BuildPlanFromRequest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := Args(plan)
+	// Must not clear existing track titles or rewrite existing tracks.
+	if containsPair(args, "-metadata:s", "title=") {
+		t.Errorf("processed input cleared existing track titles: %q", args)
+	}
+	for _, untouched := range []string{"-metadata:s:v:0", "-metadata:s:a:0", "-metadata:s:s:0", "-metadata:s:s:1"} {
+		for i := 0; i+1 < len(args); i++ {
+			if args[i] == untouched && strings.HasPrefix(args[i+1], "title=") {
+				t.Errorf("processed input rewrote existing track title %s %s", args[i], args[i+1])
+			}
+		}
+	}
+	// Newly embedded subtitle files get standardized titles.
+	for _, want := range [][2]string{
+		{"-metadata:s:s:2", "title=German Forced SRT Subtitle"},
+		{"-metadata:s:s:3", "title=English Full SDH SRT Subtitle"},
+	} {
+		if !containsPair(args, want[0], want[1]) {
+			t.Errorf("want %s %s in %q", want[0], want[1], args)
+		}
+	}
+}
+
 func TestProcessedInputReportsItsOwnVideoResult(t *testing.T) {
 	request := subtitleFileRequest()
 	request.Profile.Video.SkipEncode = true
@@ -162,5 +194,25 @@ func TestProcessedInputReportsItsOwnVideoResult(t *testing.T) {
 	plan, err = BuildPlanFromRequest(request)
 	if err != nil || plan.VideoResult != domain.VideoResultCopiedProcessed || !plan.VideoCopy {
 		t.Fatalf("video result = %q, %v; want %q", plan.VideoResult, err, domain.VideoResultCopiedProcessed)
+	}
+}
+
+func TestArgsPrefersStagedSubtitlePath(t *testing.T) {
+	request := subtitleFileRequest()
+	request.Subtitles.Files[0].StagedPath = "/tmp/stage/subtitles/0/Movie.de.forced.srt"
+	plan, err := BuildPlanFromRequest(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := Args(plan)
+	line := strings.Join(args, " ")
+	if !strings.Contains(line, "-f srt -i /tmp/stage/subtitles/0/Movie.de.forced.srt") {
+		t.Errorf("staged path not used:\n%s", line)
+	}
+	if strings.Contains(line, "-i /media/Movie.de.forced.srt") {
+		t.Errorf("original path still passed when StagedPath is set:\n%s", line)
+	}
+	if !strings.Contains(line, "-f webvtt -i /media/Movie.en.sdh.default.vtt") {
+		t.Errorf("fallback to Path broken:\n%s", line)
 	}
 }

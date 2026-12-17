@@ -429,3 +429,101 @@ func TestBlockEmbedsSubtitleFiles(t *testing.T) {
 		})
 	}
 }
+
+func TestBlockStagesSubtitleFiles(t *testing.T) {
+	const text = "1\n00:00:01,000 --> 00:00:02,000\nHello\n"
+	embedding := domain.Profile{Subtitles: domain.SubtitleProfile{Files: domain.SubtitleFilePolicy{Embed: true}}}
+	plain := &domain.ProbeResult{Streams: []domain.MediaStream{{Index: 0, Type: "video"}}}
+
+	t.Run("stages embedded files under staging dir", func(t *testing.T) {
+		dir := t.TempDir()
+		stageRoot := filepath.Join(t.TempDir(), "attempt-1")
+		input := filepath.Join(dir, "Movie.mkv")
+		if err := os.WriteFile(input, []byte("video"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "Movie.en.srt"), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		prepared := 0
+		block := Block{
+			Files: sidecar.Inspector{Runner: &countRunner{}},
+			PrepareStagingDir: func(job *pipeline.JobContext) (string, error) {
+				prepared++
+				if err := os.MkdirAll(stageRoot, 0o755); err != nil {
+					return "", err
+				}
+				job.StagingDir = stageRoot
+				return stageRoot, nil
+			},
+		}
+		job := &pipeline.JobContext{InputPath: input, Profile: embedding, Probe: plain}
+		if err := block.Run(context.Background(), job); err != nil {
+			t.Fatal(err)
+		}
+		if prepared != 1 || len(job.Subtitles.Files) != 1 {
+			t.Fatalf("prepared = %d, files = %+v", prepared, job.Subtitles.Files)
+		}
+		staged := job.Subtitles.Files[0].StagedPath
+		if staged == "" || filepath.Dir(filepath.Dir(staged)) != filepath.Join(stageRoot, "subtitles") {
+			t.Fatalf("StagedPath = %q, want under %q", staged, filepath.Join(stageRoot, "subtitles"))
+		}
+		got, err := os.ReadFile(staged)
+		if err != nil || string(got) != text {
+			t.Fatalf("staged file = %q, %v; want %q", got, err, text)
+		}
+	})
+
+	t.Run("removes subtitles dir when nothing is embedded", func(t *testing.T) {
+		dir := t.TempDir()
+		stageRoot := filepath.Join(t.TempDir(), "attempt-2")
+		input := filepath.Join(dir, "Movie.mkv")
+		if err := os.WriteFile(input, []byte("video"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "Movie.en.srt"), []byte{0x80, 0xff}, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		block := Block{
+			Files: sidecar.Inspector{Runner: &countRunner{}},
+			PrepareStagingDir: func(job *pipeline.JobContext) (string, error) {
+				if err := os.MkdirAll(stageRoot, 0o755); err != nil {
+					return "", err
+				}
+				job.StagingDir = stageRoot
+				return stageRoot, nil
+			},
+		}
+		job := &pipeline.JobContext{InputPath: input, Profile: embedding, Probe: plain}
+		if err := block.Run(context.Background(), job); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(stageRoot, "subtitles")); !os.IsNotExist(err) {
+			t.Fatalf("subtitles dir still exists: %v", err)
+		}
+	})
+
+	t.Run("skips preparing staging dir when no sidecar files exist", func(t *testing.T) {
+		dir := t.TempDir()
+		input := filepath.Join(dir, "Movie.mkv")
+		if err := os.WriteFile(input, []byte("video"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		prepared := 0
+		block := Block{
+			Files: sidecar.Inspector{Runner: &countRunner{}},
+			PrepareStagingDir: func(job *pipeline.JobContext) (string, error) {
+				prepared++
+				return t.TempDir(), nil
+			},
+		}
+		job := &pipeline.JobContext{InputPath: input, Profile: embedding, Probe: plain, ProcessedInput: "already processed: tag"}
+		err := block.Run(context.Background(), job)
+		if !errors.Is(err, pipeline.ErrProcessedInput) {
+			t.Fatalf("Run = %v, want ErrProcessedInput", err)
+		}
+		if prepared != 0 || job.StagingDir != "" {
+			t.Fatalf("prepared = %d, StagingDir = %q; want untouched", prepared, job.StagingDir)
+		}
+	})
+}

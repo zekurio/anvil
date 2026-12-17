@@ -1,6 +1,7 @@
 package webapi
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/zekurio/anvil/pkg/config"
+	"github.com/zekurio/anvil/pkg/flow"
 )
 
 // A stale edit is a conflict, even when what it would save is also invalid:
@@ -86,5 +88,51 @@ func TestMoveDestinationInsideMediaRootsNeedNotExist(t *testing.T) {
 		filepath.Join(outside, "new"),
 	} {
 		wantError(t, f.send(http.MethodPost, "/api/v1/flows", FlowWrite{Name: "Out", Graph: moveTo(folder)}), http.StatusUnprocessableEntity, CodeInvalidFlow)
+	}
+}
+
+// Adding or removing subtitles.embed_files on a flow refreshes the daemon's
+// runtime snapshot so assigned libraries immediately toggle subtitle-file
+// scanning without a restart or SIGHUP; unrelated edits skip the refresh.
+func TestUpdateFlowRefreshesRuntimeWhenSubtitleEmbeddingChanges(t *testing.T) {
+	f := newFixture(t, "", nil)
+	refreshes := 0
+	realRefresh := f.server.Refresh
+	f.server.Refresh = func(ctx context.Context) error {
+		refreshes++
+		return realRefresh(ctx)
+	}
+	saved := want[Flow](t, f.send(http.MethodPost, "/api/v1/flows", FlowWrite{Name: "Embed toggle", Graph: flow.Default()}), http.StatusCreated)
+	f.mediaLibrary("movies", saved.ID)
+	if f.config().Libraries["movies"].EmbedsSubtitleFiles {
+		t.Fatal("EmbedsSubtitleFiles = true before adding subtitles.embed_files")
+	}
+	refreshes = 0
+	path := fmt.Sprintf("/api/v1/flows/%d", saved.ID)
+
+	// An edit that does not change EmbedsSubtitleFiles skips refresh.
+	renamed := want[Flow](t, f.send(http.MethodPut, path, FlowWrite{Name: "Embed toggle v2", Graph: saved.Graph, Revision: saved.Revision}), http.StatusOK)
+	if refreshes != 0 {
+		t.Fatalf("refreshes = %d on unrelated flow edit, want 0", refreshes)
+	}
+
+	// Adding subtitles.embed_files refreshes the snapshot.
+	withSubs := flow.Graph{
+		Nodes: []flow.Node{
+			{ID: "in", Type: "input"},
+			{ID: "subs", Type: "subtitles.embed_files"},
+			{ID: "out", Type: "output.replace"},
+		},
+		Edges: []flow.Edge{{From: "in", To: "subs"}, {From: "subs", To: "out"}},
+	}
+	enabled := want[Flow](t, f.send(http.MethodPut, path, FlowWrite{Name: renamed.Name, Graph: withSubs, Revision: renamed.Revision}), http.StatusOK)
+	if refreshes != 1 || !f.config().Libraries["movies"].EmbedsSubtitleFiles {
+		t.Fatalf("after enabling: refreshes = %d, EmbedsSubtitleFiles = %v; want 1, true", refreshes, f.config().Libraries["movies"].EmbedsSubtitleFiles)
+	}
+
+	// Removing subtitles.embed_files refreshes the snapshot back to false.
+	want[Flow](t, f.send(http.MethodPut, path, FlowWrite{Name: enabled.Name, Graph: flow.Default(), Revision: enabled.Revision}), http.StatusOK)
+	if refreshes != 2 || f.config().Libraries["movies"].EmbedsSubtitleFiles {
+		t.Fatalf("after disabling: refreshes = %d, EmbedsSubtitleFiles = %v; want 2, false", refreshes, f.config().Libraries["movies"].EmbedsSubtitleFiles)
 	}
 }

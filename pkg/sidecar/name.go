@@ -1,6 +1,7 @@
 package sidecar
 
 import (
+	"fmt"
 	"path"
 	"slices"
 	"strings"
@@ -55,30 +56,35 @@ func stemOf(video string) string {
 type Name struct {
 	// Slot is the name without the video's, lowercased: "en.forced.srt".
 	Slot string
-	// Language is normalized, and empty when the name carries none.
+	// Language is normalized, and empty when the name carries none (or "und").
 	Language        string
 	Forced          bool
 	HearingImpaired bool
 	Default         bool
-	// Unknown is the first part of the name that is neither a language nor
-	// a known mark. A name with one is not understood, and the file is left
-	// alone: what the part means for the track cannot be guessed.
-	Unknown string
+	// Problem explains why the name was not understood, or is empty when every
+	// part was recognized. A name with a problem leaves the file alone: what
+	// an unknown part means for the track cannot be guessed.
+	Problem string
 }
 
-// languageAliases are the codes Bazarr writes for the variants ISO 639 has
-// no code for. The track gets the language; Matroska's legacy language
-// element holds no region.
+// languageAliases are the codes Bazarr and subtitle providers write for the
+// variants ISO 639 has no code for. The track gets the language; Matroska's
+// legacy language element holds no region.
 var languageAliases = map[string]string{
-	"pb": "por", // Brazilian Portuguese
-	"zt": "zho", // Traditional Chinese
-	"ea": "spa", // Latin American Spanish
+	"pb":  "por", // Brazilian Portuguese
+	"pob": "por", // Brazilian Portuguese (3-letter)
+	"zt":  "zho", // Traditional Chinese
+	"zht": "zho", // Traditional Chinese (3-letter)
+	"zhs": "zho", // Simplified Chinese (3-letter)
+	"ea":  "spa", // Latin American Spanish
 }
 
 // ParseName reads the name of a subtitle file that belongs to video (see
 // Owner). The parts between the video's name and the extension are, in any
-// order, a language as a code, a tag with a region, or a name, and the marks
-// forced (or foreign), sdh, cc, hi, and default.
+// order, a language (a code, a BCP 47 tag with a script/region, a name, or
+// "und") and the marks forced (or foreign), sdh, cc, hi, and default. A part
+// may also join a language and trailing marks with "-" or "_" (such as
+// "en-forced" or "pt-BR_sdh").
 //
 // "hi" is both Hindi and the mark Bazarr writes for hearing impaired. It is
 // the mark when another part names the language, and Hindi otherwise.
@@ -88,35 +94,69 @@ func ParseName(video, name string) Name {
 	parts := strings.Split(rest, ".")
 	// The last part is the extension.
 	parts = parts[:len(parts)-1]
+
+	hasLang := false
 	ambiguous := 0
-	for _, part := range parts {
-		switch part {
+	setProblem := func(message string) {
+		if parsed.Problem == "" {
+			parsed.Problem = message
+		}
+	}
+	applyMark := func(token string) bool {
+		switch token {
 		case "forced", "foreign":
 			parsed.Forced = true
-			continue
+			return true
 		case "sdh", "cc":
 			parsed.HearingImpaired = true
-			continue
+			return true
 		case "default":
 			parsed.Default = true
-			continue
+			return true
 		case "hi":
 			ambiguous++
+			return true
+		default:
+			return false
+		}
+	}
+	applyLang := func(code, raw string) {
+		if hasLang {
+			setProblem(fmt.Sprintf("%q names a second language", raw))
+			return
+		}
+		hasLang = true
+		parsed.Language = code
+	}
+
+	for _, part := range parts {
+		if part == "" {
+			setProblem("contains an empty part between dots")
 			continue
 		}
-		code, ok := languageAliases[part]
-		if !ok {
-			code, ok = language.Code(part)
+		if applyMark(part) {
+			continue
 		}
-		if !ok || parsed.Language != "" {
-			if parsed.Unknown == "" {
-				parsed.Unknown = part
+		if part == "und" {
+			applyLang("", part)
+			continue
+		}
+		if code, ok := lookupLanguage(part); ok {
+			applyLang(code, part)
+			continue
+		}
+		if lang, hasCompoundLang, marks, ok := splitCompoundPart(part); ok {
+			if hasCompoundLang {
+				applyLang(lang, part)
+			}
+			for _, mark := range marks {
+				applyMark(mark)
 			}
 			continue
 		}
-		parsed.Language = code
+		setProblem(fmt.Sprintf("%q is neither a language nor one of forced, sdh, cc, hi, default", part))
 	}
-	if ambiguous > 0 && parsed.Language == "" {
+	if ambiguous > 0 && !hasLang {
 		parsed.Language = "hin"
 		ambiguous--
 	}
@@ -124,6 +164,68 @@ func ParseName(video, name string) Name {
 		parsed.HearingImpaired = true
 	}
 	return parsed
+}
+
+func lookupLanguage(part string) (string, bool) {
+	if code, ok := languageAliases[part]; ok {
+		return code, true
+	}
+	return language.Code(part)
+}
+
+func isMark(token string) bool {
+	switch token {
+	case "forced", "foreign", "sdh", "cc", "hi", "default":
+		return true
+	default:
+		return false
+	}
+}
+
+// splitCompoundPart parses a single dot-part that joins a language tag and
+// trailing marks with "-" or "_", such as "en-forced", "pt-br_sdh", or
+// "sdh-forced". Any unrecognized or empty token rejects the whole part.
+func splitCompoundPart(part string) (lang string, hasLang bool, marks []string, ok bool) {
+	if !strings.ContainsAny(part, "-_") {
+		return "", false, nil, false
+	}
+	tokens := strings.Split(strings.ReplaceAll(part, "_", "-"), "-")
+	for _, token := range tokens {
+		if token == "" {
+			return "", false, nil, false
+		}
+	}
+	// All tokens are marks (for example "hi-forced" or "sdh-default").
+	if allMarks(tokens) {
+		return "", false, tokens, true
+	}
+	// Match the longest leading language tag (up to lang-script-region), and
+	// require every remaining token to be a known mark.
+	for k := min(3, len(tokens)-1); k >= 1; k-- {
+		if !allMarks(tokens[k:]) {
+			continue
+		}
+		prefix := strings.Join(tokens[:k], "-")
+		if prefix == "und" {
+			return "", true, tokens[k:], true
+		}
+		if code, found := lookupLanguage(prefix); found {
+			return code, true, tokens[k:], true
+		}
+	}
+	return "", false, nil, false
+}
+
+func allMarks(tokens []string) bool {
+	if len(tokens) == 0 {
+		return false
+	}
+	for _, token := range tokens {
+		if !isMark(token) {
+			return false
+		}
+	}
+	return true
 }
 
 // Videos returns the names among names that are videos, sorted.

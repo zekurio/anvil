@@ -7,6 +7,10 @@ import "time"
 // read it.
 type SubtitleFile struct {
 	Path string
+	// StagedPath is the attempt-local UTF-8 copy of the file that ffmpeg reads
+	// so the muxed bytes always match Hash (and BOM-marked UTF-16 is decoded
+	// before ffmpeg sees it). Empty falls back to Path, as in a flow dry run.
+	StagedPath string `json:"-"`
 	// Name is the file's base name, and Slot what is left of it without the
 	// video's name, lowercased: "en.forced.srt" for Movie.en.forced.srt
 	// beside Movie.mkv. A track embedded from a file carries the slot, so a
@@ -54,8 +58,8 @@ const (
 	// SubtitleFileName is a file whose name holds a part that is neither a
 	// language nor one of the known marks.
 	SubtitleFileName SubtitleFileReason = "name_not_understood"
-	// SubtitleFileEncoding is a file whose text is not UTF-8. Any other
-	// encoding would have to be guessed, and ffmpeg damages UTF-16.
+	// SubtitleFileEncoding is a file whose text is neither UTF-8 nor
+	// BOM-marked UTF-16. Any other encoding would have to be guessed.
 	SubtitleFileEncoding SubtitleFileReason = "not_utf8"
 	// SubtitleFileUnreadable is a file that is not a regular file, is too
 	// large, or holds no subtitle of the format its extension names.
@@ -73,6 +77,7 @@ type SubtitleFileDecision struct {
 	Language        string             `json:"language,omitempty"`
 	Forced          bool               `json:"forced,omitempty"`
 	HearingImpaired bool               `json:"hearing_impaired,omitempty"`
+	Default         bool               `json:"default,omitempty"`
 	Embedded        bool               `json:"embedded"`
 	Reason          SubtitleFileReason `json:"reason"`
 	// Detail adds what the reason alone does not say, such as the part of
@@ -94,7 +99,7 @@ func (d SubtitleFileDecision) Outcome() string {
 	case SubtitleFileName:
 		text = "left alone, its name is not understood"
 	case SubtitleFileEncoding:
-		text = "left alone, its text is not UTF-8"
+		text = "left alone, its text is not UTF-8 or UTF-16"
 	case SubtitleFileUnreadable:
 		text = "left alone, it cannot be read as subtitles"
 	case SubtitleFileDuplicate:

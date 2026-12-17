@@ -84,8 +84,15 @@ func (s *Server) testFlow(_ http.ResponseWriter, r *http.Request) (int, any, err
 	// The library and the path below its root were fixed before the probe,
 	// from the name the operator gave: a library edited meanwhile does not
 	// change what the file is evaluated as.
+	var subtitleFiles []flow.SubtitleFileFact
+	if flow.ChecksSubtitleFiles(graph) {
+		subtitleFiles, err = flowstep.SubtitleFileFacts(target.resolved)
+		if err != nil {
+			return fail(err)
+		}
+	}
 	resolution, err := flow.Evaluate(graph, flow.Facts{
-		Library: domain.LibraryName(target.library), RelativePath: target.relative, Probe: probed, Metadata: metadata,
+		Library: domain.LibraryName(target.library), RelativePath: target.relative, Probe: probed, Metadata: metadata, SubtitleFiles: subtitleFiles,
 	})
 	if err != nil {
 		return fail(err)
@@ -258,7 +265,7 @@ func (s *Server) dryRunCommand(ctx context.Context, profile domain.Profile, targ
 		return nil, nil, fmt.Errorf("subtitles: %w", err)
 	}
 	for _, decision := range files.Decisions {
-		notes = append(notes, fmt.Sprintf("Subtitle file %s: %s", decision.Name, decision.Outcome()))
+		notes = append(notes, fmt.Sprintf("Subtitle file: %s — %s", decision.Name, decision.Outcome()))
 	}
 	// The thread count is the share the scheduler gives a job when every
 	// worker is busy; a job that starts on an idle daemon may get more.

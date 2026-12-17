@@ -31,12 +31,21 @@ func TestNormalize(t *testing.T) {
 }
 
 func TestCodeKnowsOnlyLanguages(t *testing.T) {
-	for value, want := range map[string]string{"en": "eng", "fre": "fra", "zh-TW": "zho", "english": "eng", "hi": "hin"} {
+	for value, want := range map[string]string{
+		"en": "eng", "fre": "fra", "zh-TW": "zho", "zh-Hans": "zho", "zh-Hans-CN": "zho",
+		"pt-BR": "por", "pt_br": "por", "es-419": "spa", "en-UK": "eng",
+		"english": "eng", "hi": "hin", "fil": "fil", "yue": "yue",
+	} {
 		if got, ok := Code(value); !ok || got != want {
 			t.Errorf("Code(%q) = %q, %t, want %q, true", value, got, ok, want)
 		}
 	}
-	for _, value := range []string{"", "und", "forced", "sdh", "xx", "extended", "1080p"} {
+	for _, value := range []string{
+		"", "und", "forced", "sdh", "xx", "extended", "1080p",
+		// Hyphenated or underscored suffixes that are not BCP 47 script/region subtags.
+		"en-forced", "en_forced", "en-sdh", "en-hi", "en-cc", "en-commentary", "en-2",
+		"hi-res", "no-subs", "it-temp", "english-us", "zh-CN-Hans", "en-", "en--us",
+	} {
 		if got, ok := Code(value); ok {
 			t.Errorf("Code(%q) = %q, true, want it unknown", value, got)
 		}

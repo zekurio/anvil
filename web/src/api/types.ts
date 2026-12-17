@@ -265,6 +265,7 @@ export interface SubtitleFileDecision {
   language?: string;
   forced?: boolean;
   hearing_impaired?: boolean;
+  default?: boolean;
   embedded: boolean;
   reason: SubtitleFileReason;
   /** What the reason alone does not say, such as the part of the name that was not understood. */

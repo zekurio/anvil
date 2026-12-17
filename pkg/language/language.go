@@ -23,15 +23,49 @@ func Normalize(value string) string {
 }
 
 // Code is Normalize for a value that may not name a language at all, such
-// as one part of a file name: ok is false for anything but a known code or
-// name.
+// as one part of a file name: ok is false for anything but a known code,
+// name, or BCP 47 tag with a known script or region subtag (such as "pt-BR",
+// "zh-Hans", or "es-419"). Unknown suffixes such as "en-forced" or "no-subs"
+// are rejected rather than silently stripped.
 func Code(value string) (code string, ok bool) {
-	code = Normalize(value)
-	if code == "" {
+	value = strings.ToLower(strings.TrimSpace(value))
+	value = strings.ReplaceAll(value, "_", "-")
+	if IsUnknown(value) {
 		return "", false
 	}
-	_, ok = bibliographic[code]
-	return code, ok
+	base, rest, hasSubtag := strings.Cut(value, "-")
+	if !hasSubtag {
+		code, ok = known[base]
+		return code, ok
+	}
+	code, ok = isoCodes[base]
+	if !ok {
+		return "", false
+	}
+	subtags := strings.Split(rest, "-")
+	switch len(subtags) {
+	case 1:
+		if scripts[subtags[0]] || validRegion(subtags[0]) {
+			return code, true
+		}
+	case 2:
+		if scripts[subtags[0]] && validRegion(subtags[1]) {
+			return code, true
+		}
+	}
+	return "", false
+}
+
+// validRegion reports whether subtag is an ISO 3166-1 alpha-2 region code
+// (plus the colloquial "uk", excluding "cc" which names closed captions in
+// subtitle files) or a three-digit UN M.49 region code such as "419".
+func validRegion(subtag string) bool {
+	if len(subtag) == 3 {
+		return subtag[0] >= '0' && subtag[0] <= '9' &&
+			subtag[1] >= '0' && subtag[1] <= '9' &&
+			subtag[2] >= '0' && subtag[2] <= '9'
+	}
+	return regions[subtag]
 }
 
 // Bibliographic returns the ISO 639-2/B form of a normalized code, which is
@@ -49,24 +83,67 @@ func IsUnknown(value string) bool {
 	return value == "" || value == "und" || value == "unknown" || value == "undefined"
 }
 
-// known maps every spelling Normalize accepts to its ISO 639-2/T code, and
-// bibliographic maps each of those codes to its 639-2/B form.
-var known, bibliographic = func() (map[string]string, map[string]string) {
+// known maps every spelling Normalize accepts to its ISO 639-2/T code,
+// isoCodes maps only the ISO 639 codes (never prose names), and bibliographic
+// maps each normalized code to its 639-2/B form.
+var known, isoCodes, bibliographic = func() (map[string]string, map[string]string, map[string]string) {
 	spellings := make(map[string]string, 3*len(codes)+len(names))
+	iso := make(map[string]string, 3*len(codes))
 	forms := make(map[string]string, len(codes))
 	for _, entry := range codes {
-		spellings[entry.alpha2] = entry.alpha3
+		if entry.alpha2 != "" {
+			spellings[entry.alpha2] = entry.alpha3
+			iso[entry.alpha2] = entry.alpha3
+		}
 		spellings[entry.alpha3] = entry.alpha3
+		iso[entry.alpha3] = entry.alpha3
 		forms[entry.alpha3] = entry.alpha3
 		if entry.bibliographic != "" {
 			spellings[entry.bibliographic] = entry.alpha3
+			iso[entry.bibliographic] = entry.alpha3
 			forms[entry.alpha3] = entry.bibliographic
 		}
 	}
 	for name, code := range names {
 		spellings[name] = code
 	}
-	return spellings, forms
+	return spellings, iso, forms
+}()
+
+// scripts are the ISO 15924 script subtags used in BCP 47 language tags for
+// media and subtitles.
+var scripts = map[string]bool{
+	"arab": true, "armn": true, "beng": true, "cyrl": true, "deva": true,
+	"ethi": true, "geor": true, "grek": true, "gujr": true, "guru": true,
+	"hang": true, "hani": true, "hans": true, "hant": true, "hebr": true,
+	"jpan": true, "khmr": true, "knda": true, "kore": true, "laoo": true,
+	"latn": true, "mlym": true, "mong": true, "mymr": true, "orya": true,
+	"sinh": true, "taml": true, "telu": true, "thaa": true, "thai": true,
+	"tibt": true,
+}
+
+// regions are the ISO 3166-1 alpha-2 country codes (plus "uk", commonly
+// written for "gb" in subtitle names), excluding "cc" which means closed
+// captions in subtitle file names.
+var regions = func() map[string]bool {
+	const list = "" +
+		"ad ae af ag ai al am ao aq ar as at au aw ax az " +
+		"ba bb bd be bf bg bh bi bj bl bm bn bo bq br bs bt bv bw by bz " +
+		"ca cd cf cg ch ci ck cl cm cn co cr cu cv cw cx cy cz " +
+		"de dj dk dm do dz ec ee eg eh er es et fi fj fk fm fo fr " +
+		"ga gb gd ge gf gg gh gi gl gm gn gp gq gr gs gt gu gw gy " +
+		"hk hm hn hr ht hu id ie il im in io iq ir is it je jm jo jp " +
+		"ke kg kh ki km kn kp kr kw ky kz la lb lc li lk lr ls lt lu lv ly " +
+		"ma mc md me mf mg mh mk ml mm mn mo mp mq mr ms mt mu mv mw mx my mz " +
+		"na nc ne nf ng ni nl no np nr nu nz om pa pe pf pg ph pk pl pm pn pr ps pt pw py " +
+		"qa re ro rs ru rw sa sb sc sd se sg sh si sj sk sl sm sn so sr ss st sv sx sy sz " +
+		"tc td tf tg th tj tk tl tm tn to tr tt tv tw tz ua ug uk um us uy uz " +
+		"va vc ve vg vi vn vu wf ws xk ye yt za zm zw"
+	set := make(map[string]bool, 256)
+	for _, code := range strings.Fields(list) {
+		set[code] = true
+	}
+	return set
 }()
 
 // names are the spellings beyond ISO 639 that release names and Arr
@@ -122,4 +199,6 @@ var codes = [...]struct{ alpha2, alpha3, bibliographic string }{
 	{"ur", "urd", ""}, {"uz", "uzb", ""}, {"ve", "ven", ""}, {"vi", "vie", ""}, {"vo", "vol", ""},
 	{"wa", "wln", ""}, {"wo", "wol", ""}, {"xh", "xho", ""}, {"yi", "yid", ""}, {"yo", "yor", ""},
 	{"za", "zha", ""}, {"zh", "zho", "chi"}, {"zu", "zul", ""},
+	// Common ISO 639-2/3 media languages without an ISO 639-1 two-letter code.
+	{"", "fil", ""}, {"", "yue", ""},
 }

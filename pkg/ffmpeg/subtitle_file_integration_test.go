@@ -30,6 +30,15 @@ func utf16LE(text string) []byte {
 	return encoded
 }
 
+// utf16BE encodes text as UTF-16 big endian with a byte order mark.
+func utf16BE(text string) []byte {
+	encoded := []byte{0xFE, 0xFF}
+	for _, unit := range utf16.Encode([]rune(text)) {
+		encoded = append(encoded, byte(unit>>8), byte(unit))
+	}
+	return encoded
+}
+
 // fileTrack is what ffprobe reports for a subtitle track made from a file.
 type fileTrack struct {
 	codec, language, flags, slot string
@@ -73,9 +82,12 @@ func TestSubtitleFilesWithFFmpeg(t *testing.T) {
 		"source.fr.forced.ass":  []byte("[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize\nStyle: Default,Arial,20\n\n[Events]\nFormat: Layer, Start, End, Style, Text\nDialogue: 0,0:00:00.50,0:00:02.00,Default,Bonjour\n"),
 		"source.en.sdh.vtt":     []byte("WEBVTT\n\n00:00.500 --> 00:02.000\n[door closes]\n"),
 		"source.ja.default.srt": []byte(cue + "こんにちは\n"),
-		// UTF-16 is left alone: ffmpeg 7.1 converts it and drops the rest of
-		// a character outside ASCII that starts a line.
+		// BOM-marked UTF-16 (LE and BE): decoded to UTF-8 in staging so ffmpeg
+		// 7.1's broken UTF-16 reader never touches them.
 		"source.ko.srt": utf16LE(cue + "안녕하세요\n"),
+		"source.pl.srt": utf16BE(cue + "Żółć\n"),
+		// UTF-16 without a BOM: byte order cannot be guessed.
+		"source.zh.srt": utf16LE(cue + "你好\n")[2:],
 		// Windows-1252: its encoding would have to be guessed.
 		"source.es.srt": []byte(cue + "Se\xf1or\n"),
 		// Valid text that is no subtitle.
@@ -101,7 +113,7 @@ func TestSubtitleFilesWithFFmpeg(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		found, err := (sidecar.Inspector{}).Select(ctx, profile.Subtitles.Files, input, &source)
+		found, err := (sidecar.Inspector{StageDir: t.TempDir()}).Select(ctx, profile.Subtitles.Files, input, &source)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -162,15 +174,16 @@ func TestSubtitleFilesWithFFmpeg(t *testing.T) {
 	wantReasons := map[string]domain.SubtitleFileReason{
 		"source.de.srt": domain.SubtitleFileEmbedded, "source.fr.forced.ass": domain.SubtitleFileEmbedded,
 		"source.en.sdh.vtt": domain.SubtitleFileEmbedded, "source.ja.default.srt": domain.SubtitleFileEmbedded,
-		"source.es.srt": domain.SubtitleFileEncoding, "source.it.srt": domain.SubtitleFileUnreadable,
-		"source.ko.srt": domain.SubtitleFileEncoding,
+		"source.ko.srt": domain.SubtitleFileEmbedded, "source.pl.srt": domain.SubtitleFileEmbedded,
+		"source.zh.srt": domain.SubtitleFileEncoding, "source.es.srt": domain.SubtitleFileEncoding,
+		"source.it.srt": domain.SubtitleFileUnreadable,
 	}
 	if got := reasons(first); !mapsEqual(got, wantReasons) {
 		t.Fatalf("decisions = %v\nwant      %v", got, wantReasons)
 	}
 	// The input's three tracks stay in front, as they were.
 	own := tracks(output.Streams, "subtitle")
-	if len(own) != 7 || own[0] != (track{"subrip", 0, "", "eng", "", "default"}) || own[1].codec != "hdmv_pgs_subtitle" || own[2].codec != "dvd_subtitle" {
+	if len(own) != 9 || own[0] != (track{"subrip", 0, "", "eng", "", "default"}) || own[1].codec != "hdmv_pgs_subtitle" || own[2].codec != "dvd_subtitle" {
 		t.Fatalf("subtitle tracks = %+v", own)
 	}
 	// The files follow in name order. WebVTT became SubRip, and a file is the
@@ -180,20 +193,29 @@ func TestSubtitleFilesWithFFmpeg(t *testing.T) {
 		{"subrip", "eng", "hearing_impaired", "en.sdh.vtt"},
 		{"ass", "fre", "forced", "fr.forced.ass"},
 		{"subrip", "jpn", "default", "ja.default.srt"},
+		{"subrip", "kor", "", "ko.srt"},
+		{"subrip", "pol", "", "pl.srt"},
 	}
 	if got := fileTracks(output.Streams); !slices.Equal(got, wantTracks) {
 		t.Fatalf("tracks from files = %+v\nwant              %+v", got, wantTracks)
 	}
-	if len(validation.EmbeddedSubtitleFiles) != 4 {
-		t.Errorf("validation found %v, want all four files in the output", validation.EmbeddedSubtitleFiles)
+	if len(validation.EmbeddedSubtitleFiles) != 6 {
+		t.Errorf("validation found %v, want all six files in the output", validation.EmbeddedSubtitleFiles)
 	}
-	// The text arrives as written, at the time it was written for.
+	// The text arrives as written, at the time it was written for, including
+	// non-ASCII characters at line starts from UTF-16 LE and BE files.
 	// ffmpeg keeps the line end inside a cue as the file has it.
 	if german := text("3"); !strings.Contains(german, "00:00:00,500 --> 00:00:02,000\nÜber allen\r\nÄpfeln\n") {
 		t.Errorf("german track = %q", german)
 	}
 	if japanese := text("6"); !strings.Contains(japanese, "こんにちは") {
 		t.Errorf("japanese track = %q", japanese)
+	}
+	if korean := text("7"); !strings.Contains(korean, "안녕하세요") {
+		t.Errorf("korean UTF-16 LE track = %q", korean)
+	}
+	if polish := text("8"); !strings.Contains(polish, "Żółć") {
+		t.Errorf("polish UTF-16 BE track = %q", polish)
 	}
 	if english := text("4"); !strings.Contains(english, "00:00:00,500 --> 00:00:02,000") || !strings.Contains(english, "[door closes]") {
 		t.Errorf("the WebVTT track = %q", english)
@@ -204,7 +226,7 @@ func TestSubtitleFilesWithFFmpeg(t *testing.T) {
 	if len(second.Embed) != 0 || len(second.Replaced) != 0 {
 		t.Fatalf("second job embeds %+v and replaces %v, want nothing", second.Embed, second.Replaced)
 	}
-	for _, name := range []string{"source.de.srt", "source.fr.forced.ass", "source.en.sdh.vtt", "source.ja.default.srt"} {
+	for _, name := range []string{"source.de.srt", "source.fr.forced.ass", "source.en.sdh.vtt", "source.ja.default.srt", "source.ko.srt", "source.pl.srt"} {
 		if reason := reasons(second)[name]; reason != domain.SubtitleFileAlreadyEmbedded {
 			t.Errorf("%s: %s, want it found in the video", name, reason)
 		}
@@ -225,14 +247,14 @@ func TestSubtitleFilesWithFFmpeg(t *testing.T) {
 		t.Fatalf("third job embeds %+v and replaces %v, want the changed file in place of its track", third.Embed, third.Replaced)
 	}
 	// The new track is written behind the kept ones.
-	wantTracks = []fileTrack{wantTracks[1], wantTracks[2], wantTracks[3], wantTracks[0]}
+	wantTracks = []fileTrack{wantTracks[1], wantTracks[2], wantTracks[3], wantTracks[4], wantTracks[5], wantTracks[0]}
 	if got := fileTracks(output.Streams); !slices.Equal(got, wantTracks) {
 		t.Fatalf("tracks after the third job = %+v\nwant                       %+v", got, wantTracks)
 	}
-	if len(tracks(output.Streams, "subtitle")) != 7 {
-		t.Fatalf("subtitle tracks = %+v, want seven", tracks(output.Streams, "subtitle"))
+	if len(tracks(output.Streams, "subtitle")) != 9 {
+		t.Fatalf("subtitle tracks = %+v, want nine", tracks(output.Streams, "subtitle"))
 	}
-	if german := text("6"); !strings.Contains(german, "Neue Grüße") {
+	if german := text("8"); !strings.Contains(german, "Neue Grüße") {
 		t.Errorf("replaced german track = %q", german)
 	}
 	// And the job after that has nothing left to do.

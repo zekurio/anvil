@@ -201,7 +201,7 @@ const FILE_REASONS: Record<string, string> = {
   already_embedded: "the video already holds this file as a track",
   language_not_requested: "its language is not on the node's list",
   name_not_understood: "its name is not understood",
-  not_utf8: "its text is not UTF-8",
+  not_utf8: "its text is not UTF-8 or UTF-16",
   unreadable: "it cannot be read as subtitles",
   duplicate: "another file has the same name",
 };

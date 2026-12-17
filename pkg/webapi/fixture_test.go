@@ -120,9 +120,17 @@ func (f *fixture) refresh(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	flows, err := f.state.ListFlows(ctx)
+	if err != nil {
+		return err
+	}
 	arrs, err := f.state.ListArrs(ctx)
 	if err != nil {
 		return err
+	}
+	embeds := make(map[int64]bool, len(flows))
+	for _, stored := range flows {
+		embeds[stored.ID] = flow.EmbedsSubtitleFiles(stored.Graph)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -132,6 +140,7 @@ func (f *fixture) refresh(ctx context.Context) error {
 	}
 	next.Libraries = make(map[string]config.LibraryConfig, len(libraries))
 	for _, library := range libraries {
+		library.EmbedsSubtitleFiles = embeds[library.FlowID]
 		next.Libraries[library.Name] = library.LibraryConfig
 	}
 	next.Arrs = make(map[string]config.ArrConfig, len(arrs))

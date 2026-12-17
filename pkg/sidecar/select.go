@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/zekurio/anvil/pkg/domain"
@@ -45,6 +47,12 @@ type Selection struct {
 type Inspector struct {
 	Runner process.Runner
 	Binary string
+	// StageDir, when non-empty, receives a validated UTF-8 copy of every
+	// embedded subtitle file (recorded on SubtitleFile.StagedPath) so ffmpeg
+	// muxes the exact bytes hashed here and BOM-marked UTF-16 is converted
+	// safely. When empty, a temporary directory is used only during probing
+	// and removed before Select returns.
+	StageDir string
 }
 
 // Select decides what happens to every subtitle file of the video at
@@ -53,9 +61,9 @@ type Inspector struct {
 // newer one replaces its track.
 //
 // A file is embedded only when nothing about it has to be guessed. Its name
-// must be understood (ParseName), its text must be UTF-8, and ffprobe must
-// read at least one subtitle from it with the demuxer its extension names. Everything else stays a file, with the
-// reason on record.
+// must be understood (ParseName), its text must be UTF-8 or BOM-marked UTF-16,
+// and ffprobe must read at least one subtitle from it with the demuxer its
+// extension names. Everything else stays a file, with the reason on record.
 func (i Inspector) Select(ctx context.Context, policy domain.SubtitleFilePolicy, videoPath string, probe *domain.ProbeResult) (Selection, error) {
 	entries, err := Files(videoPath)
 	if err != nil {
@@ -83,7 +91,7 @@ func (i Inspector) Select(ctx context.Context, policy domain.SubtitleFilePolicy,
 	var selection Selection
 	taken := make(map[string]bool, len(entries))
 	video := filepath.Base(videoPath)
-	for _, entry := range entries {
+	for index, entry := range entries {
 		name := ParseName(video, entry.Name)
 		format := formats[strings.ToLower(path.Ext(entry.Name))]
 		file := domain.SubtitleFile{
@@ -104,14 +112,14 @@ func (i Inspector) Select(ctx context.Context, policy domain.SubtitleFilePolicy,
 			detail string
 		)
 		switch {
-		case name.Unknown != "":
-			reason, detail = domain.SubtitleFileName, fmt.Sprintf("%q is neither a language nor one of forced, sdh, cc, hi, default", name.Unknown)
+		case name.Problem != "":
+			reason, detail = domain.SubtitleFileName, name.Problem
 		case taken[file.Slot]:
 			reason = domain.SubtitleFileDuplicate
 		case len(wanted) > 0 && !wanted[file.Language]:
 			reason = domain.SubtitleFileLanguage
 		default:
-			reason, detail, err = i.inspect(ctx, &file, embedded[file.Slot].hash)
+			reason, detail, err = i.inspect(ctx, &file, embedded[file.Slot].hash, index)
 			if err != nil {
 				return Selection{}, err
 			}
@@ -133,6 +141,7 @@ func (i Inspector) Select(ctx context.Context, policy domain.SubtitleFilePolicy,
 			Language:        file.Language,
 			Forced:          file.Forced,
 			HearingImpaired: file.HearingImpaired,
+			Default:         file.Default,
 			Embedded:        reason == domain.SubtitleFileEmbedded,
 			Reason:          reason,
 			Detail:          detail,
@@ -142,10 +151,12 @@ func (i Inspector) Select(ctx context.Context, policy domain.SubtitleFilePolicy,
 }
 
 // inspect reads the file and fills in what only its content tells: the
-// hash, and the identity of the file that was read. embeddedHash is the hash
-// of the track an earlier job embedded from a file of the same slot, or "".
-// The error is the context's; everything wrong with the file is a reason.
-func (i Inspector) inspect(ctx context.Context, file *domain.SubtitleFile, embeddedHash string) (domain.SubtitleFileReason, string, error) {
+// hash, the staged UTF-8 copy (when StageDir is set), and the identity of
+// the file that was read. embeddedHash is the hash of the track an earlier
+// job embedded from a file of the same slot, or "".
+// The error is the context's or a staging I/O failure; everything wrong with
+// the file itself is a reason.
+func (i Inspector) inspect(ctx context.Context, file *domain.SubtitleFile, embeddedHash string, index int) (domain.SubtitleFileReason, string, error) {
 	content, err := readFile(file)
 	if err != nil {
 		return domain.SubtitleFileUnreadable, err.Error(), nil
@@ -155,20 +166,64 @@ func (i Inspector) inspect(ctx context.Context, file *domain.SubtitleFile, embed
 	if file.Hash == embeddedHash {
 		return domain.SubtitleFileAlreadyEmbedded, "", nil
 	}
-	if !utf8Text(content) {
+	text, ok := decodeSubtitleText(content)
+	if !ok {
 		return domain.SubtitleFileEncoding, "", nil
 	}
-	events, err := i.events(ctx, file.Path, file.Format)
+	stagedDir, stagedPath, keepStaged, err := i.writeStaged(index, file.Name, text)
 	if err != nil {
+		return "", "", err
+	}
+	defer func() {
+		if !keepStaged {
+			_ = os.RemoveAll(stagedDir) //nolint:errcheck // best-effort scratch cleanup
+		}
+	}()
+	events, err := i.events(ctx, stagedPath, file.Format)
+	if err != nil {
+		keepStaged = false
 		if ctx.Err() != nil {
 			return "", "", ctx.Err()
 		}
 		return domain.SubtitleFileUnreadable, err.Error(), nil
 	}
 	if events == 0 {
+		keepStaged = false
 		return domain.SubtitleFileUnreadable, fmt.Sprintf("ffprobe finds no subtitle in it with the %s demuxer", file.Format), nil
 	}
+	if keepStaged {
+		file.StagedPath = stagedPath
+	}
 	return domain.SubtitleFileEmbedded, "", nil
+}
+
+// writeStaged writes the validated UTF-8 subtitle bytes into a private
+// scratch file so ffprobe (and ffmpeg when StageDir is set) never reads the
+// library path directly. Keeping file.Name as the base name preserves clear
+// command logs.
+func (i Inspector) writeStaged(index int, name string, text []byte) (dir, staged string, keep bool, err error) {
+	base := filepath.Base(name)
+	if base == "" || base == "." || base == ".." {
+		return "", "", false, fmt.Errorf("invalid subtitle file name %q", name)
+	}
+	if i.StageDir != "" {
+		dir = filepath.Join(i.StageDir, strconv.Itoa(index))
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return "", "", false, fmt.Errorf("create subtitle stage dir: %w", err)
+		}
+		keep = true
+	} else {
+		dir, err = os.MkdirTemp("", "anvil-sidecar-*")
+		if err != nil {
+			return "", "", false, fmt.Errorf("create temporary subtitle dir: %w", err)
+		}
+	}
+	staged = filepath.Join(dir, base)
+	if err := os.WriteFile(staged, text, 0o600); err != nil {
+		_ = os.RemoveAll(dir) //nolint:errcheck // clean up directory we just created
+		return "", "", false, fmt.Errorf("stage subtitle file %q: %w", name, err)
+	}
+	return dir, staged, keep, nil
 }
 
 // readFile reads a subtitle file without following a link, and records on
@@ -217,17 +272,59 @@ func ContentHash(path string) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-// utf8Text reports whether ffmpeg reads the text as it was written: UTF-8,
-// with or without a byte order mark. Any other encoding would have to be
-// guessed, and a wrong guess is a track of garbled text.
-//
-// UTF-16 is refused although ffmpeg converts it, because the conversion is
-// broken: ffmpeg 7.1 drops the rest of a character outside ASCII that starts
-// a line, and writes the track without an error. A zero byte is refused with
-// it. It is valid UTF-8, but in a text file it means UTF-16 without a byte
-// order mark, and ffmpeg stops reading there.
-func utf8Text(content []byte) bool {
-	return utf8.Valid(content) && bytes.IndexByte(content, 0) < 0
+// decodeSubtitleText returns UTF-8 text ready for ffmpeg, or false when the
+// encoding would have to be guessed. UTF-8 (with or without a byte order
+// mark, and without NUL bytes) is passed through as written. BOM-marked
+// UTF-16 (LE or BE) is unambiguous and decoded to UTF-8 here, because ffmpeg
+// 7.1's own UTF-16 subtitle reader corrupts non-ASCII characters at line
+// starts. UTF-16 without a BOM is still refused: its byte order is unknown.
+func decodeSubtitleText(content []byte) ([]byte, bool) {
+	if len(content) >= 2 {
+		switch {
+		case content[0] == 0xFF && content[1] == 0xFE:
+			return decodeUTF16(content[2:], binary.LittleEndian)
+		case content[0] == 0xFE && content[1] == 0xFF:
+			return decodeUTF16(content[2:], binary.BigEndian)
+		}
+	}
+	if utf8.Valid(content) && bytes.IndexByte(content, 0) < 0 {
+		return content, true
+	}
+	return nil, false
+}
+
+func decodeUTF16(body []byte, order binary.ByteOrder) ([]byte, bool) {
+	if len(body)%2 != 0 {
+		return nil, false
+	}
+	units := make([]uint16, len(body)/2)
+	for i := range units {
+		unit := order.Uint16(body[2*i:])
+		// A NUL code unit in text means UTF-32 (such as FF FE 00 00) or binary data.
+		if unit == 0 {
+			return nil, false
+		}
+		units[i] = unit
+	}
+	var out bytes.Buffer
+	out.Grow(len(body))
+	for i := 0; i < len(units); i++ {
+		unit := units[i]
+		if utf16.IsSurrogate(rune(unit)) {
+			if unit < 0xD800 || unit > 0xDBFF || i+1 >= len(units) {
+				return nil, false
+			}
+			low := units[i+1]
+			if low < 0xDC00 || low > 0xDFFF {
+				return nil, false
+			}
+			out.WriteRune(utf16.DecodeRune(rune(unit), rune(low)))
+			i++
+			continue
+		}
+		out.WriteRune(rune(unit))
+	}
+	return out.Bytes(), true
 }
 
 // eventArgs makes ffprobe read path with one demuxer and count what it

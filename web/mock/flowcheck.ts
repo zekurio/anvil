@@ -296,6 +296,10 @@ function encoderArgsRule(args: string[]): string {
 const WARNINGS: Record<string, (o: Options) => Problem[]> = {
   "check.library": (o) => requireEntries(o, "libraries", "Choose at least one library, or every file takes the false branch."),
   // Short of the daemon's language table (pkg/language): the mock takes any tag of two or three letters.
+  "check.subtitle_files": (o) => {
+    const unknown = cleanList(o.list("languages")).find((entry) => !/^[a-z]{2,3}$/i.test(entry));
+    return unknown === undefined ? [] : [{ field: "languages", message: `${quote(unknown)} is not a language anvil knows, so no file matches it. Enter a tag such as eng or deu.` }];
+  },
   "subtitles.embed_files": (o) => {
     const unknown = cleanList(o.list("languages")).find((entry) => !/^[a-z]{2,3}$/i.test(entry));
     return unknown === undefined ? [] : [{ field: "languages", message: `${quote(unknown)} is not a language anvil knows, so no file matches it. Enter a tag such as eng or deu.` }];
@@ -361,6 +365,11 @@ const CHECKS: Record<string, (o: Options) => Problem[]> = {
   "check.audio_codec": (o) => {
     const missing = requireEntries(o, "codecs", "Add at least one codec.");
     return missing.length > 0 ? missing : blankEntries(o, "codecs");
+  },
+  "check.subtitle_files": (o) => {
+    const blank = blankEntries(o, "languages");
+    if (blank.length > 0) return blank;
+    return cleanList(o.list("languages")).includes("orig") ? [{ field: "languages", message: "Subtitle files are chosen by the language in their name, so orig is not available here. Enter tags such as eng or deu." }] : [];
   },
   "video.encode": (o) => {
     const problems: Problem[] = [];
@@ -483,6 +492,10 @@ const SUMMARIES: Record<string, (o: Options) => string> = {
   "check.audio_language": (o) => `audio.language in ${listOr(cleanList(o.list("languages")), "nothing")}`,
   "check.audio_codec": (o) => `audio.codec in ${listOr(cleanList(o.list("codecs")), "nothing")}`,
   "check.audio_channels": (o) => `audio.channels above ${o.text("more_than")}`,
+  "check.subtitle_files": (o) => {
+    const languages = cleanList(o.list("languages"));
+    return languages.length === 0 ? "has subtitle files" : `subtitle files in ${languages.join(", ")}`;
+  },
   "video.encode": (o) => {
     const parts = [encoderOf(o), o.text("quality_mode") === "fixed" ? `crf ${o.number("crf")}` : `${o.text("metric")} ${formatNumber(o.number("target"))}`];
     if (o.text("preset").trim() !== "") parts.push(`preset ${o.text("preset").trim()}`);
@@ -763,6 +776,8 @@ function decide(type: string, o: Options, file: FileFacts, place: Place): { ok: 
       const found = unique(file.audio.map((track) => track.codec || "unknown"));
       return { ok: file.audio.some((track) => wanted.includes(track.codec)), reason: `${found.length === 1 ? "audio codec is" : "audio codecs are"} ${found.join(", ")}` };
     }
+    case "check.subtitle_files":
+      return { ok: false, reason: "no subtitle files beside the video" };
     default: {
       if (file.audio.length === 0) return { ok: false, reason: "no audio tracks" };
       const most = Math.max(...file.audio.map((track) => track.channels ?? 0));

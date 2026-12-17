@@ -335,6 +335,18 @@ export const NODE_TYPES: NodeType[] = [
       segmented: true,
     },
   ]),
+  condition("check.subtitle_files", "Check subtitle files", "Branches on whether supported subtitle files sit beside the video.", [
+    {
+      key: "languages",
+      label: "Languages",
+      type: "string_list",
+      tokens: true,
+      hint: "Tags such as eng or deu, matched against the language in the file name. Empty matches any valid subtitle file.",
+      default: [],
+      mono: true,
+      placeholder: "eng",
+    },
+  ]),
 
   {
     id: "video.encode",

@@ -234,8 +234,14 @@ func (s *Server) updateFlow(_ http.ResponseWriter, r *http.Request) (int, any, e
 	case err != nil:
 		return fail(err)
 	}
-	// Running attempts keep the snapshot they started with; the next attempt
-	// of every job reads the flow again, so nothing has to be refreshed.
+	// Running attempts keep the snapshot they started with, and the next
+	// attempt of every job reads the flow again. Refresh the runtime snapshot
+	// only when the scanner's subtitle-file watch flag changes.
+	if flow.EmbedsSubtitleFiles(current.Graph) != flow.EmbedsSubtitleFiles(stored.Graph) {
+		if err := s.refresh(r.Context()); err != nil {
+			return fail(err)
+		}
+	}
 	response, err := s.flowResponse(r.Context(), stored)
 	if err != nil {
 		return fail(err)

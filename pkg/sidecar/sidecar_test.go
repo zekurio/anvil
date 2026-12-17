@@ -24,20 +24,51 @@ func TestParseName(t *testing.T) {
 	}{
 		{"Movie.en.srt", Name{Slot: "en.srt", Language: "eng"}},
 		{"Movie.srt", Name{Slot: "srt"}},
+		{"Movie.und.srt", Name{Slot: "und.srt"}},
 		{"Movie.EN.Forced.SRT", Name{Slot: "en.forced.srt", Language: "eng", Forced: true}},
 		{"Movie.de.sdh.ass", Name{Slot: "de.sdh.ass", Language: "deu", HearingImpaired: true}},
 		{"Movie.ger.cc.default.vtt", Name{Slot: "ger.cc.default.vtt", Language: "deu", HearingImpaired: true, Default: true}},
 		{"Movie.foreign.fr.srt", Name{Slot: "foreign.fr.srt", Language: "fra", Forced: true}},
-		// Bazarr's codes for the variants ISO 639 has no code for.
+		// BCP 47 script/region subtags.
+		{"Movie.pt-BR.srt", Name{Slot: "pt-br.srt", Language: "por"}},
+		{"Movie.zh-Hans.srt", Name{Slot: "zh-hans.srt", Language: "zho"}},
+		{"Movie.zh-Hant-TW.srt", Name{Slot: "zh-hant-tw.srt", Language: "zho"}},
+		{"Movie.es-419.forced.srt", Name{Slot: "es-419.forced.srt", Language: "spa", Forced: true}},
+		// Hyphenated and underscored marks must keep their flags.
+		{"Movie.en-forced.srt", Name{Slot: "en-forced.srt", Language: "eng", Forced: true}},
+		{"Movie.en_forced.srt", Name{Slot: "en_forced.srt", Language: "eng", Forced: true}},
+		{"Movie.en-sdh.srt", Name{Slot: "en-sdh.srt", Language: "eng", HearingImpaired: true}},
+		{"Movie.en_hi.srt", Name{Slot: "en_hi.srt", Language: "eng", HearingImpaired: true}},
+		{"Movie.en-cc.srt", Name{Slot: "en-cc.srt", Language: "eng", HearingImpaired: true}},
+		{"Movie.pt-BR-forced.srt", Name{Slot: "pt-br-forced.srt", Language: "por", Forced: true}},
+		{"Movie.en-US_hi_default.srt", Name{Slot: "en-us_hi_default.srt", Language: "eng", HearingImpaired: true, Default: true}},
+		{"Movie.en.hi-forced.srt", Name{Slot: "en.hi-forced.srt", Language: "eng", HearingImpaired: true, Forced: true}},
+		// Bazarr and provider codes beyond ISO 639-1.
 		{"Movie.pb.srt", Name{Slot: "pb.srt", Language: "por"}},
+		{"Movie.pob.srt", Name{Slot: "pob.srt", Language: "por"}},
 		{"Movie.zt.srt", Name{Slot: "zt.srt", Language: "zho"}},
+		{"Movie.zht.srt", Name{Slot: "zht.srt", Language: "zho"}},
+		{"Movie.zhs.srt", Name{Slot: "zhs.srt", Language: "zho"}},
+		{"Movie.ea.srt", Name{Slot: "ea.srt", Language: "spa"}},
+		{"Movie.fil.srt", Name{Slot: "fil.srt", Language: "fil"}},
+		{"Movie.yue.srt", Name{Slot: "yue.srt", Language: "yue"}},
 		// "hi" is Hindi alone, and hearing impaired beside a language.
 		{"Movie.hi.srt", Name{Slot: "hi.srt", Language: "hin"}},
 		{"Movie.en.hi.srt", Name{Slot: "en.hi.srt", Language: "eng", HearingImpaired: true}},
 		{"Movie.hi.hi.srt", Name{Slot: "hi.hi.srt", Language: "hin", HearingImpaired: true}},
-		{"Movie.en.2.srt", Name{Slot: "en.2.srt", Language: "eng", Unknown: "2"}},
-		{"Movie.en.de.srt", Name{Slot: "en.de.srt", Language: "eng", Unknown: "de"}},
-		{"Movie.directors-cut.srt", Name{Slot: "directors-cut.srt", Unknown: "directors-cut"}},
+		// Names that cannot be understood without guessing.
+		{"Movie.en.2.srt", Name{Slot: "en.2.srt", Language: "eng", Problem: `"2" is neither a language nor one of forced, sdh, cc, hi, default`}},
+		{"Movie.en.de.srt", Name{Slot: "en.de.srt", Language: "eng", Problem: `"de" names a second language`}},
+		{"Movie.en.und.srt", Name{Slot: "en.und.srt", Language: "eng", Problem: `"und" names a second language`}},
+		{"Movie..en.srt", Name{Slot: ".en.srt", Language: "eng", Problem: "contains an empty part between dots"}},
+		{"Movie.en..srt", Name{Slot: "en..srt", Language: "eng", Problem: "contains an empty part between dots"}},
+		{"Movie..srt", Name{Slot: ".srt", Problem: "contains an empty part between dots"}},
+		{"Movie.en-commentary.srt", Name{Slot: "en-commentary.srt", Problem: `"en-commentary" is neither a language nor one of forced, sdh, cc, hi, default`}},
+		{"Movie.en-2.srt", Name{Slot: "en-2.srt", Problem: `"en-2" is neither a language nor one of forced, sdh, cc, hi, default`}},
+		{"Movie.hi-res.srt", Name{Slot: "hi-res.srt", Problem: `"hi-res" is neither a language nor one of forced, sdh, cc, hi, default`}},
+		{"Movie.no-subs.srt", Name{Slot: "no-subs.srt", Problem: `"no-subs" is neither a language nor one of forced, sdh, cc, hi, default`}},
+		{"Movie.it-temp.srt", Name{Slot: "it-temp.srt", Problem: `"it-temp" is neither a language nor one of forced, sdh, cc, hi, default`}},
+		{"Movie.directors-cut.srt", Name{Slot: "directors-cut.srt", Problem: `"directors-cut" is neither a language nor one of forced, sdh, cc, hi, default`}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -220,15 +251,17 @@ func TestSelectDecidesEveryFile(t *testing.T) {
 	write(t, filepath.Join(dir, "Movie.es.srt"), "1\n00:00:01,000 --> 00:00:02,000\nSe\xf1or\n")
 	write(t, filepath.Join(dir, "Movie.it.vtt"), "not a subtitle")
 	write(t, filepath.Join(dir, "Movie.en.2.srt"), cue)
-	// A byte order mark in front of UTF-8 is fine. UTF-16 is not, with or
-	// without one: ffmpeg damages what it converts.
-	write(t, filepath.Join(dir, "Movie.ja.srt"), "\xef\xbb\xbf"+cue)
+	// UTF-8 with BOM and BOM-marked UTF-16 (LE/BE) are unambiguous and accepted;
+	// UTF-16 without a BOM is refused because its byte order would be guessed.
+	write(t, filepath.Join(dir, "Movie.ja.default.srt"), "\xef\xbb\xbf"+cue)
 	write(t, filepath.Join(dir, "Movie.ko.srt"), "\xff\xfe1\x00\n\x00")
+	write(t, filepath.Join(dir, "Movie.pl.srt"), "\xfe\xff\x001\x00\n")
 	write(t, filepath.Join(dir, "Movie.zh.srt"), "1\x00\n\x00")
 
 	runner := &packetRunner{packets: map[string]string{"Movie.it.vtt": ""}}
-	selection, err := Inspector{Runner: runner, Binary: "ffprobe-test"}.Select(context.Background(),
-		domain.SubtitleFilePolicy{Embed: true, Languages: []string{"en", "ger", "spa", "ita", "jpn", "kor", "zho"}}, video, nil)
+	stageDir := filepath.Join(t.TempDir(), "subtitles")
+	selection, err := Inspector{Runner: runner, Binary: "ffprobe-test", StageDir: stageDir}.Select(context.Background(),
+		domain.SubtitleFilePolicy{Embed: true, Languages: []string{"en", "ger", "spa", "ita", "jpn", "kor", "pol", "zho"}}, video, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,22 +270,30 @@ func TestSelectDecidesEveryFile(t *testing.T) {
 		embedded bool
 	}
 	got := make(map[string]outcome)
+	var jaDecision domain.SubtitleFileDecision
 	for _, decision := range selection.Decisions {
 		got[decision.Name] = outcome{decision.Reason, decision.Embedded}
+		if decision.Name == "Movie.ja.default.srt" {
+			jaDecision = decision
+		}
 	}
 	want := map[string]outcome{
-		"Movie.en.srt":        {domain.SubtitleFileEmbedded, true},
-		"Movie.de.forced.ass": {domain.SubtitleFileEmbedded, true},
-		"Movie.fr.srt":        {domain.SubtitleFileLanguage, false},
-		"Movie.es.srt":        {domain.SubtitleFileEncoding, false},
-		"Movie.it.vtt":        {domain.SubtitleFileUnreadable, false},
-		"Movie.en.2.srt":      {domain.SubtitleFileName, false},
-		"Movie.ja.srt":        {domain.SubtitleFileEmbedded, true},
-		"Movie.ko.srt":        {domain.SubtitleFileEncoding, false},
-		"Movie.zh.srt":        {domain.SubtitleFileEncoding, false},
+		"Movie.en.srt":         {domain.SubtitleFileEmbedded, true},
+		"Movie.de.forced.ass":  {domain.SubtitleFileEmbedded, true},
+		"Movie.fr.srt":         {domain.SubtitleFileLanguage, false},
+		"Movie.es.srt":         {domain.SubtitleFileEncoding, false},
+		"Movie.it.vtt":         {domain.SubtitleFileUnreadable, false},
+		"Movie.en.2.srt":       {domain.SubtitleFileName, false},
+		"Movie.ja.default.srt": {domain.SubtitleFileEmbedded, true},
+		"Movie.ko.srt":         {domain.SubtitleFileEmbedded, true},
+		"Movie.pl.srt":         {domain.SubtitleFileEmbedded, true},
+		"Movie.zh.srt":         {domain.SubtitleFileEncoding, false},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("decisions = %v\nwant      %v", got, want)
+	}
+	if !jaDecision.Default {
+		t.Errorf("Movie.ja.default.srt decision.Default = false, want true")
 	}
 	if len(selection.Seen) != len(want) {
 		t.Errorf("seen %d files, want %d", len(selection.Seen), len(want))
@@ -260,8 +301,11 @@ func TestSelectDecidesEveryFile(t *testing.T) {
 	var embedded []string
 	for _, file := range selection.Embed {
 		embedded = append(embedded, file.Name)
+		if file.StagedPath == "" {
+			t.Errorf("%s has no StagedPath", file.Name)
+		}
 	}
-	if want := []string{"Movie.de.forced.ass", "Movie.en.srt", "Movie.ja.srt"}; !slices.Equal(embedded, want) {
+	if want := []string{"Movie.de.forced.ass", "Movie.en.srt", "Movie.ja.default.srt", "Movie.ko.srt", "Movie.pl.srt"}; !slices.Equal(embedded, want) {
 		t.Fatalf("embedded = %v, want %v", embedded, want)
 	}
 	forced := selection.Embed[0]
@@ -269,17 +313,63 @@ func TestSelectDecidesEveryFile(t *testing.T) {
 		forced.Hash != hashOf("[Script Info]\n") || forced.Path != filepath.Join(dir, "Movie.de.forced.ass") || forced.SizeBytes != int64(len("[Script Info]\n")) {
 		t.Errorf("embedded file = %+v", forced)
 	}
+	// UTF-16 files stage as decoded UTF-8 while keeping the raw source hash
+	// so already-embedded matching and cleanup verification still match disk.
+	ko := selection.Embed[3]
+	if ko.Hash != hashOf("\xff\xfe1\x00\n\x00") {
+		t.Errorf("UTF-16 hash = %q, want raw file hash", ko.Hash)
+	}
+	if data, err := os.ReadFile(ko.StagedPath); err != nil || string(data) != "1\n" {
+		t.Errorf("staged UTF-16 LE = %q, %v; want decoded UTF-8", data, err)
+	}
+	pl := selection.Embed[4]
+	if data, err := os.ReadFile(pl.StagedPath); err != nil || string(data) != "1\n" {
+		t.Errorf("staged UTF-16 BE = %q, %v; want decoded UTF-8", data, err)
+	}
 	// Only a file that passed every check before reaches ffprobe, and it is
-	// read with the demuxer its extension names.
+	// read from the staged copy with the demuxer its extension names.
 	for _, command := range runner.ran {
 		if command[0] != "ffprobe-test" || !slices.Contains(command, "-f") {
 			t.Errorf("command = %v, want ffprobe-test with a forced demuxer", command)
 		}
-		switch name := filepath.Base(command[len(command)-1]); name {
-		case "Movie.en.srt", "Movie.de.forced.ass", "Movie.it.vtt", "Movie.ja.srt":
+		probedPath := command[len(command)-1]
+		if filepath.Dir(probedPath) == dir {
+			t.Errorf("ffprobe read raw library path %s instead of staged copy", probedPath)
+		}
+		switch name := filepath.Base(probedPath); name {
+		case "Movie.en.srt", "Movie.de.forced.ass", "Movie.it.vtt", "Movie.ja.default.srt", "Movie.ko.srt", "Movie.pl.srt":
 		default:
 			t.Errorf("ffprobe read %s, which is refused before", name)
 		}
+	}
+	// Rejected Movie.it.vtt must not leave a staged file behind.
+	entries, err := os.ReadDir(stageDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != len(selection.Embed) {
+		t.Errorf("staged dirs = %d, want only the %d embedded files", len(entries), len(selection.Embed))
+	}
+}
+
+func TestDecodeSubtitleTextRejectsMalformedUTF16(t *testing.T) {
+	for name, raw := range map[string][]byte{
+		"UTF-32 LE BOM": {0xFF, 0xFE, 0x00, 0x00, '1', 0x00, 0x00, 0x00},
+		"odd-length LE": {0xFF, 0xFE, '1', 0x00, '2'},
+		"unpaired high": {0xFF, 0xFE, 0x00, 0xD8},
+		"unpaired low":  {0xFF, 0xFE, 0x00, 0xDC},
+		"embedded NUL":  {0xFF, 0xFE, '1', 0x00, 0x00, 0x00},
+		"UTF-16 no BOM": {'1', 0x00, '\n', 0x00},
+		"Windows-1252":  []byte("Se\xf1or\n"),
+	} {
+		if got, ok := decodeSubtitleText(raw); ok {
+			t.Errorf("%s: decodeSubtitleText succeeded with %q, want false", name, got)
+		}
+	}
+	// Surrogate pair (U+1F600 grinning face = D83D DE00) decodes cleanly.
+	le := []byte{0xFF, 0xFE, 0x3D, 0xD8, 0x00, 0xDE}
+	if got, ok := decodeSubtitleText(le); !ok || string(got) != "😀" {
+		t.Errorf("surrogate pair = %q, %t; want 😀, true", got, ok)
 	}
 }
 

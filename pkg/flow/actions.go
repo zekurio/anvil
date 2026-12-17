@@ -11,7 +11,6 @@ import (
 
 	"github.com/zekurio/anvil/pkg/config"
 	"github.com/zekurio/anvil/pkg/domain"
-	"github.com/zekurio/anvil/pkg/language"
 	"github.com/zekurio/anvil/pkg/video"
 )
 
@@ -925,25 +924,8 @@ func subtitlesEmbedFilesNode() nodeDef {
 				},
 			}}},
 		},
-		check: func(o options) []optionProblem {
-			if problems := blankEntries(o, "languages"); problems != nil {
-				return problems
-			}
-			// A file says its language in its name. The original language
-			// of the film is a fact about the film, which no name carries.
-			if slices.Contains(cleanList(o.list("languages")), originalLanguageToken) {
-				return []optionProblem{{Field: "languages", Message: "Subtitle files are chosen by the language in their name, so orig is not available here. Enter tags such as eng or deu."}}
-			}
-			return nil
-		},
-		warn: func(o options) []optionProblem {
-			for _, entry := range cleanList(o.list("languages")) {
-				if _, known := language.Code(entry); !known {
-					return []optionProblem{{Field: "languages", Message: fmt.Sprintf("%q is not a language anvil knows, so no file matches it. Enter a tag such as eng or deu.", entry)}}
-				}
-			}
-			return nil
-		},
+		check: checkSubtitleFileLanguages,
+		warn:  warnSubtitleFileLanguages,
 		summary: func(o options) string {
 			parts := []string{listOr(cleanList(o.list("languages")), "every language")}
 			if o.on("keep_files") {

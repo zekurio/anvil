@@ -462,6 +462,23 @@ func TestValidateOptions(t *testing.T) {
 			want:     []Issue{{Severity: SeverityWarning, NodeID: "n", Field: "languages", Message: `"klingon" is not a language anvil knows, so no file matches it. Enter a tag such as eng or deu.`}},
 		},
 		{
+			name:     "check subtitle files with empty language list",
+			nodeType: typeCheckSubtitleFiles,
+			options:  `{}`,
+		},
+		{
+			name:     "check subtitle files rejects orig",
+			nodeType: typeCheckSubtitleFiles,
+			options:  `{"languages": ["orig"]}`,
+			want:     []Issue{problem("n", "languages", "Subtitle files are chosen by the language in their name, so orig is not available here. Enter tags such as eng or deu.")},
+		},
+		{
+			name:     "check subtitle files warns on unknown language",
+			nodeType: typeCheckSubtitleFiles,
+			options:  `{"languages": ["klingon"]}`,
+			want:     []Issue{{Severity: SeverityWarning, NodeID: "n", Field: "languages", Message: `"klingon" is not a language anvil knows, so no file matches it. Enter a tag such as eng or deu.`}},
+		},
+		{
 			name:     "blank source codec",
 			nodeType: typeAudioEncode,
 			options:  `{"source_codecs": [""]}`,

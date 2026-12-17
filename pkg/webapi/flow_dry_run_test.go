@@ -340,10 +340,10 @@ func TestFlowDryRunEmbedsSubtitleFiles(t *testing.T) {
 	}
 	plan := strings.Join(result.Plan, "\n")
 	for _, note := range []string{
-		"Subtitle file film.de.forced.vtt: embedded",
-		"Subtitle file film.en.srt: embedded",
-		"Subtitle file film.fr.srt: left alone, its language is not listed",
-		"Subtitle file film.es.srt: left alone, its text is not UTF-8",
+		"Subtitle file: film.de.forced.vtt — embedded",
+		"Subtitle file: film.en.srt — embedded",
+		"Subtitle file: film.fr.srt — left alone, its language is not listed",
+		"Subtitle file: film.es.srt — left alone, its text is not UTF-8 or UTF-16",
 	} {
 		if !strings.Contains(plan, note) {
 			t.Errorf("plan lacks the note %q:\n%s", note, plan)
@@ -354,5 +354,29 @@ func TestFlowDryRunEmbedsSubtitleFiles(t *testing.T) {
 	plain := want[FlowTest](t, f.send(http.MethodPost, "/api/v1/flows/test", FlowTestRequest{Graph: flow.Default(), Path: film}), http.StatusOK)
 	if text := strings.Join(plain.Plan, "\n") + strings.Join(plain.Command, " "); strings.Contains(text, ".srt") || strings.Contains(text, "Subtitle file") {
 		t.Errorf("a flow without the node mentions subtitle files: %q, %q", plain.Plan, plain.Command)
+	}
+
+	// check.subtitle_files inspects the sidecars beside the tested file.
+	checkGraph := flow.Graph{
+		Nodes: []flow.Node{
+			{ID: "in", Type: "input"},
+			{ID: "has-de", Type: "check.subtitle_files", Options: map[string]any{"languages": []string{"deu"}}},
+			{ID: "out", Type: "output.replace"},
+			{ID: "skip", Type: "output.skip"},
+		},
+		Edges: []flow.Edge{
+			{From: "in", Port: 0, To: "has-de"},
+			{From: "has-de", Port: 0, To: "out"},
+			{From: "has-de", Port: 1, To: "skip"},
+		},
+	}
+	checked := want[FlowTest](t, f.send(http.MethodPost, "/api/v1/flows/test", FlowTestRequest{Graph: checkGraph, Path: film}), http.StatusOK)
+	if checked.Outcome != flow.OutcomeProcess {
+		t.Fatalf("check.subtitle_files dry run = %+v, want process", checked)
+	}
+	lonely := f.writeMedia("Films/lonely.mkv")
+	skipped := want[FlowTest](t, f.send(http.MethodPost, "/api/v1/flows/test", FlowTestRequest{Graph: checkGraph, Path: lonely}), http.StatusOK)
+	if skipped.Outcome != flow.OutcomeSkip {
+		t.Fatalf("check.subtitle_files dry run without files = %+v, want skip", skipped)
 	}
 }

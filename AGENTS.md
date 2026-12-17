@@ -31,8 +31,10 @@
   merges the store back in (a reload never reverts a UI edit), start-up merges
   right after the store opens, and all of them set the live log level and
   wake the scanner and scheduler through `Reconfigured` channels. Flows
-  are not in the snapshot: the worker reads the library's flow from the store
-  when an attempt starts and records it on the attempt.
+  are not in the snapshot (except `EmbedsSubtitleFiles`, derived from each
+  library's flow, so `updateFlow` refreshes when that flag toggles): the worker
+  reads the library's flow from the store when an attempt starts and records it
+  on the attempt.
 - The web UI lives in `web/` (SolidJS 2, TypeScript, Vite). `pnpm build`
   writes `web/dist`, which `web/embed.go` embeds. A checkout without a build
   embeds only `web/dist/.gitkeep`, and the daemon then serves the API alone.
@@ -257,22 +259,25 @@ process output goes to per-attempt log files plus artifact events
   `job.ProcessedInput` to the reason and lets `flow` and `subtitle-cleanup`
   run, since subtitle files may still be added. `flowstep` narrows the
   profile with `flow.ProcessedProfile` (a remux that keeps everything, plus
-  the flow's `Subtitles.Files` and `Publish`), and either step returns
+  the flow's `Subtitles.Files`, `Publish`, and standardized track titles for
+  newly embedded subtitle tracks only), and either step returns
   `pipeline.ErrProcessedInput` when nothing is left to do, which the worker
   turns into the same `already processed` skip. Such a remux completes with
   `VideoResult` `copied_processed`. No other part of a flow may reach a
   processed input.
-- Subtitle files (`pkg/sidecar`, node `subtitles.embed_files`,
-  `Profile.Subtitles.Files`): a file is embedded only when nothing is
-  guessed. Its name must parse (`sidecar.ParseName`), its text must be UTF-8
-  (ffmpeg damages UTF-16, so that is refused too), ffprobe must read a
-  subtitle from it with the demuxer its extension names, and it is read with
-  `O_NOFOLLOW` up to 32 MiB. Every other file is left alone with a
-  `domain.SubtitleFileReason`. An embedded track carries
-  `anvil.subtitle_file=<sha256>:<slot>` (`marker.SubtitleFileMark`); the same
-  slot and hash later is `already_embedded`, the same slot with another hash
-  replaces the track. Change the accepted formats or encodings only with a
-  run of `ANVIL_MEDIA_TEST=1 go test ./pkg/ffmpeg`.
+- Subtitle files (`pkg/sidecar`, nodes `subtitles.embed_files` and
+  `check.subtitle_files`, `Profile.Subtitles.Files`): a file is embedded only
+  when nothing is guessed. Its name must parse (`sidecar.ParseName`), its text
+  must be UTF-8 or BOM-marked UTF-16 (decoded to UTF-8 in Go and staged into
+  the attempt's staging directory before ffprobe/ffmpeg read it, avoiding both
+  TOCTOU races and ffmpeg's UTF-16 bug), ffprobe must read a subtitle from it
+  with the demuxer its extension names, and it is read with `O_NOFOLLOW` up to
+  32 MiB. Every other file is left alone with a `domain.SubtitleFileReason`.
+  An embedded track carries `anvil.subtitle_file=<sha256>:<slot>`
+  (`marker.SubtitleFileMark`); the same slot and hash later is
+  `already_embedded`, the same slot with another hash replaces the track.
+  Change the accepted formats or encodings only with a run of
+  `ANVIL_MEDIA_TEST=1 go test ./pkg/ffmpeg`.
 - Deleting an embedded subtitle file needs proof, not a plan. `validate`
   records the marks it found on the output (`EmbeddedSubtitleFiles`), publish
   journals only those (`PublishOperation.CleanupSubtitleFiles`, path and

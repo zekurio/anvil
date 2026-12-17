@@ -21,6 +21,20 @@ type Facts struct {
 	Probe        domain.ProbeResult
 	// Metadata supplies OriginalLanguage for the "orig" language token.
 	Metadata domain.JobMetadata
+	// SubtitleFiles lists the supported subtitle files beside the video, in
+	// name order, for check.subtitle_files.
+	SubtitleFiles []SubtitleFileFact
+}
+
+// SubtitleFileFact is what check.subtitle_files needs to know about one
+// subtitle file beside the video, derived from its name alone.
+type SubtitleFileFact struct {
+	Name string
+	// Language is the normalized ISO 639-2/T code parsed from Name, or ""
+	// when the file carries no language (or "und").
+	Language string
+	// Valid is true when the name parses without an unrecognized part.
+	Valid bool
 }
 
 // Description is a probe in the terms the condition nodes compare, so what

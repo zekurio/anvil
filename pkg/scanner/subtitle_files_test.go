@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/zekurio/anvil/pkg/config"
 	"github.com/zekurio/anvil/pkg/sidecar"
@@ -170,5 +171,109 @@ func TestScanIdentityFollowsTheFlowsSubtitleFiles(t *testing.T) {
 	embedding.EmbedsSubtitleFiles = true
 	if reflect.DeepEqual(scanIdentityOf(library), scanIdentityOf(embedding)) {
 		t.Fatal("a library whose flow embeds subtitle files scans like one whose flow does not")
+	}
+}
+
+func TestUnstableSubtitleFileDelaysFileModeQueueingWithoutChangingVideoFingerprint(t *testing.T) {
+	root := t.TempDir()
+	videoPath := filepath.Join(root, "Film.mkv")
+	subPath := filepath.Join(root, "Film.en.srt")
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	oldTime := now.Add(-time.Hour)
+	freshTime := now.Add(-10 * time.Second)
+
+	if err := os.WriteFile(videoPath, []byte("video"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(videoPath, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(subPath, []byte("1\n00:00:01,000 --> 00:00:02,000\nHi\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(subPath, freshTime, freshTime); err != nil {
+		t.Fatal(err)
+	}
+
+	library := config.LibraryConfig{
+		ID:                  1,
+		Name:                "movies",
+		Path:                root,
+		PackageMode:         "file",
+		StableFor:           config.Duration{Duration: 5 * time.Minute},
+		EmbedsSubtitleFiles: true,
+	}
+
+	// Uncompleted fresh subtitle file delays queuing and schedules NextStableAt
+	// without altering the video's own fingerprint.
+	recorder := &applyRecorder{}
+	s := Scanner{Store: recorder, Now: func() time.Time { return now }}
+	result, err := s.ScanLibrary(context.Background(), library)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.SkippedUnstable != 1 || !result.NextStableAt.Equal(freshTime.Add(5*time.Minute)) {
+		t.Fatalf("result = %+v, want SkippedUnstable=1 and NextStableAt=%v", result, freshTime.Add(5*time.Minute))
+	}
+	if len(recorder.inputs) != 1 || len(recorder.inputs[0].Entries) != 1 {
+		t.Fatalf("inputs = %+v", recorder.inputs)
+	}
+	entry := recorder.inputs[0].Entries[0]
+	if entry.Enqueue || entry.Persist {
+		t.Errorf("unstable subtitle still enqueued/persisted: %+v", entry)
+	}
+	if !entry.SourceFingerprint.ModTime.Equal(oldTime) || entry.SourceFingerprint.SizeBytes != int64(len("video")) {
+		t.Errorf("video fingerprint altered by subtitle file: %+v", entry.SourceFingerprint)
+	}
+
+	// Marking the subtitle file completed clears the wait immediately.
+	completion := &CompletionTracker{}
+	completion.Mark(subPath, now)
+	recorder = &applyRecorder{}
+	s = Scanner{Store: recorder, Completion: completion, Now: func() time.Time { return now }}
+	result, err = s.ScanLibrary(context.Background(), library)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.SkippedUnstable != 0 || len(recorder.inputs) != 1 || !recorder.inputs[0].Entries[0].Enqueue {
+		t.Fatalf("completed subtitle did not enqueue: result=%+v inputs=%+v", result, recorder.inputs)
+	}
+}
+
+func TestScanPathsInPackageModeStillScansUnownedSubtitleInsidePackage(t *testing.T) {
+	root := t.TempDir()
+	for _, rel := range []string{
+		"Release/Film.mkv",
+		"Release/Subs/English.srt",
+		"Stray.en.srt",
+	} {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(rel), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	library := config.LibraryConfig{ID: 1, Name: "downloads", Path: root, PackageMode: "auto", EmbedsSubtitleFiles: true}
+
+	// An unowned subtitle inside a package folder still scans that package so
+	// its size and stability stay accurate.
+	recorder := &applyRecorder{}
+	if _, err := (Scanner{Store: recorder}).ScanPaths(context.Background(), library, []string{filepath.Join(root, "Release", "Subs", "English.srt")}); err != nil {
+		t.Fatal(err)
+	}
+	if len(recorder.inputs) != 1 || !slices.Equal(recorder.inputs[0].SourcePaths, []string{"Release"}) {
+		t.Fatalf("package subtitle scans = %+v, want [Release]", recorder.inputs)
+	}
+
+	// A stray top-level subtitle file outside any package still triggers no scan.
+	recorder = &applyRecorder{}
+	result, err := (Scanner{Store: recorder}).ScanPaths(context.Background(), library, []string{filepath.Join(root, "Stray.en.srt")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recorder.inputs) != 0 || result.Libraries != 1 {
+		t.Fatalf("top-level stray subtitle scans = %+v, result = %+v; want no scan", recorder.inputs, result)
 	}
 }

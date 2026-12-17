@@ -111,6 +111,9 @@ func ProcessedProfile(profile domain.Profile) (narrowed domain.Profile, plan []s
 	narrowed.Name = profile.Name
 	narrowed.Subtitles.Files = profile.Subtitles.Files
 	narrowed.Publish = profile.Publish
+	if profile.Metadata.TrackTitles == domain.TrackTitleModeStandardize {
+		narrowed.Metadata.TrackTitles = domain.TrackTitleModeStandardize
+	}
 	return narrowed, []string{
 		"File: already processed by anvil, so only its subtitle files are added",
 		videoPlan(narrowed, false),
@@ -127,6 +130,12 @@ func ProcessedProfile(profile domain.Profile) (narrowed domain.Profile, plan []s
 // reaches the node is for the flow to decide when the job runs.
 func EmbedsSubtitleFiles(g Graph) bool {
 	return slices.ContainsFunc(g.Nodes, func(node Node) bool { return node.Type == typeSubtitlesEmbedFiles })
+}
+
+// ChecksSubtitleFiles reports whether a graph holds a check.subtitle_files
+// node, so callers only list the video's directory when the flow asks.
+func ChecksSubtitleFiles(g Graph) bool {
+	return slices.ContainsFunc(g.Nodes, func(node Node) bool { return node.Type == typeCheckSubtitleFiles })
 }
 
 // baseProfile is what a file gets when no node on its path asks for

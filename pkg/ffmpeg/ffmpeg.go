@@ -159,9 +159,16 @@ func BuildPlanFromRequest(request BuildPlanRequest) (domain.EncodePlan, error) {
 			plan.AttachmentCount = len(attachments)
 		}
 	}
-	plan.TrackTitles = standardizedTrackTitles(plan, request.Probe)
-	if plan.TrackTitleMode == domain.TrackTitleModePreserve {
-		plan.TrackTitles = preservedTrackTitles(plan, request.Probe)
+	if request.Processed && plan.TrackTitleMode == domain.TrackTitleModeStandardize {
+		// An already-processed input keeps the titles of its existing tracks
+		// and standardizes only the newly embedded subtitle file tracks.
+		plan.TrackTitleMode = domain.TrackTitleModePreserve
+		plan.TrackTitles = standardizedSubtitleFileTitles(plan)
+	} else {
+		plan.TrackTitles = standardizedTrackTitles(plan, request.Probe)
+		if plan.TrackTitleMode == domain.TrackTitleModePreserve {
+			plan.TrackTitles = preservedTrackTitles(plan, request.Probe)
+		}
 	}
 	plan.TrackLanguages = strippedTrackLanguages(plan, request.Probe)
 	plan.SubtitleFileTags = strippedSubtitleFileTags(plan, request.Probe)
@@ -260,8 +267,13 @@ func Args(plan domain.EncodePlan) []string {
 	args = append(args, "-i", plan.InputPath)
 	for _, file := range plan.SubtitleFiles {
 		// The demuxer is named, so ffmpeg reads the file as the subtitle
-		// format its extension says and as nothing else.
-		args = append(args, "-f", file.Format, "-i", file.Path)
+		// format its extension says and as nothing else. StagedPath is the
+		// attempt-local validated UTF-8 copy when the pipeline staged it.
+		input := file.StagedPath
+		if input == "" {
+			input = file.Path
+		}
+		args = append(args, "-f", file.Format, "-i", input)
 	}
 	args = append(args, mapArgs(plan)...)
 	args = append(args, videoOutputArgs(plan, videoFilter(plan))...)
@@ -785,8 +797,9 @@ func trackTitleArgs(plan domain.EncodePlan) []string {
 			"-metadata:s:s", "title=Subtitle",
 		}
 	default:
-		// Preserved titles are written back only where stripping the
-		// metadata took them (preservedTrackTitles).
+		// Preserved titles are written back where stripping metadata took them
+		// (preservedTrackTitles), or for newly added subtitle file tracks on an
+		// already-processed input (standardizedSubtitleFileTitles).
 		var args []string
 		for _, title := range plan.TrackTitles {
 			if title.Type == "" || title.Title == "" {
@@ -819,6 +832,12 @@ func standardizedTrackTitles(plan domain.EncodePlan, probe *domain.ProbeResult) 
 	for outputIndex, stream := range selectedSubtitleStreams(plan, probe.Streams) {
 		titles = appendTrackTitle(titles, "s", outputIndex, subtitleTrackTitle(stream))
 	}
+	titles = append(titles, standardizedSubtitleFileTitles(plan)...)
+	return titles
+}
+
+func standardizedSubtitleFileTitles(plan domain.EncodePlan) []domain.TrackTitle {
+	var titles []domain.TrackTitle
 	for position, file := range plan.SubtitleFiles {
 		titles = appendTrackTitle(titles, "s", len(plan.SubtitleStreamIndexes)+position, subtitleTrackTitle(domain.MediaStream{
 			Codec:       subtitleFileCodec(file),

@@ -22,6 +22,7 @@ const (
 	typeCheckAudioLanguage  = "check.audio_language"
 	typeCheckAudioCodec     = "check.audio_codec"
 	typeCheckAudioChannels  = "check.audio_channels"
+	typeCheckSubtitleFiles  = "check.subtitle_files"
 	typeVideoEncode         = "video.encode"
 	typeVideoCopy           = "video.copy"
 	typeVideoCrop           = "video.crop"
@@ -92,6 +93,7 @@ func nodeDefs() []nodeDef {
 		checkAudioLanguageNode(),
 		checkAudioCodecNode(),
 		checkAudioChannelsNode(),
+		checkSubtitleFilesNode(),
 		videoEncodeNode(),
 		videoCopyNode(),
 		videoCropNode(),

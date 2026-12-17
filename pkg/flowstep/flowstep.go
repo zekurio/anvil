@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"strings"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/zekurio/anvil/pkg/flow"
 	"github.com/zekurio/anvil/pkg/language"
 	"github.com/zekurio/anvil/pkg/pipeline"
+	"github.com/zekurio/anvil/pkg/sidecar"
 	"github.com/zekurio/anvil/pkg/subtitle"
 	"github.com/zekurio/anvil/pkg/video"
 )
@@ -61,11 +63,20 @@ func (b Block) Run(_ context.Context, job *pipeline.JobContext) error {
 	if err := json.Unmarshal(job.Flow.Graph, &graph); err != nil {
 		return fmt.Errorf("decode flow %q: %w", job.Flow.Name, err)
 	}
+	var subtitleFiles []flow.SubtitleFileFact
+	if flow.ChecksSubtitleFiles(graph) {
+		var err error
+		subtitleFiles, err = SubtitleFileFacts(job.InputPath)
+		if err != nil {
+			return err
+		}
+	}
 	resolution, err := flow.Evaluate(graph, flow.Facts{
-		Library:      job.Library.Name,
-		RelativePath: relativePath(job.Library.Path, job.InputPath),
-		Probe:        *job.Probe,
-		Metadata:     job.Metadata,
+		Library:       job.Library.Name,
+		RelativePath:  relativePath(job.Library.Path, job.InputPath),
+		Probe:         *job.Probe,
+		Metadata:      job.Metadata,
+		SubtitleFiles: subtitleFiles,
 	})
 	if err != nil {
 		return fmt.Errorf("flow %q: %w", job.Flow.Name, err)
@@ -120,6 +131,32 @@ func (b Block) Run(_ context.Context, job *pipeline.JobContext) error {
 	job.Profile = profile
 	DisableUnsafeStreamCleanup(profile, &job.Metadata)
 	return nil
+}
+
+// SubtitleFileFacts lists the supported subtitle files beside videoPath as
+// flow facts for check.subtitle_files, treating a missing directory as none.
+func SubtitleFileFacts(videoPath string) ([]flow.SubtitleFileFact, error) {
+	if videoPath == "" {
+		return nil, nil
+	}
+	entries, err := sidecar.Files(videoPath)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("list subtitle files for %q: %w", videoPath, err)
+	}
+	video := filepath.Base(videoPath)
+	facts := make([]flow.SubtitleFileFact, 0, len(entries))
+	for _, entry := range entries {
+		name := sidecar.ParseName(video, entry.Name)
+		facts = append(facts, flow.SubtitleFileFact{
+			Name:     entry.Name,
+			Language: name.Language,
+			Valid:    name.Problem == "",
+		})
+	}
+	return facts, nil
 }
 
 // relativePath is the input's slash-separated path below the library root,

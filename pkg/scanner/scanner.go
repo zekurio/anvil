@@ -530,33 +530,49 @@ func (d *discovery) visitFile(absPath, rel string, entry fs.DirEntry) error {
 	}
 	found := buildCandidate(d.library, absPath, rel, info, false, "")
 	if d.library.EmbedsSubtitleFiles {
-		found.subtitleFiles, err = d.subtitleFilesOf(absPath)
+		entries, err := d.subtitleFilesOf(absPath)
 		if err != nil {
 			return err
 		}
+		found.subtitleFiles = sidecar.Digest(entries)
 		found.subtitleFilesObserved = true
+		// A standalone file's subtitle files are not visited as package
+		// residue, so fold any still-settling subtitle file into the video's
+		// stability window without altering the video's own fingerprint.
+		if found.sourceKind == domain.SourceKindFile {
+			key := sourceKey(found.sourceKind, found.sourceRelativePath)
+			stat := d.stats[key]
+			dir := filepath.Dir(absPath)
+			for _, sub := range entries {
+				subPath := filepath.Join(dir, sub.Name)
+				if !d.completion.CompletedSince(subPath, sub.ModTime) && sub.ModTime.After(stat.pendingModTime) {
+					stat.pendingModTime = sub.ModTime
+				}
+			}
+			d.stats[key] = stat
+		}
 	}
 	d.candidates = append(d.candidates, found)
 	return nil
 }
 
-// subtitleFilesOf is the digest of the subtitle files beside a video. Only
-// a library whose flow embeds such files asks: for every other one a
-// subtitle file is none of anvil's business.
-func (d *discovery) subtitleFilesOf(video string) (string, error) {
+// subtitleFilesOf returns the subtitle files beside a video. Only a library
+// whose flow embeds such files asks: for every other one a subtitle file is
+// none of anvil's business.
+func (d *discovery) subtitleFilesOf(video string) ([]sidecar.Entry, error) {
 	if dir := filepath.Dir(video); dir != d.subtitleDir || d.subtitleFiles == nil {
 		files, err := sidecar.ReadDir(dir)
 		// A directory that went away takes its video with it, which the
 		// next scan finds.
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return "", err
+			return nil, err
 		}
 		d.subtitleDir, d.subtitleFiles = dir, files
 		if d.subtitleFiles == nil {
 			d.subtitleFiles = map[string][]sidecar.Entry{}
 		}
 	}
-	return sidecar.Digest(d.subtitleFiles[filepath.Base(video)]), nil
+	return d.subtitleFiles[filepath.Base(video)], nil
 }
 
 func (d *discovery) skipEntry(absPath, rel string, entry fs.DirEntry, reason string) error {
@@ -722,13 +738,16 @@ func (s Scanner) ScanPaths(ctx context.Context, library config.LibraryConfig, pa
 		rel = filepath.ToSlash(rel)
 		if library.EmbedsSubtitleFiles && sidecar.IsSubtitleFile(rel) {
 			// A subtitle file matters through the video it belongs to. One
-			// that belongs to none, or whose video is gone, changes nothing.
+			// that belongs to none, or whose video is gone, changes nothing —
+			// unless it sits inside a package folder, where every file counts
+			// toward the package's size and stability.
 			video, owned := subtitleFileOwner(resolvedRoot, rel)
-			if !owned {
+			if owned {
+				rel = video
+			} else if !library.GroupsPackages() || !strings.Contains(rel, "/") {
 				unowned = true
 				continue
 			}
-			rel = video
 		}
 		if !library.GroupsPackages() && !LikelyMediaFile(rel) {
 			return s.ScanLibrary(ctx, library)

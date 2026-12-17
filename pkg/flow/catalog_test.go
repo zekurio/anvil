@@ -30,6 +30,7 @@ func TestCatalogListsEveryNodeTypeInPaletteOrder(t *testing.T) {
 		{"check.audio_language", KindCondition, "Inspect", "Check audio language", []string{"true", "false"}},
 		{"check.audio_codec", KindCondition, "Inspect", "Check audio codec", []string{"true", "false"}},
 		{"check.audio_channels", KindCondition, "Inspect", "Check audio channels", []string{"true", "false"}},
+		{"check.subtitle_files", KindCondition, "Inspect", "Check subtitle files", []string{"true", "false"}},
 		{"video.encode", KindVideo, "Video", "Encode video", []string{""}},
 		{"video.copy", KindVideo, "Video", "Copy video", []string{""}},
 		{"video.crop", KindVideo, "Video", "Crop black bars", []string{""}},

@@ -226,7 +226,7 @@ func (r Runner) Run(ctx context.Context, assignment scheduler.Assignment) error 
 	})
 	if err := pipelineRunner.Run(pipelineCtx, jobContext); err != nil {
 		if errors.Is(err, pipeline.ErrProcessedInput) {
-			return r.skipProcessed(context.WithoutCancel(ctx), jobContext, jobContext.ProcessedInput)
+			return r.skipProcessed(context.WithoutCancel(ctx), jobContext, cfg, jobContext.ProcessedInput)
 		}
 		if errors.Is(err, flowstep.ErrSkipped) {
 			return r.skipByFlow(context.WithoutCancel(ctx), jobContext)
@@ -327,9 +327,14 @@ func (r Runner) alreadyProcessed(ctx context.Context, job *pipeline.JobContext) 
 // found nothing left to do to it. Like skipByFlow it reclaims the part files
 // earlier attempts of the job left: a skipped job has no next attempt that
 // would overwrite them.
-func (r Runner) skipProcessed(ctx context.Context, jobContext *pipeline.JobContext, reason string) error {
+func (r Runner) skipProcessed(ctx context.Context, jobContext *pipeline.JobContext, cfg config.Config, reason string) error {
 	job, attempt := jobContext.Job, jobContext.Attempt
-	r.recordCleanupFailure(ctx, jobContext, r.reclaimStagedParts(ctx, jobContext, nil, ""))
+	var cleanupErrs []error
+	if jobContext.StagingDir != "" {
+		cleanupErrs = append(cleanupErrs, staging.Manager{Root: staging.Root(r.tempDir(cfg))}.Cleanup(jobContext))
+	}
+	cleanupErrs = append(cleanupErrs, r.reclaimStagedParts(ctx, jobContext, nil, ""))
+	r.recordCleanupFailure(ctx, jobContext, errors.Join(cleanupErrs...))
 	if _, err := r.Store.FinishAttempt(ctx, attempt.ID, domain.AttemptStateSucceeded, "", r.now()); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return r.attemptTaken(job, attempt)
@@ -460,7 +465,7 @@ func DefaultPipeline(tempDir string, journal replacepkg.PublishJournal, capabili
 			flowstep.Block{EncoderCapabilities: capabilities},
 			// Ahead of every step that costs time: it is the one that finds
 			// nothing left to do to a file anvil already processed.
-			subtitle.Block{},
+			subtitle.Block{PrepareStagingDir: stageManager.PrepareDir},
 			crop.Block{},
 			audio.Block{},
 			staging.StageBlock{Manager: stageManager},

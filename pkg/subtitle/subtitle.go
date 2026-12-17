@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -200,6 +202,9 @@ type Block struct {
 	// Files inspects the subtitle files beside the input. Its zero value
 	// runs the real ffprobe.
 	Files sidecar.Inspector
+	// PrepareStagingDir creates the per-attempt staging directory when a
+	// subtitle file is staged for ffmpeg. Nil skips persistent staging.
+	PrepareStagingDir func(*pipeline.JobContext) (string, error)
 }
 
 func (Block) Name() string {
@@ -209,9 +214,34 @@ func (Block) Name() string {
 func (b Block) Run(ctx context.Context, job *pipeline.JobContext) error {
 	var files sidecar.Selection
 	if job.Profile.Subtitles.Files.Embed {
-		found, err := b.Files.Select(ctx, job.Profile.Subtitles.Files, job.InputPath, job.Probe)
+		inspector := b.Files
+		var subDir string
+		if inspector.StageDir == "" && b.PrepareStagingDir != nil {
+			// Only create the staging directory when subtitle files actually
+			// sit beside the video, so a processed input with none touches
+			// nothing under temp_dir.
+			entries, err := sidecar.Files(job.InputPath)
+			if err != nil {
+				return fmt.Errorf("inspect the subtitle files beside the input: %w", err)
+			}
+			if len(entries) > 0 {
+				dir, err := b.PrepareStagingDir(job)
+				if err != nil {
+					return fmt.Errorf("prepare subtitle staging dir: %w", err)
+				}
+				subDir = filepath.Join(dir, "subtitles")
+				inspector.StageDir = subDir
+			}
+		}
+		found, err := inspector.Select(ctx, job.Profile.Subtitles.Files, job.InputPath, job.Probe)
 		if err != nil {
+			if subDir != "" {
+				_ = os.RemoveAll(subDir) //nolint:errcheck // best-effort scratch cleanup on error
+			}
 			return fmt.Errorf("inspect the subtitle files beside the input: %w", err)
+		}
+		if len(found.Embed) == 0 && subDir != "" {
+			_ = os.RemoveAll(subDir) //nolint:errcheck // nothing staged to keep
 		}
 		files = found
 	}

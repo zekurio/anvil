@@ -47,7 +47,8 @@ There is no per-file flow override, no scaling node, and no tone mapping.
 ## Node reference
 
 Condition nodes read where the file came from, the main video stream, the
-audio tracks, or the file as a whole. Each has a `true` and a `false` output.
+audio tracks, subtitle files beside the video, or the file as a whole. Each has
+a `true` and a `false` output.
 
 | Node | True when | Options and defaults |
 | --- | --- | --- |
@@ -61,6 +62,7 @@ audio tracks, or the file as a whole. Each has a `true` and a `false` output.
 | `check.audio_language` Check audio language | Any audio track is in one of the languages. | Language tags, or `orig`. Default `eng`. An untagged track never matches. |
 | `check.audio_codec` Check audio codec | Any audio track uses one of the codecs. | Codec names as ffprobe prints them. Default `truehd`, `dts`. |
 | `check.audio_channels` Check audio channels | Any audio track has more channels than a layout. | Stereo or 5.1. Default stereo. |
+| `check.subtitle_files` Check subtitle files | Supported subtitle files with recognized names sit beside the video (in one of the listed languages, when given). | Languages, empty for any valid subtitle file. |
 
 Action nodes each have one output.
 
