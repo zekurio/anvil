@@ -105,6 +105,14 @@ type ScanEntry struct {
 	// already tracked, its jobs that only wait are skipped with this reason
 	// (see scanApplication.skipDeniedJobs).
 	DeniedReason string
+	// SubtitleFilesObserved says the scan looked for subtitle files beside
+	// the asset, which it does for a library whose flow embeds them, and
+	// SubtitleFiles is what it found (sidecar.Digest). A file the asset's
+	// occurrence does not account for queues the asset again; see
+	// scanApplication.subtitleFilesChanged. An entry that did not look leaves
+	// what the occurrence records as it is.
+	SubtitleFilesObserved bool
+	SubtitleFiles         string
 }
 
 type ApplyScanInput struct {
@@ -169,6 +177,10 @@ type CompleteJobOccurrenceInput struct {
 	OutputSizeBytes       int64
 	SourceMediaRemoved    bool
 	FinalInputFingerprint *domain.FileFingerprint
+	// SubtitleFiles is the digest (sidecar.Digest) of the subtitle files the
+	// job leaves beside its input and accounts for: nil leaves what the
+	// occurrence records as it is.
+	SubtitleFiles *string
 	// VideoResult is what the encode did with the video; empty when the
 	// attempt that completed the job did not plan the encode, as one that
 	// only finished an interrupted publish.

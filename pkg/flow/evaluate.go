@@ -2,6 +2,7 @@ package flow
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/zekurio/anvil/pkg/config"
@@ -91,6 +92,41 @@ func Evaluate(g Graph, facts Facts) (Resolution, error) {
 		outputPlan(profile.Publish),
 	}
 	return resolution, nil
+}
+
+// ProcessedProfile narrows the profile a flow resolved to what may still
+// happen to a file anvil already processed: the subtitle files beside it are
+// embedded, and the result is published the way the flow says. Everything
+// else is the plain remux of a flow without actions. Encoding the video or
+// the audio a second time would lose quality for nothing, and the track
+// rules already ran when the file was processed.
+//
+// ok is false when the profile embeds no subtitle files, which leaves
+// nothing to do to such a file.
+func ProcessedProfile(profile domain.Profile) (narrowed domain.Profile, plan []string, ok bool) {
+	if !profile.Subtitles.Files.Embed {
+		return domain.Profile{}, nil, false
+	}
+	narrowed = baseProfile()
+	narrowed.Name = profile.Name
+	narrowed.Subtitles.Files = profile.Subtitles.Files
+	narrowed.Publish = profile.Publish
+	return narrowed, []string{
+		"File: already processed by anvil, so only its subtitle files are added",
+		videoPlan(narrowed, false),
+		audioPlan(narrowed.Audio),
+		subtitlePlan(narrowed.Subtitles),
+		containerPlan(narrowed),
+		outputPlan(narrowed.Publish),
+	}, true
+}
+
+// EmbedsSubtitleFiles reports whether a graph holds a node that embeds the
+// subtitle files beside a video. A scan then watches those files too: one
+// that arrives or changes later queues its video again. Whether a file
+// reaches the node is for the flow to decide when the job runs.
+func EmbedsSubtitleFiles(g Graph) bool {
+	return slices.ContainsFunc(g.Nodes, func(node Node) bool { return node.Type == typeSubtitlesEmbedFiles })
 }
 
 // baseProfile is what a file gets when no node on its path asks for
@@ -184,8 +220,28 @@ func audioTargetPlan(codec string, bitrateKbpsPerChannel int) string {
 }
 
 func subtitlePlan(subtitles domain.SubtitleProfile) string {
+	return "Subtitles: " + subtitleTrackPlan(subtitles) + subtitleFilePlan(subtitles.Files)
+}
+
+// subtitleFilePlan is the part of the subtitle line about the files beside
+// the video, or "" for a profile that leaves them alone.
+func subtitleFilePlan(files domain.SubtitleFilePolicy) string {
+	if !files.Embed {
+		return ""
+	}
+	plan := "; embed every subtitle file"
+	if len(files.Languages) > 0 {
+		plan = "; embed the " + strings.Join(files.Languages, ", ") + " subtitle files"
+	}
+	if files.KeepFiles {
+		return plan + " and keep the files"
+	}
+	return plan + " and delete the files"
+}
+
+func subtitleTrackPlan(subtitles domain.SubtitleProfile) string {
 	if subtitles.RemoveAll {
-		return "Subtitles: remove all"
+		return "remove all"
 	}
 	languages := cleanList(subtitles.LanguagesToKeep)
 	keep := "keep " + listOr(languages, "every track")
@@ -208,7 +264,7 @@ func subtitlePlan(subtitles domain.SubtitleProfile) string {
 	if subtitles.DropBitmap {
 		keep += "; drop image-based"
 	}
-	return "Subtitles: " + keep
+	return keep
 }
 
 func containerPlan(profile domain.Profile) string {

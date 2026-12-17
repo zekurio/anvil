@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/zekurio/anvil/pkg/domain"
+	"github.com/zekurio/anvil/pkg/marker"
 	"github.com/zekurio/anvil/pkg/pipeline"
 )
 
@@ -140,6 +141,73 @@ func TestBlockFailsOnAnUnusableArtifact(t *testing.T) {
 			}
 			if errors.Is(err, ErrValidationFailed) {
 				t.Fatalf("err = %v reads as an observational finding", err)
+			}
+		})
+	}
+}
+
+func TestValidateReportsWhichSubtitleFilesTheOutputHolds(t *testing.T) {
+	output := filepath.Join(t.TempDir(), "out.mkv")
+	if err := os.WriteFile(output, []byte("artifact"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	source := &domain.ProbeResult{Streams: []domain.MediaStream{
+		{Index: 0, Type: "video", Codec: "hevc"},
+		{Index: 1, Type: "subtitle", Codec: "subrip"},
+	}}
+	plan := &domain.EncodePlan{
+		VideoCodec: "libsvtav1", SubtitleSelectionApplied: true, SubtitleStreamIndexes: []int{1},
+		SubtitleFiles: []domain.SubtitleFile{
+			{Name: "Movie.en.srt", Slot: "en.srt", Hash: "aa"},
+			{Name: "Movie.de.srt", Slot: "de.srt", Hash: "bb"},
+		},
+	}
+	track := func(mark string) domain.MediaStream {
+		stream := domain.MediaStream{Type: "subtitle", Codec: "subrip"}
+		if mark != "" {
+			// Matroska returns the tag name in upper case.
+			stream.Tags = map[string]string{"ANVIL.SUBTITLE_FILE": mark}
+		}
+		return stream
+	}
+	en, de := marker.SubtitleFileMark("en.srt", "aa"), marker.SubtitleFileMark("de.srt", "bb")
+	tests := []struct {
+		name     string
+		output   []domain.MediaStream
+		wantHeld []string
+		want     []string
+	}{
+		{"every file is a track", []domain.MediaStream{track(""), track(en), track(de)}, []string{en, de}, nil},
+		{"a file is missing", []domain.MediaStream{track(""), track(en)}, []string{en}, []string{
+			"output subtitle stream count 2 does not match expected 3",
+			`output holds no subtitle track for the file "Movie.de.srt"`,
+		}},
+		// The count alone would pass this output.
+		{"a track without its mark is not the file", []domain.MediaStream{track(""), track(en), track("")}, []string{en}, []string{
+			`output holds no subtitle track for the file "Movie.de.srt"`,
+		}},
+		{"a mark of other content is not the file", []domain.MediaStream{track(""), track(en), track(marker.SubtitleFileMark("de.srt", "cc"))}, []string{en}, []string{
+			`output holds no subtitle track for the file "Movie.de.srt"`,
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			probed := domain.ProbeResult{Streams: append([]domain.MediaStream{{Type: "video", Codec: "av1"}}, tt.output...)}
+			result, err := Validator{Prober: fixedProber{result: probed}}.Validate(context.Background(), Request{SourceProbe: source, OutputPath: output, EncodePlan: plan})
+			if err != nil && !errors.Is(err, ErrValidationFailed) {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(result.EmbeddedSubtitleFiles, tt.wantHeld) {
+				t.Errorf("embedded = %v, want %v", result.EmbeddedSubtitleFiles, tt.wantHeld)
+			}
+			var findings []string
+			for _, finding := range result.Errors {
+				if strings.Contains(finding, "subtitle") {
+					findings = append(findings, finding)
+				}
+			}
+			if !reflect.DeepEqual(findings, tt.want) {
+				t.Errorf("subtitle findings = %q\nwant                %q", findings, tt.want)
 			}
 		})
 	}

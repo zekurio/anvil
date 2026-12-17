@@ -1,9 +1,9 @@
 import { createMemo, For, Show } from "solid-js";
 
-import type { AttemptEventDetail, JobDetail, StreamDecision, StreamKind, StreamSelectionDecision } from "../../api";
+import type { AttemptEventDetail, JobDetail, StreamDecision, StreamKind, StreamSelectionDecision, SubtitleFileDecision } from "../../api";
 import { formatPercent, joinDot } from "../../lib/format";
 import { Icon } from "../../ui";
-import { audioOutput, channelLayout, decisionReason, qualityOfContext, qualityOfSelection, selectionSummary, type AudioTrackPlan, type CrfSelection, type QualitySummary } from "./labels";
+import { audioOutput, channelLayout, decisionReason, fileReason, qualityOfContext, qualityOfSelection, selectionSummary, type AudioTrackPlan, type CrfSelection, type QualitySummary } from "./labels";
 
 /** The newest event with this name, looking at the latest attempt first. */
 function latestEvent(detail: JobDetail, name: string): AttemptEventDetail | undefined {
@@ -79,6 +79,11 @@ export function JobStreamsSection(props: { detail: JobDetail }) {
                       <For each={decision().streams ?? []} keyed={(stream) => stream.index}>{(stream) => <StreamRow stream={stream()} output={entry().kind === "audio" ? outputs().get(stream().index) : undefined} />}</For>
                     </ul>
                   </Show>
+                  <Show when={(decision().files ?? []).length > 0}>
+                    <ul class="av-streams" aria-label="Subtitle files">
+                      <For each={decision().files ?? []} keyed={(file) => file.name}>{(file) => <FileRow file={file()} />}</For>
+                    </ul>
+                  </Show>
                 </>
               )}
             </Show>
@@ -107,6 +112,30 @@ function StreamRow(props: { stream: StreamDecision; output?: AudioTrackPlan }) {
       <span class={["av-stream-state", { "av-stream-dropped": !props.stream.kept }]}>
         <Icon name={props.stream.kept ? "check" : "minus"} size={12} strokeWidth={2.5} />
         {props.stream.kept ? "Kept" : "Dropped"}
+      </span>
+    </li>
+  );
+}
+
+/** One subtitle file found beside the input: embedded as a track, or left alone and why. */
+function FileRow(props: { file: SubtitleFileDecision }) {
+  const facts = () => [props.file.codec, props.file.language, props.file.forced && "forced", props.file.hearing_impaired && "SDH"].filter(Boolean).join(" ");
+  const state = () => (props.file.embedded ? "Embedded" : props.file.reason === "already_embedded" ? "In the video" : "Left alone");
+  return (
+    <li class="av-stream">
+      <Icon class="av-stream-id" name="captions" size={12} />
+      <div class="av-stream-body">
+        <div class="av-stream-facts">
+          {props.file.name}
+          <Show when={facts()}>
+            <span class="av-stream-title">{facts()}</span>
+          </Show>
+        </div>
+        <div class="av-stream-why">{fileReason(props.file)}</div>
+      </div>
+      <span class={["av-stream-state", { "av-stream-dropped": !props.file.embedded }]}>
+        <Icon name={props.file.embedded ? "check" : "minus"} size={12} strokeWidth={2.5} />
+        {state()}
       </span>
     </li>
   );

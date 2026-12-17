@@ -3,6 +3,7 @@ package flowstep
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -147,6 +148,70 @@ func TestCopiedDolbyVisionSkipsCropDetection(t *testing.T) {
 		}
 		if job.Profile.Crop.Disabled != test.want {
 			t.Errorf("%s: crop disabled = %v, want %v", test.name, job.Profile.Crop.Disabled, test.want)
+		}
+	}
+}
+
+func TestProcessedInputOnlyTakesSubtitleFiles(t *testing.T) {
+	encode := func(nodes ...flow.Node) json.RawMessage {
+		graph := flow.Graph{}
+		for i, node := range nodes {
+			graph.Nodes = append(graph.Nodes, node)
+			if i > 0 {
+				graph.Edges = append(graph.Edges, flow.Edge{From: nodes[i-1].ID, To: node.ID})
+			}
+		}
+		data, err := json.Marshal(graph)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	input := flow.Node{ID: "in", Type: "input"}
+	video := flow.Node{ID: "encode", Type: "video.encode"}
+	files := flow.Node{ID: "files", Type: "subtitles.embed_files", Options: map[string]any{"keep_files": true}}
+	replace := flow.Node{ID: "out", Type: "output.replace"}
+	skip := flow.Node{ID: "skip", Type: "output.skip"}
+	probe := &domain.ProbeResult{Streams: []domain.MediaStream{{Type: "video", Codec: "av1"}}}
+
+	job := &pipeline.JobContext{
+		Flow: domain.FlowSnapshot{Name: "films", Graph: encode(input, video, files, replace)}, Probe: probe,
+		ProcessedInput: "already processed: the video stream carries anvil's tag",
+	}
+	if err := (Block{}).Run(t.Context(), job); err != nil {
+		t.Fatal(err)
+	}
+	want := domain.SubtitleFilePolicy{Embed: true, KeepFiles: true}
+	if !job.Profile.Video.SkipEncode || !job.Profile.Crop.Disabled || job.Profile.Subtitles.Files.Embed != want.Embed || job.Profile.Subtitles.Files.KeepFiles != want.KeepFiles {
+		t.Errorf("profile = %+v, want a remux that embeds the subtitle files", job.Profile)
+	}
+	if job.Profile.Name != "films" {
+		t.Errorf("profile name = %q, want the flow's", job.Profile.Name)
+	}
+	if plan := job.FlowResolution.Plan; len(plan) == 0 || !strings.HasPrefix(plan[0], "File: already processed by anvil") || !slices.Contains(plan, "Video: copy") {
+		t.Errorf("plan = %v, want that of a processed file", plan)
+	}
+	// The path is still the flow's: it says which node asked for the files.
+	if !slices.Equal(job.FlowResolution.Path, []string{"in", "encode", "files", "out"}) {
+		t.Errorf("path = %v", job.FlowResolution.Path)
+	}
+
+	// The same flow encodes a fresh file.
+	fresh := &pipeline.JobContext{Flow: job.Flow, Probe: probe}
+	if err := (Block{}).Run(t.Context(), fresh); err != nil || fresh.Profile.Video.SkipEncode {
+		t.Errorf("fresh input: %v, profile = %+v; want an encode", err, fresh.Profile.Video)
+	}
+
+	for name, graph := range map[string]json.RawMessage{
+		"a flow that embeds no files": encode(input, video, replace),
+		"a flow that skips the file":  encode(input, files, skip),
+	} {
+		done := &pipeline.JobContext{Flow: domain.FlowSnapshot{Graph: graph}, Probe: probe, ProcessedInput: "already processed: tag"}
+		if err := (Block{}).Run(t.Context(), done); !errors.Is(err, pipeline.ErrProcessedInput) || !errors.Is(err, pipeline.ErrStop) {
+			t.Errorf("%s: Run = %v, want ErrProcessedInput", name, err)
+		}
+		if done.FlowResolution != nil {
+			t.Errorf("%s: recorded a resolution %+v for a file the flow did not decide about", name, done.FlowResolution)
 		}
 	}
 }

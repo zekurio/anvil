@@ -21,6 +21,7 @@ const ARTIFACT_LABELS: Record<string, string> = {
   "stream-selection": "Stream selection",
   "audio-output": "Audio output",
   "crf-selection": "Quality selection",
+  "subtitle-file-cleanup": "Subtitle files",
 };
 
 /** "note" is a record that stands between steps: the daemon writes most artifacts after the step that produced them. */

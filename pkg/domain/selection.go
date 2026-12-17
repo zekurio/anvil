@@ -37,6 +37,9 @@ const (
 	StreamSelectionRuleFallbackKeepAll   StreamSelectionRule = "fallback_keep_all"
 	StreamSelectionRuleFallbackKeepFirst StreamSelectionRule = "fallback_keep_first"
 	StreamSelectionRuleFallbackFailJob   StreamSelectionRule = "fallback_fail_job"
+	// StreamSelectionRuleProcessed is an input anvil already processed: its
+	// own tracks stay as they are, and only what Files records was decided.
+	StreamSelectionRuleProcessed StreamSelectionRule = "already_processed"
 )
 
 // StreamDecisionReason explains why a single stream survived or was dropped.
@@ -57,6 +60,14 @@ const (
 	StreamDroppedSDH        StreamDecisionReason = "sdh"
 	StreamDroppedRemoveAll  StreamDecisionReason = "remove_all"
 	StreamDroppedBitmap     StreamDecisionReason = "bitmap"
+
+	// StreamKeptEmbeddedFile keeps a track an earlier job embedded from a
+	// subtitle file, under a profile that embeds such files: the rules for
+	// the input's own tracks do not apply to it.
+	StreamKeptEmbeddedFile StreamDecisionReason = "embedded_file"
+	// StreamDroppedReplacedByFile drops such a track because a newer file
+	// of the same name is embedded in its place.
+	StreamDroppedReplacedByFile StreamDecisionReason = "replaced_by_file"
 )
 
 // StreamDecision records what happened to one input stream. It carries enough
@@ -109,6 +120,9 @@ type StreamSelectionDecision struct {
 	MissingLanguages      []string            `json:"missing_languages,omitempty"`
 	CleanupDisabledReason string              `json:"cleanup_disabled_reason,omitempty"`
 	Streams               []StreamDecision    `json:"streams,omitempty"`
+	// Files records every subtitle file found beside the input under a
+	// profile that embeds them, embedded or not.
+	Files []SubtitleFileDecision `json:"files,omitempty"`
 }
 
 // KeptIndexes returns the input stream indexes that survived selection.

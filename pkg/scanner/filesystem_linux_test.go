@@ -66,6 +66,39 @@ func TestFilesystemEventsFilterArtifactsAndOrderDirectoryCompletion(t *testing.T
 	}
 }
 
+func TestSubtitleFileEventsMatterOnlyToEmbeddingLibraries(t *testing.T) {
+	rules, err := config.CompileRules([]config.Rule{
+		{Action: config.RuleDeny, Field: config.RuleFieldPath, Op: config.RuleOpMatches, Value: "**/Extras/**"},
+		{Action: config.RuleDeny, Field: config.RuleFieldPath, Op: config.RuleOpMatches, Value: "*.srt"},
+		{Action: config.RuleAllow, Field: config.RuleFieldExtension, Op: config.RuleOpIs, Value: "mkv"},
+		{Action: config.RuleDeny, Field: config.RuleFieldPath, Op: config.RuleOpMatches, Value: "**"},
+	}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	library := filesystemLibrary{name: "movies", root: "/library", rules: rules, config: config.LibraryConfig{PackageMode: "file", IgnorableGlobs: []string{"**/*.srt"}}}
+	if filesystemPathRelevant(library, "/library/Film.en.srt", false) {
+		t.Fatal("a subtitle file caused a scan of a library that embeds none")
+	}
+	library.config.EmbedsSubtitleFiles = true
+	// Neither the rules nor the residue globs judge the subtitle file: they
+	// judge its video when that is scanned.
+	for _, path := range []string{"/library/Film.en.srt", "/library/Show/S01/Episode.de.ASS", "/library/Film.vtt"} {
+		if !filesystemPathRelevant(library, path, false) {
+			t.Errorf("%s caused no scan of a library that embeds subtitle files", path)
+		}
+	}
+	for _, path := range []string{"/library/Film.en.sup", "/library/Film.nfo", "/library/Film.en.srt.job-1.anvil-part"} {
+		if filesystemPathRelevant(library, path, false) {
+			t.Errorf("%s caused a scan", path)
+		}
+	}
+	// A directory the rules prune stays out with everything it holds.
+	if filesystemPathRelevant(library, "/library/Film/Extras/Making of.en.srt", false) {
+		t.Error("a subtitle file below a pruned directory caused a scan")
+	}
+}
+
 func TestInotifyMoveRepairAndLaterWrite(t *testing.T) {
 	root := t.TempDir()
 	incoming := t.TempDir()

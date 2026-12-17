@@ -561,6 +561,29 @@ export const NODE_TYPES: NodeType[] = [
     outputs: [""],
     sections: [],
   },
+  {
+    id: "subtitles.embed_files",
+    kind: "subtitles",
+    group: "Subtitles",
+    label: "Embed subtitle files",
+    description: "Adds the subtitle files beside the video, such as Film.en.srt, as tracks. The other subtitle nodes do not remove them.",
+    outputs: [""],
+    sections: [
+      section("Files", [
+        {
+          key: "languages",
+          label: "Languages",
+          type: "string_list",
+          tokens: true,
+          hint: "Tags such as eng or deu, matched against the language in the file name. Empty takes every file.",
+          default: [],
+          mono: true,
+          placeholder: "eng",
+        },
+        { key: "keep_files", label: "Keep the files", type: "bool", hint: "Off deletes each file once the result holds it as a track.", default: false },
+      ]),
+    ],
+  },
 
   {
     id: "container.metadata",

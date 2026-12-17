@@ -14,7 +14,7 @@ hash_algorithm, hash_value, first_seen_at, last_seen_at
 
 const mediaAssetColumns = `
 id, source_id, relative_path, generation, is_current, role, status, size_bytes, mod_time,
-hash_algorithm, hash_value, first_seen_at, last_seen_at
+hash_algorithm, hash_value, first_seen_at, last_seen_at, subtitle_files
 `
 
 func (s *SQLiteStore) GetMediaSourceByPath(ctx context.Context, libraryName domain.LibraryName, relativePath string) (domain.MediaSource, error) {

@@ -549,6 +549,8 @@ func TestSummaries(t *testing.T) {
 		{typeSubtitlesKeep, map[string]any{"languages": []string{"eng"}, "fallback": "keep_first"}, "eng · else the first track"},
 		{typeSubtitlesDropImage, nil, "hdmv_pgs_subtitle, dvd_subtitle, dvb_subtitle"},
 		{typeSubtitlesRemoveAll, nil, "every subtitle track"},
+		{typeSubtitlesEmbedFiles, nil, "every language · delete the files"},
+		{typeSubtitlesEmbedFiles, map[string]any{"languages": []string{"ENG", "deu"}, "keep_files": true}, "eng, deu · keep the files"},
 		{typeContainerMetadata, nil, "keep metadata · strip titles"},
 		{typeContainerMetadata, map[string]any{"metadata": "strip", "track_titles": "standardize", "attachments": "strip", "chapters": "strip"}, "strip metadata · standardize titles · no attachments · no chapters"},
 		{typeOutputReplace, nil, "replace the source in place"},
@@ -649,5 +651,109 @@ func TestSubtitlesKeepOverridesAnEarlierRemoveAll(t *testing.T) {
 	subtitles := mustEvaluate(t, viaJSON(t, g), probeOf()).Profile.Subtitles
 	if subtitles.RemoveAll || !slices.Equal(subtitles.LanguagesToKeep, []string{"eng"}) {
 		t.Errorf("Subtitles = %+v", subtitles)
+	}
+}
+
+func TestEmbedSubtitleFilesOwnsItsPartOfTheProfile(t *testing.T) {
+	embed := newNode("files", typeSubtitlesEmbedFiles, map[string]any{"languages": []string{" ENG ", "de"}, "keep_files": true})
+	want := domain.SubtitleFilePolicy{Embed: true, Languages: []string{"eng", "de"}, KeepFiles: true}
+
+	// The other subtitle nodes decide about tracks, wherever they stand.
+	for name, g := range map[string]Graph{
+		"alone":            chain(newNode("in", typeInput, nil), embed, newNode("out", typeOutputReplace, nil)),
+		"before a keep":    chain(newNode("in", typeInput, nil), embed, newNode("keep", typeSubtitlesKeep, map[string]any{"languages": []string{"eng"}}), newNode("out", typeOutputReplace, nil)),
+		"after remove all": chain(newNode("in", typeInput, nil), newNode("remove", typeSubtitlesRemoveAll, nil), embed, newNode("out", typeOutputReplace, nil)),
+		"before remove all": chain(newNode("in", typeInput, nil), embed, newNode("remove", typeSubtitlesRemoveAll, nil), newNode("images", typeSubtitlesDropImage, nil),
+			newNode("out", typeOutputReplace, nil)),
+	} {
+		if got := mustEvaluate(t, viaJSON(t, g), probeOf()).Profile.Subtitles.Files; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: Files = %+v, want %+v", name, got, want)
+		}
+	}
+
+	// The last node of the part wins, and no node leaves the files alone.
+	twice := chain(newNode("in", typeInput, nil), embed, newNode("again", typeSubtitlesEmbedFiles, nil), newNode("out", typeOutputReplace, nil))
+	if got, want := mustEvaluate(t, twice, probeOf()).Profile.Subtitles.Files, (domain.SubtitleFilePolicy{Embed: true}); !reflect.DeepEqual(got, want) {
+		t.Errorf("Files = %+v, want %+v", got, want)
+	}
+	plain := chain(newNode("in", typeInput, nil), newNode("out", typeOutputReplace, nil))
+	if got := mustEvaluate(t, plain, probeOf()).Profile.Subtitles.Files; got.Embed || got.Languages != nil || got.KeepFiles {
+		t.Errorf("Files = %+v, want the zero policy", got)
+	}
+}
+
+func TestEvaluatePlanNamesTheSubtitleFiles(t *testing.T) {
+	tests := []struct {
+		options map[string]any
+		before  []Node
+		want    string
+	}{
+		{nil, nil, "Subtitles: keep every track; embed every subtitle file and delete the files"},
+		{map[string]any{"keep_files": true}, nil, "Subtitles: keep every track; embed every subtitle file and keep the files"},
+		{map[string]any{"languages": []string{"eng", "deu"}}, []Node{newNode("remove", typeSubtitlesRemoveAll, nil)}, "Subtitles: remove all; embed the eng, deu subtitle files and delete the files"},
+	}
+	for _, test := range tests {
+		nodes := append([]Node{newNode("in", typeInput, nil)}, test.before...)
+		nodes = append(nodes, newNode("files", typeSubtitlesEmbedFiles, test.options), newNode("out", typeOutputReplace, nil))
+		plan := mustEvaluate(t, viaJSON(t, chain(nodes...)), probeOf()).Plan
+		if !slices.Contains(plan, test.want) {
+			t.Errorf("Plan =\n%s\nwant the line %q", strings.Join(plan, "\n"), test.want)
+		}
+	}
+}
+
+func TestProcessedProfileOnlyAddsSubtitleFiles(t *testing.T) {
+	g := chain(
+		newNode("in", typeInput, nil),
+		newNode("encode", typeVideoEncode, nil),
+		newNode("audio", typeAudioKeep, map[string]any{"languages": []string{"eng"}}),
+		newNode("audio-encode", typeAudioEncode, nil),
+		newNode("subtitles", typeSubtitlesKeep, map[string]any{"languages": []string{"eng"}}),
+		newNode("images", typeSubtitlesDropImage, nil),
+		newNode("files", typeSubtitlesEmbedFiles, map[string]any{"languages": []string{"deu"}}),
+		newNode("metadata", typeContainerMetadata, map[string]any{"metadata": "strip", "chapters": "strip"}),
+		newNode("out", typeOutputMove, map[string]any{"destination": "/srv/imports"}),
+	)
+	resolved := mustEvaluate(t, viaJSON(t, g), probeOf()).Profile
+	narrowed, plan, ok := ProcessedProfile(resolved)
+	if !ok {
+		t.Fatal("ProcessedProfile refused a profile that embeds subtitle files")
+	}
+	want := mustEvaluate(t, chain(newNode("in", typeInput, nil), newNode("out", typeOutputReplace, nil)), probeOf()).Profile
+	want.Subtitles.Files = resolved.Subtitles.Files
+	want.Publish = resolved.Publish
+	if !reflect.DeepEqual(narrowed, want) {
+		t.Errorf("narrowed profile =\n%+v\nwant the plain remux with the files and the output\n%+v", narrowed, want)
+	}
+	wantPlan := []string{
+		"File: already processed by anvil, so only its subtitle files are added",
+		"Video: copy",
+		"Audio: keep every track; copy",
+		"Subtitles: keep every track; embed the deu subtitle files and delete the files",
+		"Container: mkv; keep metadata, track titles, attachments, and chapters",
+		"Output: move to /srv/imports; delete the source",
+	}
+	if !slices.Equal(plan, wantPlan) {
+		t.Errorf("plan =\n%s\nwant\n%s", strings.Join(plan, "\n"), strings.Join(wantPlan, "\n"))
+	}
+
+	without := mustEvaluate(t, chain(newNode("in", typeInput, nil), newNode("encode", typeVideoEncode, nil), newNode("out", typeOutputReplace, nil)), probeOf()).Profile
+	if _, _, ok := ProcessedProfile(without); ok {
+		t.Error("ProcessedProfile found something to do for a profile that embeds no files")
+	}
+}
+
+func TestEmbedsSubtitleFiles(t *testing.T) {
+	with := chain(newNode("in", typeInput, nil), newNode("files", typeSubtitlesEmbedFiles, nil), newNode("out", typeOutputReplace, nil))
+	if !EmbedsSubtitleFiles(with) {
+		t.Error("EmbedsSubtitleFiles = false for a graph with the node")
+	}
+	// A node no file reaches still counts: a scan cannot walk the flow.
+	with.Edges = []Edge{{From: "in", To: "out"}}
+	if !EmbedsSubtitleFiles(with) {
+		t.Error("EmbedsSubtitleFiles = false for a graph with the node off the path")
+	}
+	if EmbedsSubtitleFiles(Default()) || EmbedsSubtitleFiles(Graph{}) {
+		t.Error("EmbedsSubtitleFiles = true for a graph without the node")
 	}
 }

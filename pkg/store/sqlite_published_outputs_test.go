@@ -154,7 +154,8 @@ func TestMigrationToVersion10(t *testing.T) {
 		`CREATE INDEX libraries_flow_idx ON libraries(flow_id)`,
 		`CREATE INDEX libraries_arr_idx ON libraries(arr_name) WHERE arr_name IS NOT NULL`,
 		`UPDATE libraries SET settings_json = json_set(CAST(settings_json AS TEXT), '$.reprocess', json(CASE name WHEN 'downloads' THEN 'true' ELSE 'false' END))`,
-		`UPDATE schema_migrations SET version = 9 WHERE version = 11`,
+		`ALTER TABLE media_assets DROP COLUMN subtitle_files`,
+		`UPDATE schema_migrations SET version = 9 WHERE version = 12`,
 	} {
 		if _, err := state.db.ExecContext(ctx, statement); err != nil {
 			t.Fatalf("%s: %v", statement, err)

@@ -257,3 +257,33 @@ func TestCanonicalEncoderDefaults(t *testing.T) {
 		t.Error("changing fixed quality left the canonical form unchanged")
 	}
 }
+
+func TestCanonicalTellsSubtitleFileNodesApart(t *testing.T) {
+	graph := func(options map[string]any, embed bool) Graph {
+		nodes := []Node{newNode("in", typeInput, nil)}
+		if embed {
+			nodes = append(nodes, newNode("files", typeSubtitlesEmbedFiles, options))
+		}
+		return chain(append(nodes, newNode("out", typeOutputReplace, nil))...)
+	}
+	base := canonical(t, graph(nil, true))
+	if got := canonical(t, viaJSON(t, graph(map[string]any{"languages": []string{}, "keep_files": false}, true))); got != base {
+		t.Errorf("spelling out the defaults changed the canonical form:\n%s\nwant\n%s", got, base)
+	}
+	seen := map[string]string{"the node with its defaults": base}
+	for name, g := range map[string]Graph{
+		"no node":        graph(nil, false),
+		"kept files":     graph(map[string]any{"keep_files": true}, true),
+		"one language":   graph(map[string]any{"languages": []string{"eng"}}, true),
+		"two languages":  graph(map[string]any{"languages": []string{"eng", "deu"}}, true),
+		"other language": graph(map[string]any{"languages": []string{"deu"}}, true),
+	} {
+		got := canonical(t, viaJSON(t, g))
+		for other, form := range seen {
+			if got == form {
+				t.Errorf("%s gives the same canonical form as %s", name, other)
+			}
+		}
+		seen[name] = got
+	}
+}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/zekurio/anvil/pkg/config"
 	"github.com/zekurio/anvil/pkg/ffmpeg"
+	"github.com/zekurio/anvil/pkg/flow"
 	"github.com/zekurio/anvil/pkg/store"
 )
 
@@ -16,6 +17,7 @@ import (
 type snapshotStore interface {
 	DaemonSettings(context.Context) (config.DaemonOverrides, error)
 	ListLibraries(context.Context) ([]store.Library, error)
+	ListFlows(context.Context) ([]store.Flow, error)
 	ListArrs(context.Context) ([]store.Arr, error)
 }
 
@@ -33,6 +35,10 @@ func withStoredDaemonSettings(ctx context.Context, loaded config.Config, state s
 // withStoreSnapshot returns loaded, the process settings of anvil.toml and
 // the command line, with everything the store adds: the daemon settings saved
 // in the web UI, the libraries, and the Arr connections.
+//
+// Flows are not in the snapshot, with one exception a scan cannot do
+// without: whether a library's flow embeds subtitle files decides whether
+// the scan looks for them.
 func withStoreSnapshot(ctx context.Context, loaded config.Config, state snapshotStore) (config.Config, error) {
 	cfg, err := withStoredDaemonSettings(ctx, loaded, state)
 	if err != nil {
@@ -46,8 +52,17 @@ func withStoreSnapshot(ctx context.Context, loaded config.Config, state snapshot
 	if err != nil {
 		return config.Config{}, fmt.Errorf("load arr connections: %w", err)
 	}
+	flows, err := state.ListFlows(ctx)
+	if err != nil {
+		return config.Config{}, fmt.Errorf("load flows: %w", err)
+	}
+	embeds := make(map[int64]bool, len(flows))
+	for _, stored := range flows {
+		embeds[stored.ID] = flow.EmbedsSubtitleFiles(stored.Graph)
+	}
 	cfg.Libraries = make(map[string]config.LibraryConfig, len(libraries))
 	for _, library := range libraries {
+		library.EmbedsSubtitleFiles = embeds[library.FlowID]
 		cfg.Libraries[library.Name] = library.LibraryConfig
 	}
 	cfg.Arrs = make(map[string]config.ArrConfig, len(arrs))

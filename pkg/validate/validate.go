@@ -256,6 +256,25 @@ func validateSubtitles(request Request, outputProbe domain.ProbeResult, result *
 	if result.OutputSubtitleStreamCount != expected {
 		addError(result, fmt.Sprintf("output subtitle stream count %d does not match expected %d", result.OutputSubtitleStreamCount, expected))
 	}
+	if request.EncodePlan == nil {
+		return
+	}
+	// A subtitle file counts as embedded once the output shows the track
+	// that names it. Only then may the publish step delete the file.
+	held := make(map[string]bool)
+	for _, stream := range outputProbe.Streams {
+		if slot, hash, ok := marker.SubtitleFile(stream); ok {
+			held[marker.SubtitleFileMark(slot, hash)] = true
+		}
+	}
+	for _, file := range request.EncodePlan.SubtitleFiles {
+		mark := marker.SubtitleFileMark(file.Slot, file.Hash)
+		if !held[mark] {
+			addError(result, fmt.Sprintf("output holds no subtitle track for the file %q", file.Name))
+			continue
+		}
+		result.EmbeddedSubtitleFiles = append(result.EmbeddedSubtitleFiles, mark)
+	}
 }
 
 func validateHDR(request Request, outputProbe domain.ProbeResult, result *domain.ValidationResult) {
@@ -400,10 +419,10 @@ func expectedAudioStreamCount(request Request, sourceAudioCount int) (int, bool)
 
 func expectedSubtitleStreamCount(request Request, sourceSubtitleCount int) (int, bool) {
 	if request.EncodePlan != nil && request.EncodePlan.SubtitleSelectionApplied {
-		return len(request.EncodePlan.SubtitleStreamIndexes), true
+		return len(request.EncodePlan.SubtitleStreamIndexes) + len(request.EncodePlan.SubtitleFiles), true
 	}
 	if request.EncodePlan == nil && request.Subtitles != nil {
-		return len(request.Subtitles.StreamIndexes), true
+		return len(request.Subtitles.StreamIndexes) + len(request.Subtitles.Files), true
 	}
 	if request.SourceProbe != nil {
 		return sourceSubtitleCount, true

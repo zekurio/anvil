@@ -34,6 +34,10 @@ var ErrSkipped = fmt.Errorf("the flow ended at a skip node: %w", pipeline.ErrSto
 // process outcome it sets job.Profile; on a skip outcome it returns
 // ErrSkipped. Either way job.FlowResolution says what was decided and why.
 //
+// An input anvil already processed (job.ProcessedInput) gets the profile
+// flow.ProcessedProfile leaves of what the flow resolved, or
+// pipeline.ErrProcessedInput when that is nothing.
+//
 // The step is not checkpointed. Evaluating a flow costs nothing, and it is a
 // pure function of the flow, the file's place, the probe, and the metadata, so running it again
 // on every attempt is what keeps a resumed attempt honest: the profile it
@@ -66,6 +70,19 @@ func (b Block) Run(_ context.Context, job *pipeline.JobContext) error {
 	if err != nil {
 		return fmt.Errorf("flow %q: %w", job.Flow.Name, err)
 	}
+	profile := resolution.Profile
+	if job.ProcessedInput != "" {
+		// What the flow does to a fresh file is not what happens to this
+		// one. A skip, or a profile that embeds no subtitle files, leaves
+		// nothing to do, and the job is skipped as already processed, as it
+		// was before the flow ever saw such a file: no resolution is put on
+		// record that reads as if the flow had decided it.
+		narrowed, plan, ok := flow.ProcessedProfile(profile)
+		if resolution.Outcome == flow.OutcomeSkip || !ok {
+			return pipeline.ErrProcessedInput
+		}
+		profile, resolution.Plan = narrowed, plan
+	}
 	job.FlowResolution = &domain.FlowResolution{
 		FlowID:    job.Flow.ID,
 		FlowName:  job.Flow.Name,
@@ -79,7 +96,6 @@ func (b Block) Run(_ context.Context, job *pipeline.JobContext) error {
 		return ErrSkipped
 	}
 
-	profile := resolution.Profile
 	source, found := domain.PrimaryVideoStream(job.Probe.Streams)
 	settings := domain.EffectiveVideoProfile(profile, job.Metadata, source.Codec)
 	copyVideo, _ := ffmpeg.VideoCopyState(settings, source, nil)

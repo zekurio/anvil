@@ -22,6 +22,7 @@ import (
 	"github.com/zekurio/anvil/pkg/config"
 	"github.com/zekurio/anvil/pkg/domain"
 	replacepkg "github.com/zekurio/anvil/pkg/replace"
+	"github.com/zekurio/anvil/pkg/sidecar"
 	"golang.org/x/sys/unix"
 )
 
@@ -1100,6 +1101,14 @@ func filesystemPathRelevant(library filesystemLibrary, path string, isDir bool) 
 	rel = filepath.ToSlash(rel)
 	if anvilTransientPath(path) {
 		return false
+	}
+	// A subtitle file is an event for the video it belongs to, once the
+	// library's flow embeds such files. The rules and the residue globs
+	// judge that video when it is scanned, not the name of its subtitle
+	// file. A pruned directory stays out of the library with all it holds.
+	if !isDir && library.config.EmbedsSubtitleFiles && sidecar.IsSubtitleFile(rel) {
+		dir := filepath.ToSlash(filepath.Dir(rel))
+		return dir == "." || !library.rules.Prunes(dir, true)
 	}
 	// Both checks look at the directories above the path too, since their
 	// descendants can still have old watches.

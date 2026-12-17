@@ -101,6 +101,19 @@ function selection(file: MockFile, kind: "audio" | "subtitle"): StreamSelectionD
     resolved_languages: requested,
     missing_languages: requested.filter((l) => !present.has(l)),
     streams,
+    ...(kind === "subtitle" ? subtitleFiles(file) : {}),
+  };
+}
+
+/** The subtitle files a job found beside its input. Every fifth mock job has two: one embedded and one left alone. */
+function subtitleFiles(file: MockFile): Pick<StreamSelectionDecision, "files"> {
+  if ((file.job_id ?? 1) % 5 !== 0) return {};
+  const stem = (file.path.split("/").pop() ?? file.path).replace(/\.[^.]+$/, "");
+  return {
+    files: [
+      { name: `${stem}.de.srt`, codec: "subrip", language: "deu", embedded: true, reason: "embedded" },
+      { name: `${stem}.fr.forced.srt`, codec: "subrip", language: "fra", forced: true, embedded: false, reason: "not_utf8" },
+    ],
   };
 }
 
@@ -147,7 +160,7 @@ function searchContext(chosen: Quality) {
 
 const jsonPayload = (json: unknown): EventPayload => ({ kind: "json", size_bytes: JSON.stringify(json).length, json });
 
-const STEP_NAMES = new Set(["probe", "crop-detect", "audio-cleanup", "subtitle-cleanup", "stage", "crf-search", "encode", "validate", "publish", "cleanup"]);
+const STEP_NAMES = new Set(["probe", "subtitle-cleanup", "crop-detect", "audio-cleanup", "stage", "crf-search", "encode", "validate", "publish", "cleanup"]);
 const FFMPEG_STEPS = new Set(["crop-detect", "crf-search", "encode"]);
 
 function attempts(file: MockFile, flow: JobFlow | undefined): { attempts: AttemptDetail[]; selections: AttemptStreamSelection[] } {
@@ -190,9 +203,9 @@ function attempts(file: MockFile, flow: JobFlow | undefined): { attempts: Attemp
     const failedStep = STEP_NAMES.has(named) ? named : "encode";
     const steps: [string, number, string][] = [
       ["probe", 2, `${file.video_codec} ${file.width}x${file.height}, ${file.audio.length} audio, ${file.subtitles.length} subtitle streams`],
+      ["subtitle-cleanup", 1, `kept ${file.subtitles.length} of ${file.subtitles.length} subtitle streams`],
       ["crop-detect", 6, file.height === 2160 ? "crop=3840:1600:0:280 keeps 74.1% of the frame" : "no crop: the frame has no black bars"],
       ["audio-cleanup", 1, `kept ${file.audio.filter((a) => a.title !== "Commentary").length} of ${file.audio.length} audio streams`],
-      ["subtitle-cleanup", 1, `kept ${file.subtitles.length} of ${file.subtitles.length} subtitle streams`],
       ["stage", 1, publishOf(file).mode === "move" ? `planned the destination ${destinationOf(file)}` : "planned the destination beside the source"],
       ["crf-search", 50, chosen.mode === "fixed" ? `fixed CRF ${chosen.crf}, search skipped` : `crf ${chosen.crf} reaches vmaf ${chosen.score ?? 95}`],
       ["encode", 400, "encoded 1 video, 1 audio, 1 subtitle stream"],
@@ -201,7 +214,7 @@ function attempts(file: MockFile, flow: JobFlow | undefined): { attempts: Attemp
       ["cleanup", 1, "removed scratch files"],
     ];
     for (const [name, seconds, message] of steps) {
-      if (skipped && name === "audio-cleanup") break;
+      if (skipped && name === "subtitle-cleanup") break;
       if (canceled && name === "crf-search") break;
       if (name === current) {
         event("block_started", name, "");

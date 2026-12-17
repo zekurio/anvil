@@ -361,6 +361,16 @@ UPDATE media_assets SET status = ?, updated_at = ? WHERE id = ? AND is_current =
 `, string(domain.MediaAssetProcessed), encodeTime(now), int64(job.AssetID)); err != nil {
 				return domain.Job{}, fmt.Errorf("mark asset occurrence processed: %w", err)
 			}
+			if input.SubtitleFiles != nil {
+				// What the job saw and left, not what is there now: a file
+				// that arrived while it ran is one the next scan must find
+				// unaccounted for.
+				if _, err := tx.ExecContext(ctx, `
+UPDATE media_assets SET subtitle_files = ? WHERE id = ? AND is_current = 1
+`, *input.SubtitleFiles, int64(job.AssetID)); err != nil {
+					return domain.Job{}, fmt.Errorf("record subtitle files of asset occurrence: %w", err)
+				}
+			}
 		}
 		if err := refreshSourceLifecycleTx(ctx, tx, job.SourceID, now); err != nil {
 			return domain.Job{}, err

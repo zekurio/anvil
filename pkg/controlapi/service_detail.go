@@ -149,6 +149,9 @@ func publishOperationDetail(operation replacepkg.PublishOperation) control.Publi
 			detail.CleanupDirectories = append(detail.CleanupDirectories, directory.Path)
 		}
 	}
+	for _, file := range operation.CleanupSubtitleFiles {
+		detail.CleanupSubtitleFiles = append(detail.CleanupSubtitleFiles, file.Path)
+	}
 	return detail
 }
 

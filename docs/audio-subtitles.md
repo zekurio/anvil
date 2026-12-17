@@ -27,7 +27,7 @@ A track with more than eight channels, or with an unknown channel count, is
 copied. Validation checks every re-encoded track against the codec and channel
 count that was planned.
 
-Subtitles are copied, never converted. Keep subtitles filters by language,
+Subtitle tracks are copied, never converted. Keep subtitles filters by language,
 and its forced, SDH, and commentary switches also apply only once languages
 are listed. Remove image subtitles drops `hdmv_pgs_subtitle`, `dvd_subtitle`,
 `dvb_subtitle`, and `xsub` tracks before the language rules run, so no
@@ -39,3 +39,63 @@ the library has no Arr connection or the lookup failed, the language filters
 are turned off for that job and no track is dropped by language. Dropping
 tracks on a guess is how the only useful audio track gets lost. Test on a file
 never asks an Arr, so it shows this case for every flow that uses `orig`.
+
+## Subtitle files
+
+Embed subtitle files adds the subtitle files that sit beside a video, such as
+the ones Bazarr downloads, to the output as tracks. A file belongs to the
+video whose name it starts with: `Film (2020).en.srt` belongs to
+`Film (2020).mkv`. When two videos match, the one with the longer name gets
+the file.
+
+Anvil reads `.srt`, `.ass`, `.ssa`, and `.vtt` files. SubRip and ASS text goes
+into the track as it is, and WebVTT becomes SubRip. Between the video's name
+and the extension the file name may carry these parts, in any order:
+
+| Part | Meaning |
+| --- | --- |
+| A language | A code (`en`, `eng`, `ger`), a tag with a region (`pt-BR`), a name (`german`), or Bazarr's `pb`, `zt`, and `ea`. It becomes the track's language. A file without one is embedded untagged. |
+| `forced`, `foreign` | A forced track. |
+| `sdh`, `cc`, `hi` | A track for the hearing impaired. `hi` on its own is Hindi. |
+| `default` | The default subtitle track. |
+
+A file is embedded only when nothing about it has to be guessed. It stays
+where it is, and the job says why, when:
+
+- its name has a part that is none of the above, as in `Film.en.2.srt`,
+- its language is not in the node's list,
+- its text is not UTF-8,
+- FFmpeg reads no subtitle from it in the format its extension names, or
+- it is a link, not a regular file, or larger than 32 MiB.
+
+Anvil does not guess an encoding, and FFmpeg damages UTF-16 text when it
+converts it, so save such a file as UTF-8. Bazarr can do that for what it
+downloads. Image subtitles (`.sup`, `.idx` with `.sub`) and files in a `Subs`
+folder are not picked up.
+
+The new tracks follow the ones the video already has, in name order. Each
+carries the name and a hash of its file in the `anvil.subtitle_file` tag, so
+Anvil knows later which file a track came from. On a path with this node,
+Keep subtitles and Remove all subtitles do not apply to tracks that came from
+a file: the node's own language list decides which files go in, and Remove
+all subtitles together with Embed subtitle files leaves exactly the tracks
+from the files.
+
+By default the file is deleted once the result is published. Anvil deletes
+only a file whose track it found in the published result, and only while the
+file still has the content that was embedded. A file that changed in the
+meantime stays and is picked up by the next job. A Move file output that
+keeps the source keeps its subtitle files too. With Keep the files on, the
+files stay, and a later job sees the tag and does not embed them twice.
+
+A subtitle file that arrives after its video was processed queues the video
+again, and so does one that changed. That job copies every stream and only
+adds the file, and a file that changed replaces the track of the same name.
+The job shows as Subtitles added. The flow still decides: the processed file
+runs through it again, and the file is embedded only when the path it takes
+reaches an Embed subtitle files node. A flow that sends video that is already
+AV1 to Skip file ahead of the node never embeds a late file.
+
+Adding the node to a flow queues every video in its libraries that has
+subtitle files beside it. Test on a file lists the files and what would
+happen to each, without checking whether Anvil processed the video before.

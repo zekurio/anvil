@@ -1,8 +1,8 @@
 # Queue and jobs
 
 Every queued file is a job. A job runs as one or more attempts, and an attempt
-runs a fixed pipeline: `probe`, `flow`, `crop-detect`, `audio-cleanup`,
-`subtitle-cleanup`, `stage`, `crf-search`, `encode`, `validate`, `publish`,
+runs a fixed pipeline: `probe`, `flow`, `subtitle-cleanup`, `crop-detect`,
+`audio-cleanup`, `stage`, `crf-search`, `encode`, `validate`, `publish`,
 `cleanup`.
 
 Job states are `pending`, `leased`, `running`, `validating`, `replacing`,
@@ -30,8 +30,9 @@ While a job encodes, its percent, speed, and time left follow the count of
 video frames written wherever that is ahead of FFmpeg's output timestamp. The
 timestamp alone stalls when a sparse subtitle track ends early in the file.
 
-The job view shows how the flow resolved, which tracks were kept and why, the
-quality result, and every attempt with the commands it ran. `anvilctl show
+The job view shows how the flow resolved, which tracks were kept and why,
+what happened to each subtitle file beside the video, the quality result, and
+every attempt with the commands it ran. `anvilctl show
 JOB` prints the same record, with the publish journal.
 
 `daemon.worker_count` is the number of jobs that run at once.

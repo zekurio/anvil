@@ -23,6 +23,7 @@ import (
 	"github.com/zekurio/anvil/pkg/domain"
 	"github.com/zekurio/anvil/pkg/ffmpeg"
 	"github.com/zekurio/anvil/pkg/probe"
+	"github.com/zekurio/anvil/pkg/sidecar"
 	"github.com/zekurio/anvil/pkg/store"
 )
 
@@ -107,7 +108,10 @@ type Server struct {
 	// Progress may be nil: no job then reports live progress.
 	Progress ProgressSource
 	// Prober defaults to ffprobe.
-	Prober              Prober
+	Prober Prober
+	// SubtitleFiles reads the subtitle files beside the file of a flow dry
+	// run. Its zero value runs ffprobe.
+	SubtitleFiles       sidecar.Inspector
 	EncoderCapabilities func() ffmpeg.EncoderCapabilities
 	// UI is the built frontend rooted at its index.html; UIBuilt says whether
 	// a build is actually there.

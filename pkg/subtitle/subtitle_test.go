@@ -1,10 +1,20 @@
 package subtitle
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
 	"github.com/zekurio/anvil/pkg/domain"
+	"github.com/zekurio/anvil/pkg/marker"
+	"github.com/zekurio/anvil/pkg/pipeline"
+	"github.com/zekurio/anvil/pkg/process"
+	"github.com/zekurio/anvil/pkg/sidecar"
 )
 
 func TestSelect(t *testing.T) {
@@ -29,6 +39,7 @@ func TestSelect(t *testing.T) {
 		probe       *domain.ProbeResult
 		profile     domain.SubtitleProfile
 		metadata    domain.JobMetadata
+		files       sidecar.Selection
 		wantRule    domain.StreamSelectionRule
 		wantKept    []int
 		wantReasons []domain.StreamDecisionReason
@@ -173,7 +184,7 @@ func TestSelect(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			selection, err := (Selector{}).Select(tt.probe, tt.profile, tt.metadata)
+			selection, err := (Selector{}).Select(tt.probe, tt.profile, tt.metadata, tt.files)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("error = %v, want error %v", err, tt.wantErr)
 			}
@@ -200,7 +211,7 @@ func TestSelect(t *testing.T) {
 
 func TestSelectWithoutSubtitleStreams(t *testing.T) {
 	probe := &domain.ProbeResult{Streams: []domain.MediaStream{{Index: 0, Type: "video"}}}
-	selection, err := (Selector{}).Select(probe, domain.SubtitleProfile{RemoveAll: true, DropBitmap: true}, domain.JobMetadata{})
+	selection, err := (Selector{}).Select(probe, domain.SubtitleProfile{RemoveAll: true, DropBitmap: true}, domain.JobMetadata{}, sidecar.Selection{})
 	if err != nil || selection.Decision.Rule != domain.StreamSelectionRuleNoStreams || len(selection.StreamIndexes) != 0 {
 		t.Fatalf("selection = %+v, %v", selection, err)
 	}
@@ -209,11 +220,212 @@ func TestSelectWithoutSubtitleStreams(t *testing.T) {
 func TestCleanupDisabledReportsTheRecordedReason(t *testing.T) {
 	probe := &domain.ProbeResult{Streams: []domain.MediaStream{{Index: 1, Type: "subtitle", Codec: "subrip", Language: "eng"}}}
 	metadata := domain.JobMetadata{StreamCleanupDisabledReason: "sonarr metadata did not match input path or release title"}
-	selection, err := (Selector{}).Select(probe, domain.SubtitleProfile{LanguagesToKeep: []string{"orig"}}, metadata)
+	selection, err := (Selector{}).Select(probe, domain.SubtitleProfile{LanguagesToKeep: []string{"orig"}}, metadata, sidecar.Selection{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if selection.Decision.CleanupDisabledReason != metadata.StreamCleanupDisabledReason {
 		t.Fatalf("reason = %q", selection.Decision.CleanupDisabledReason)
+	}
+}
+
+// fromFile is a subtitle track an earlier job embedded from a file.
+func fromFile(index int, language, slot string) domain.MediaStream {
+	return domain.MediaStream{
+		Index: index, Type: "subtitle", Codec: "subrip", Language: language,
+		Tags: map[string]string{"ANVIL.SUBTITLE_FILE": marker.SubtitleFileMark(slot, "aa")},
+	}
+}
+
+func TestSelectWithSubtitleFiles(t *testing.T) {
+	embedding := domain.SubtitleFilePolicy{Embed: true}
+	probe := &domain.ProbeResult{Streams: []domain.MediaStream{
+		{Index: 0, Type: "video"},
+		{Index: 2, Type: "subtitle", Codec: "subrip", Language: "eng"},
+		fromFile(3, "deu", "de.srt"),
+		fromFile(4, "fra", "fr.srt"),
+	}}
+	french := sidecar.Selection{
+		Embed:     []domain.SubtitleFile{{Name: "Movie.fr.srt", Slot: "fr.srt", Language: "fra"}},
+		Replaced:  []int{4},
+		Decisions: []domain.SubtitleFileDecision{{Name: "Movie.fr.srt", Embedded: true, Reason: domain.SubtitleFileEmbedded}},
+	}
+	const (
+		fileTrack = domain.StreamKeptEmbeddedFile
+		replaced  = domain.StreamDroppedReplacedByFile
+	)
+	tests := []struct {
+		name        string
+		profile     domain.SubtitleProfile
+		files       sidecar.Selection
+		wantRule    domain.StreamSelectionRule
+		wantKept    []int
+		wantReasons []domain.StreamDecisionReason
+		wantMissing []string
+		wantErr     bool
+	}{
+		{
+			name:        "tracks from files stay, and a newer file replaces its track",
+			profile:     domain.SubtitleProfile{Files: embedding},
+			files:       french,
+			wantRule:    domain.StreamSelectionRuleKeepAll,
+			wantKept:    []int{2, 3},
+			wantReasons: []domain.StreamDecisionReason{domain.StreamKeptKeepAll, fileTrack, replaced},
+		},
+		{
+			name:        "remove all leaves the tracks from files",
+			profile:     domain.SubtitleProfile{RemoveAll: true, Files: embedding},
+			wantRule:    domain.StreamSelectionRuleRemoveAll,
+			wantKept:    []int{3, 4},
+			wantReasons: []domain.StreamDecisionReason{domain.StreamDroppedRemoveAll, fileTrack, fileTrack},
+		},
+		{
+			name:        "the language list does not judge tracks from files",
+			profile:     domain.SubtitleProfile{LanguagesToKeep: []string{"eng"}, Files: embedding},
+			wantRule:    domain.StreamSelectionRuleLanguageFilter,
+			wantKept:    []int{2, 3, 4},
+			wantReasons: []domain.StreamDecisionReason{domain.StreamKeptLanguageMatch, fileTrack, fileTrack},
+		},
+		{
+			// Without the file's track the fail_job fallback would end the job.
+			name:        "a language a track from a file holds is neither missing nor a reason to fall back",
+			profile:     domain.SubtitleProfile{LanguagesToKeep: []string{"deu"}, Fallback: domain.StreamFallbackFailJob, Files: embedding},
+			wantRule:    domain.StreamSelectionRuleLanguageFilter,
+			wantKept:    []int{3, 4},
+			wantReasons: []domain.StreamDecisionReason{domain.StreamDroppedLanguage, fileTrack, fileTrack},
+		},
+		{
+			name:    "a language a file brings is neither missing nor a reason to fall back",
+			profile: domain.SubtitleProfile{LanguagesToKeep: []string{"ita", "spa"}, Fallback: domain.StreamFallbackKeepAll, Files: embedding},
+			files: sidecar.Selection{
+				Embed: []domain.SubtitleFile{{Name: "Movie.it.srt", Slot: "it.srt", Language: "ita"}},
+			},
+			wantRule:    domain.StreamSelectionRuleLanguageFilter,
+			wantKept:    []int{3, 4},
+			wantReasons: []domain.StreamDecisionReason{domain.StreamDroppedLanguage, fileTrack, fileTrack},
+			wantMissing: []string{"spa"},
+		},
+		{
+			name:        "a profile that embeds no files judges every track alike",
+			profile:     domain.SubtitleProfile{LanguagesToKeep: []string{"eng"}},
+			wantRule:    domain.StreamSelectionRuleLanguageFilter,
+			wantKept:    []int{2},
+			wantReasons: []domain.StreamDecisionReason{domain.StreamKeptLanguageMatch, domain.StreamDroppedLanguage, domain.StreamDroppedLanguage},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			selection, err := (Selector{}).Select(probe, tt.profile, domain.JobMetadata{}, tt.files)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("error = %v, want error %v", err, tt.wantErr)
+			}
+			decision := selection.Decision
+			if decision.Rule != tt.wantRule {
+				t.Errorf("rule = %q, want %q", decision.Rule, tt.wantRule)
+			}
+			if !reflect.DeepEqual(selection.StreamIndexes, tt.wantKept) {
+				t.Errorf("kept = %v, want %v", selection.StreamIndexes, tt.wantKept)
+			}
+			reasons := make([]domain.StreamDecisionReason, 0, len(decision.Streams))
+			for _, stream := range decision.Streams {
+				reasons = append(reasons, stream.Reason)
+			}
+			if !reflect.DeepEqual(reasons, tt.wantReasons) {
+				t.Errorf("reasons = %v\nwant      %v", reasons, tt.wantReasons)
+			}
+			if !reflect.DeepEqual(decision.MissingLanguages, tt.wantMissing) {
+				t.Errorf("missing = %v, want %v", decision.MissingLanguages, tt.wantMissing)
+			}
+			if !reflect.DeepEqual(selection.Files, tt.files.Embed) || !reflect.DeepEqual(decision.Files, tt.files.Decisions) {
+				t.Errorf("files = %+v, decisions = %+v; want those of the inspection", selection.Files, decision.Files)
+			}
+		})
+	}
+}
+
+func TestSelectWithOnlyTracksFromFiles(t *testing.T) {
+	probe := &domain.ProbeResult{Streams: []domain.MediaStream{fromFile(2, "deu", "de.srt")}}
+	profile := domain.SubtitleProfile{LanguagesToKeep: []string{"deu", "eng"}, Fallback: domain.StreamFallbackFailJob, Files: domain.SubtitleFilePolicy{Embed: true}}
+	selection, err := (Selector{}).Select(probe, profile, domain.JobMetadata{}, sidecar.Selection{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selection.Decision.Rule != domain.StreamSelectionRuleNoStreams || !reflect.DeepEqual(selection.StreamIndexes, []int{2}) {
+		t.Fatalf("selection = %+v, want the track kept under no_streams", selection)
+	}
+	if want := []string{"eng"}; !reflect.DeepEqual(selection.Decision.MissingLanguages, want) {
+		t.Fatalf("missing = %v, want %v", selection.Decision.MissingLanguages, want)
+	}
+}
+
+// countRunner is ffprobe reading three subtitles from whatever it is given.
+type countRunner struct{ ran int }
+
+func (r *countRunner) Run(context.Context, process.Command) (process.Result, error) {
+	r.ran++
+	return process.Result{Stdout: []byte(`{"streams":[{"codec_type":"subtitle","nb_read_packets":"3"}]}`)}, nil
+}
+
+func TestBlockEmbedsSubtitleFiles(t *testing.T) {
+	const text = "1\n00:00:01,000 --> 00:00:02,000\nHello\n"
+	sum := sha256.Sum256([]byte(text))
+	held := marker.SubtitleFileMark("en.srt", hex.EncodeToString(sum[:]))
+	embedding := domain.Profile{Subtitles: domain.SubtitleProfile{Files: domain.SubtitleFilePolicy{Embed: true}}}
+	plain := &domain.ProbeResult{Streams: []domain.MediaStream{{Index: 0, Type: "video"}}}
+	holding := &domain.ProbeResult{Streams: []domain.MediaStream{
+		{Index: 0, Type: "video"},
+		{Index: 1, Type: "subtitle", Codec: "subrip", Language: "eng", Tags: map[string]string{"ANVIL.SUBTITLE_FILE": held}},
+	}}
+	tests := []struct {
+		name         string
+		withFile     bool
+		profile      domain.Profile
+		probe        *domain.ProbeResult
+		processed    string
+		wantErr      error
+		wantRule     domain.StreamSelectionRule
+		wantEmbedded int
+		wantRecorded bool
+		wantProbes   int
+	}{
+		{name: "a file is embedded", withFile: true, profile: embedding, probe: plain, wantRule: domain.StreamSelectionRuleNoStreams, wantEmbedded: 1, wantRecorded: true, wantProbes: 1},
+		{name: "a profile that embeds nothing does not look", withFile: true, probe: plain, wantRule: domain.StreamSelectionRuleNoStreams, wantRecorded: true},
+		{name: "a processed input takes a new file", withFile: true, profile: embedding, probe: plain, processed: "already processed: tag", wantRule: domain.StreamSelectionRuleProcessed, wantEmbedded: 1, wantRecorded: true, wantProbes: 1},
+		{name: "a processed input without files is done", profile: embedding, probe: plain, processed: "already processed: tag", wantErr: pipeline.ErrProcessedInput},
+		{name: "a processed input that holds its file is done, on record", withFile: true, profile: embedding, probe: holding, processed: "already processed: tag", wantErr: pipeline.ErrProcessedInput, wantRule: domain.StreamSelectionRuleProcessed, wantRecorded: true},
+		{name: "a fresh input that holds its file keeps the track", withFile: true, profile: embedding, probe: holding, wantRule: domain.StreamSelectionRuleNoStreams, wantRecorded: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			input := filepath.Join(dir, "Movie.mkv")
+			if err := os.WriteFile(input, []byte("video"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if tt.withFile {
+				if err := os.WriteFile(filepath.Join(dir, "Movie.en.srt"), []byte(text), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			runner := &countRunner{}
+			job := &pipeline.JobContext{InputPath: input, Profile: tt.profile, Probe: tt.probe, ProcessedInput: tt.processed}
+			err := Block{Files: sidecar.Inspector{Runner: runner}}.Run(context.Background(), job)
+			if !errors.Is(err, tt.wantErr) || (tt.wantErr == nil && err != nil) {
+				t.Fatalf("Run = %v, want %v", err, tt.wantErr)
+			}
+			if runner.ran != tt.wantProbes {
+				t.Errorf("ffprobe ran %d times, want %d", runner.ran, tt.wantProbes)
+			}
+			decision, recorded := Block{}.Decision(job)
+			if recorded != tt.wantRecorded {
+				t.Fatalf("decision recorded = %v, want %v", recorded, tt.wantRecorded)
+			}
+			if !recorded {
+				return
+			}
+			if decision.Rule != tt.wantRule || len(job.Subtitles.Files) != tt.wantEmbedded {
+				t.Errorf("rule = %q with %d embedded files, want %q with %d", decision.Rule, len(job.Subtitles.Files), tt.wantRule, tt.wantEmbedded)
+			}
+		})
 	}
 }

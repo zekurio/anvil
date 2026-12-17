@@ -153,7 +153,14 @@ type SubtitleSelection struct {
 	OriginalLanguage string
 	LanguagesToKeep  []string
 	StreamIndexes    []int
-	Decision         *StreamSelectionDecision `json:"decision,omitempty"`
+	// Files are the subtitle files written as tracks behind the input's
+	// own, in this order.
+	Files []SubtitleFile `json:"files,omitempty"`
+	// SeenFiles is every subtitle file found beside the input, embedded or
+	// not, as the job found it. What is left of it after the publish step
+	// is what the job accounts for (MediaAsset.SubtitleFiles).
+	SeenFiles []SubtitleFile           `json:"seen_files,omitempty"`
+	Decision  *StreamSelectionDecision `json:"decision,omitempty"`
 }
 
 // CropSample records the picture bounds seen at one seek offset.
@@ -198,6 +205,9 @@ const (
 	// VideoResultCopiedNoFit is a copy because the CRF search found no
 	// setting that met the quality target and the size limit.
 	VideoResultCopiedNoFit VideoResult = "copied_no_fit"
+	// VideoResultCopiedProcessed is a copy because anvil had already
+	// processed the file, and the job only added subtitle files to it.
+	VideoResultCopiedProcessed VideoResult = "copied_processed"
 )
 
 type EncodePlan struct {
@@ -248,9 +258,16 @@ type EncodePlan struct {
 	AudioStreamIndexes       []int
 	SubtitleSelectionApplied bool
 	SubtitleStreamIndexes    []int
-	MetadataMode             MetadataMode
-	TrackTitleMode           TrackTitleMode
-	TrackTitles              []TrackTitle
+	// SubtitleFiles are further inputs, one subtitle file each, written as
+	// subtitle tracks behind SubtitleStreamIndexes.
+	SubtitleFiles []SubtitleFile
+	// SubtitleFileTags restores the mark of the kept tracks an earlier job
+	// embedded from a file when MetadataMode strips, as TrackLanguages
+	// restores languages. Index counts among the subtitle tracks written.
+	SubtitleFileTags []SubtitleFileTag
+	MetadataMode     MetadataMode
+	TrackTitleMode   TrackTitleMode
+	TrackTitles      []TrackTitle
 	// TrackLanguages restores the language of each written stream when
 	// MetadataMode strips: ffmpeg drops stream tags along with the
 	// container's, and a track without a language cannot be chosen by one.
@@ -316,13 +333,17 @@ type ValidationResult struct {
 	SourceSubtitleStreamCount   int
 	ExpectedSubtitleStreamCount int
 	AnvilProcessedMarkerPresent bool
-	SourceHDRColorTransfer      string
-	OutputHDRColorTransfer      string
-	SourceHDRColorPrimaries     string
-	OutputHDRColorPrimaries     string
-	SourceDolbyVision           string
-	OutputDolbyVision           string
-	Errors                      []string
+	// EmbeddedSubtitleFiles lists the subtitle files of the plan, by their
+	// mark (marker.SubtitleFileMark), that the output holds as tracks. The
+	// publish step deletes no file that is not listed here.
+	EmbeddedSubtitleFiles   []string
+	SourceHDRColorTransfer  string
+	OutputHDRColorTransfer  string
+	SourceHDRColorPrimaries string
+	OutputHDRColorPrimaries string
+	SourceDolbyVision       string
+	OutputDolbyVision       string
+	Errors                  []string
 }
 
 type JobMetadata struct {

@@ -115,10 +115,10 @@ func newFlowFixture(t *testing.T) *flowFixture {
 
 // run scans one file into the library, leases its job, and runs one attempt
 // with the given source codec.
-func (f *flowFixture) run(path, codec string) (domain.Job, domain.Attempt, error) {
+func (f *flowFixture) run(path, codec string, adjust ...func(*Runner)) (domain.Job, domain.Attempt, error) {
 	f.t.Helper()
 	f.queue(path)
-	return f.attempt(codec)
+	return f.attempt(codec, adjust...)
 }
 
 // queue scans one file into the library, so its job waits in the queue.

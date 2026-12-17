@@ -39,6 +39,7 @@ func TestCatalogListsEveryNodeTypeInPaletteOrder(t *testing.T) {
 		{"subtitles.keep", KindSubtitles, "Subtitles", "Keep subtitles", []string{""}},
 		{"subtitles.drop_bitmap", KindSubtitles, "Subtitles", "Remove image subtitles", []string{""}},
 		{"subtitles.remove_all", KindSubtitles, "Subtitles", "Remove all subtitles", []string{""}},
+		{"subtitles.embed_files", KindSubtitles, "Subtitles", "Embed subtitle files", []string{""}},
 		{"container.metadata", KindContainer, "Container", "Clean metadata", []string{""}},
 		{"output.replace", KindOutput, "Output", "Replace file", []string{}},
 		{"output.move", KindOutput, "Output", "Move file", []string{}},

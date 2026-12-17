@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -32,10 +33,12 @@ type ResidueCleanupPlan struct {
 }
 
 // PlanResidueCleanup inspects the source file's containing directory as though
-// the source file were already gone. It records only regular files covered by
-// ignorableGlobs, does not follow symlinks, and refuses the entire residue
-// cleanup when any remaining file is not explicitly eligible.
-func PlanResidueCleanup(root string, sourcePath string, ignorableGlobs []string) (ResidueCleanupPlan, error) {
+// the source file were already gone, and with it the files beside it that
+// alsoGone names, which the same operation deletes before it prunes. It
+// records only regular files covered by ignorableGlobs, does not follow
+// symlinks, and refuses the entire residue cleanup when any remaining file is
+// not explicitly eligible.
+func PlanResidueCleanup(root string, sourcePath string, ignorableGlobs []string, alsoGone ...string) (ResidueCleanupPlan, error) {
 	for _, pattern := range ignorableGlobs {
 		pattern = strings.TrimSpace(filepath.ToSlash(pattern))
 		if pattern != "" && !doublestar.ValidatePattern(pattern) {
@@ -53,8 +56,8 @@ func PlanResidueCleanup(root string, sourcePath string, ignorableGlobs []string)
 	if start == root {
 		return plan, nil
 	}
-	sourceName := filepath.Base(filepath.Clean(sourcePath))
-	if err := discoverResidueCleanup(&plan, root, start, sourceName, false, ignorableGlobs); err != nil {
+	gone := append([]string{filepath.Base(filepath.Clean(sourcePath))}, alsoGone...)
+	if err := discoverResidueCleanup(&plan, root, start, gone, false, ignorableGlobs); err != nil {
 		return ResidueCleanupPlan{}, err
 	}
 	identity, err := cleanupDirectoryIdentity(root, start)
@@ -120,7 +123,7 @@ func cleanupScopePaths(root string, sourcePath string) (string, string, error) {
 	return resolvedRoot, resolvedStart, nil
 }
 
-func discoverResidueCleanup(plan *ResidueCleanupPlan, root string, dir string, sourceName string, parentEligible bool, patterns []string) error {
+func discoverResidueCleanup(plan *ResidueCleanupPlan, root string, dir string, gone []string, parentEligible bool, patterns []string) error {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -129,7 +132,7 @@ func discoverResidueCleanup(plan *ResidueCleanupPlan, root string, dir string, s
 		return fmt.Errorf("read cleanup directory %q: %w", dir, err)
 	}
 	for _, entry := range entries {
-		if dir == plan.Start && entry.Name() == sourceName {
+		if dir == plan.Start && slices.Contains(gone, entry.Name()) {
 			continue
 		}
 		path := filepath.Join(dir, entry.Name())
@@ -146,7 +149,7 @@ func discoverResidueCleanup(plan *ResidueCleanupPlan, root string, dir string, s
 			plan.Blockers = append(plan.Blockers, CleanupBlocker{Path: path, Reason: "symlink is not eligible for cleanup"})
 		case info.IsDir():
 			directoryEligible := parentEligible || ignorable(root, path, true, patterns)
-			if err := discoverResidueCleanup(plan, root, path, sourceName, directoryEligible, patterns); err != nil {
+			if err := discoverResidueCleanup(plan, root, path, gone, directoryEligible, patterns); err != nil {
 				return err
 			}
 			identity, err := cleanupDirectoryIdentity(root, path)

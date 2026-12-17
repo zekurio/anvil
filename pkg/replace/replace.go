@@ -108,6 +108,28 @@ func (b PublishBlock) Recover(ctx context.Context, job *pipeline.JobContext) (bo
 	return b.Manager.Recover(ctx, job)
 }
 
+// SubtitleFileCleanupArtifact is the attempt-event name under which the
+// publish step records what became of the subtitle files it was to delete.
+const SubtitleFileCleanupArtifact = "subtitle-file-cleanup"
+
+// Artifact records every subtitle file the publish deleted and every one it
+// left: once a file is gone, this is the only trace of where its track came
+// from.
+func (PublishBlock) Artifact(job *pipeline.JobContext) (pipeline.ArtifactReport, bool) {
+	if job == nil || len(job.SubtitleFileCleanup) == 0 {
+		return pipeline.ArtifactReport{}, false
+	}
+	parts := make([]string, 0, len(job.SubtitleFileCleanup))
+	for _, file := range job.SubtitleFileCleanup {
+		if file.Deleted {
+			parts = append(parts, "deleted "+file.Name)
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("left %s, %s", file.Name, file.Reason))
+	}
+	return pipeline.ArtifactReport{Name: SubtitleFileCleanupArtifact, Message: strings.Join(parts, "; "), Payload: job.SubtitleFileCleanup}, true
+}
+
 func handoffDestination(job *pipeline.JobContext, ext string) (string, error) {
 	root := strings.TrimSpace(job.Profile.Publish.Destination)
 	if root == "" || !filepath.IsAbs(root) {

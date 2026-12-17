@@ -63,6 +63,9 @@ type BuildPlanRequest struct {
 	Subtitles    *domain.SubtitleSelection
 	Metadata     domain.JobMetadata
 	Probe        *domain.ProbeResult
+	// Processed marks an input anvil already processed, whose video is
+	// copied for that reason (pipeline.JobContext.ProcessedInput).
+	Processed bool
 }
 
 // BuildPlanFromRequest builds the ffmpeg encode plan for request.
@@ -81,6 +84,9 @@ func BuildPlanFromRequest(request BuildPlanRequest) (domain.EncodePlan, error) {
 	}
 	videoResult, videoCopyReason := videoCopyResult(video, inputVideo, request.Search)
 	videoCopy := videoResult != domain.VideoResultEncoded
+	if request.Processed && videoCopy {
+		videoResult, videoCopyReason = domain.VideoResultCopiedProcessed, "anvil already processed the file"
+	}
 	crf := selectedCRF(video, videoCopy, request.Search)
 	plan := domain.EncodePlan{
 		InputPath:            request.InputPath,
@@ -158,6 +164,7 @@ func BuildPlanFromRequest(request BuildPlanRequest) (domain.EncodePlan, error) {
 		plan.TrackTitles = preservedTrackTitles(plan, request.Probe)
 	}
 	plan.TrackLanguages = strippedTrackLanguages(plan, request.Probe)
+	plan.SubtitleFileTags = strippedSubtitleFileTags(plan, request.Probe)
 	plan.ClearStreamTags = extraStatisticsTags(plan, request.Probe)
 	return plan, nil
 }
@@ -234,6 +241,9 @@ func applySubtitleSelection(plan *domain.EncodePlan, subtitles *domain.SubtitleS
 	if subtitles != nil {
 		plan.SubtitleSelectionApplied = true
 		plan.SubtitleStreamIndexes = append([]int(nil), subtitles.StreamIndexes...)
+		// Only an applied selection has files: the options of a file's track
+		// name it by its place behind the input's own subtitle tracks.
+		plan.SubtitleFiles = append([]domain.SubtitleFile(nil), subtitles.Files...)
 	}
 }
 
@@ -248,14 +258,20 @@ func Args(plan domain.EncodePlan) []string {
 	args = append(args, deviceArgs(plan)...)
 	args = append(args, inputArgs(plan)...)
 	args = append(args, "-i", plan.InputPath)
+	for _, file := range plan.SubtitleFiles {
+		// The demuxer is named, so ffmpeg reads the file as the subtitle
+		// format its extension says and as nothing else.
+		args = append(args, "-f", file.Format, "-i", file.Path)
+	}
 	args = append(args, mapArgs(plan)...)
 	args = append(args, videoOutputArgs(plan, videoFilter(plan))...)
 	args = append(args, audioArgs(plan)...)
-	args = append(args, subtitleArgs()...)
+	args = append(args, subtitleArgs(plan)...)
 	if plan.MetadataMode == domain.MetadataModeStrip {
 		args = append(args, stripMetadataArgs(plan)...)
 	}
 	args = append(args, trackTitleArgs(plan)...)
+	args = append(args, subtitleFileArgs(plan)...)
 	args = append(args, anvilMetadataArgs()...)
 	if plan.AttachmentMode == domain.MetadataModeStrip {
 		args = append(args, "-dn")
@@ -379,6 +395,9 @@ func stripMetadataArgs(plan domain.EncodePlan) []string {
 	for _, track := range plan.TrackLanguages {
 		args = append(args, "-metadata:s:"+track.Type+":"+strconv.Itoa(track.Index), "language="+track.Language)
 	}
+	for _, tag := range plan.SubtitleFileTags {
+		args = append(args, "-metadata:s:s:"+strconv.Itoa(tag.Index), marker.TagSubtitleFile+"="+tag.Value)
+	}
 	return args
 }
 
@@ -471,6 +490,7 @@ func buildPlanRequest(job *pipeline.JobContext) BuildPlanRequest {
 		Subtitles:    job.Subtitles,
 		Metadata:     job.Metadata,
 		Probe:        job.Probe,
+		Processed:    job.ProcessedInput != "",
 	}
 }
 
@@ -598,6 +618,11 @@ func mapArgs(plan domain.EncodePlan) []string {
 		for _, streamIndex := range plan.SubtitleStreamIndexes {
 			args = append(args, "-map", "0:"+strconv.Itoa(streamIndex))
 		}
+		// Each subtitle file is an input of its own, behind the media file,
+		// and holds one stream.
+		for input := range plan.SubtitleFiles {
+			args = append(args, "-map", strconv.Itoa(input+1)+":0")
+		}
 	} else {
 		args = append(args, "-map", "0:s?")
 	}
@@ -683,8 +708,57 @@ func qualityArgs(plan domain.EncodePlan) []string {
 	return args
 }
 
-func subtitleArgs() []string {
-	return []string{"-c:s", "copy"}
+// subtitleFileCodec is the codec a subtitle file's track is written in.
+// Matroska players read WebVTT poorly, and the text converts to SubRip
+// without loss of anything a player shows; every other format is copied.
+func subtitleFileCodec(file domain.SubtitleFile) string {
+	if file.Codec == "webvtt" {
+		return "subrip"
+	}
+	return file.Codec
+}
+
+func subtitleArgs(plan domain.EncodePlan) []string {
+	args := []string{"-c:s", "copy"}
+	for position, file := range plan.SubtitleFiles {
+		if codec := subtitleFileCodec(file); codec != file.Codec {
+			args = append(args, "-c:s:"+strconv.Itoa(len(plan.SubtitleStreamIndexes)+position), codec)
+		}
+	}
+	return args
+}
+
+// subtitleFileArgs describes the track of every subtitle file: the language
+// and the kind its name states, and the mark that names the file
+// (marker.TagSubtitleFile). A file carries no stream tags of its own, so
+// these hold whether or not the plan strips metadata.
+//
+// The disposition is always given. ffmpeg would otherwise pick a default
+// track itself, and a file is the default only when its name says so.
+func subtitleFileArgs(plan domain.EncodePlan) []string {
+	var args []string
+	for position, file := range plan.SubtitleFiles {
+		track := "s:" + strconv.Itoa(len(plan.SubtitleStreamIndexes)+position)
+		if file.Language != "" {
+			args = append(args, "-metadata:s:"+track, "language="+language.Bibliographic(file.Language))
+		}
+		args = append(args, "-metadata:s:"+track, marker.TagSubtitleFile+"="+marker.SubtitleFileMark(file.Slot, file.Hash))
+		var disposition []string
+		if file.Default {
+			disposition = append(disposition, "default")
+		}
+		if file.Forced {
+			disposition = append(disposition, "forced")
+		}
+		if file.HearingImpaired {
+			disposition = append(disposition, "hearing_impaired")
+		}
+		if len(disposition) == 0 {
+			disposition = []string{"0"}
+		}
+		args = append(args, "-disposition:"+track, strings.Join(disposition, "+"))
+	}
+	return args
 }
 
 func trackTitleArgs(plan domain.EncodePlan) []string {
@@ -745,6 +819,13 @@ func standardizedTrackTitles(plan domain.EncodePlan, probe *domain.ProbeResult) 
 	for outputIndex, stream := range selectedSubtitleStreams(plan, probe.Streams) {
 		titles = appendTrackTitle(titles, "s", outputIndex, subtitleTrackTitle(stream))
 	}
+	for position, file := range plan.SubtitleFiles {
+		titles = appendTrackTitle(titles, "s", len(plan.SubtitleStreamIndexes)+position, subtitleTrackTitle(domain.MediaStream{
+			Codec:       subtitleFileCodec(file),
+			Language:    file.Language,
+			Disposition: map[string]bool{"forced": file.Forced, "hearing_impaired": file.HearingImpaired},
+		}))
+	}
 	return titles
 }
 
@@ -789,6 +870,23 @@ func strippedTrackLanguages(plan domain.EncodePlan, probe *domain.ProbeResult) [
 	add("a", selectedAudioStreams(plan, probe.Streams))
 	add("s", selectedSubtitleStreams(plan, probe.Streams))
 	return languages
+}
+
+// strippedSubtitleFileTags lists the mark of every kept subtitle track an
+// earlier job embedded from a file, for a plan that strips metadata. The
+// mark is anvil's own record, like the processed tag: without it a newer
+// file of the same name would join the track instead of replacing it.
+func strippedSubtitleFileTags(plan domain.EncodePlan, probe *domain.ProbeResult) []domain.SubtitleFileTag {
+	if plan.MetadataMode != domain.MetadataModeStrip || probe == nil {
+		return nil
+	}
+	var tags []domain.SubtitleFileTag
+	for index, stream := range selectedSubtitleStreams(plan, probe.Streams) {
+		if slot, hash, ok := marker.SubtitleFile(stream); ok {
+			tags = append(tags, domain.SubtitleFileTag{Index: index, Value: marker.SubtitleFileMark(slot, hash)})
+		}
+	}
+	return tags
 }
 
 func appendTrackTitle(titles []domain.TrackTitle, typ string, index int, title string) []domain.TrackTitle {

@@ -9,14 +9,25 @@ import (
 
 	"github.com/zekurio/anvil/pkg/domain"
 	"github.com/zekurio/anvil/pkg/language"
+	"github.com/zekurio/anvil/pkg/marker"
 	"github.com/zekurio/anvil/pkg/pipeline"
+	"github.com/zekurio/anvil/pkg/sidecar"
 )
 
 const OriginalLanguageToken = "orig"
 
 type Selector struct{}
 
-func (Selector) Select(probe *domain.ProbeResult, profile domain.SubtitleProfile, metadata domain.JobMetadata) (domain.SubtitleSelection, error) {
+// Select decides which subtitle tracks of the input a job keeps. files is
+// what the job decided about the subtitle files beside the input
+// (sidecar.Inspector), and the zero value for a profile that embeds none.
+//
+// Under a profile that embeds subtitle files, a track an earlier job embedded
+// from a file is not judged by the rules for the input's own tracks, as the
+// file itself was not: it stays, unless a newer file of the same name takes
+// its place. A language such a track or a file brings is not missing, and
+// satisfies a language list that no track of the input matches.
+func (Selector) Select(probe *domain.ProbeResult, profile domain.SubtitleProfile, metadata domain.JobMetadata, files sidecar.Selection) (domain.SubtitleSelection, error) {
 	if probe == nil {
 		return domain.SubtitleSelection{}, errors.New("subtitle selection requires probe result")
 	}
@@ -25,33 +36,70 @@ func (Selector) Select(probe *domain.ProbeResult, profile domain.SubtitleProfile
 	selection := domain.SubtitleSelection{
 		OriginalLanguage: language.Normalize(metadata.OriginalLanguage),
 		LanguagesToKeep:  resolvedLanguages(requested),
+		Files:            files.Embed,
+		SeenFiles:        files.Seen,
 	}
 	decision := domain.StreamSelectionDecision{
 		Kind:               domain.StreamKindSubtitle,
 		OriginalLanguage:   selection.OriginalLanguage,
 		RequestedLanguages: configuredLanguages(profile.LanguagesToKeep),
 		ResolvedLanguages:  selection.LanguagesToKeep,
+		Files:              files.Decisions,
 	}
 	// Every path below fills in this one record, including the fail_job
 	// fallback that also returns an error.
 	selection.Decision = &decision
+	// brought are the languages the subtitle files add, and further down the
+	// ones the tracks embedded from files hold.
+	brought := make([]domain.StreamDecision, 0, len(files.Embed))
+	for _, file := range files.Embed {
+		brought = append(brought, domain.StreamDecision{ResolvedLanguage: file.Language})
+	}
+	missing := func(judged []domain.StreamDecision) []string {
+		return domain.MissingRequestedLanguages(selection.LanguagesToKeep, append(slices.Clone(judged), brought...))
+	}
 	if len(subtitleStreams) == 0 {
 		decision.Rule = domain.StreamSelectionRuleNoStreams
 		// Every requested language is trivially missing when the source has no
 		// subtitles at all; report it so the warning fires here too.
-		decision.MissingLanguages = domain.MissingRequestedLanguages(selection.LanguagesToKeep, nil)
+		decision.MissingLanguages = missing(nil)
 		return selection, nil
 	}
 	decision.Streams = make([]domain.StreamDecision, 0, len(subtitleStreams))
-	for _, stream := range subtitleStreams {
+	keep := func(position int, reason domain.StreamDecisionReason) {
+		decision.Streams[position].Kept = true
+		decision.Streams[position].Reason = reason
+		// The tracks are judged in groups, and written in the order of the
+		// input.
+		selection.StreamIndexes = append(selection.StreamIndexes, subtitleStreams[position].Index)
+		slices.Sort(selection.StreamIndexes)
+	}
+	// own are the positions of the tracks the rules below judge.
+	own := make([]int, 0, len(subtitleStreams))
+	for position, stream := range subtitleStreams {
 		record := domain.NewStreamDecision(stream)
 		record.ResolvedLanguage = streamLanguage(stream.Language, selection.OriginalLanguage, profile.UnknownAsOriginal)
 		decision.Streams = append(decision.Streams, record)
+		_, _, fromFile := marker.SubtitleFile(stream)
+		switch {
+		case !profile.Files.Embed || !fromFile:
+			own = append(own, position)
+		case slices.Contains(files.Replaced, stream.Index):
+			decision.Streams[position].Reason = domain.StreamDroppedReplacedByFile
+		default:
+			keep(position, domain.StreamKeptEmbeddedFile)
+			brought = append(brought, record)
+		}
+	}
+	if len(own) == 0 {
+		decision.Rule = domain.StreamSelectionRuleNoStreams
+		decision.MissingLanguages = missing(nil)
+		return selection, nil
 	}
 	if profile.RemoveAll {
 		decision.Rule = domain.StreamSelectionRuleRemoveAll
-		for i := range decision.Streams {
-			decision.Streams[i].Reason = domain.StreamDroppedRemoveAll
+		for _, position := range own {
+			decision.Streams[position].Reason = domain.StreamDroppedRemoveAll
 		}
 		return selection, nil
 	}
@@ -59,24 +107,19 @@ func (Selector) Select(probe *domain.ProbeResult, profile domain.SubtitleProfile
 	// candidates are the positions the remaining rules judge. Image-based
 	// tracks leave before any of them, so neither a disabled cleanup nor a
 	// fallback can bring one back.
-	candidates := make([]int, 0, len(subtitleStreams))
-	judged := make([]domain.StreamDecision, 0, len(subtitleStreams))
-	for i, stream := range subtitleStreams {
-		if profile.DropBitmap && bitmap(stream) {
-			decision.Streams[i].Reason = domain.StreamDroppedBitmap
+	candidates := make([]int, 0, len(own))
+	judged := make([]domain.StreamDecision, 0, len(own))
+	for _, position := range own {
+		if profile.DropBitmap && bitmap(subtitleStreams[position]) {
+			decision.Streams[position].Reason = domain.StreamDroppedBitmap
 			continue
 		}
-		candidates = append(candidates, i)
-		judged = append(judged, decision.Streams[i])
-	}
-	keep := func(position int, reason domain.StreamDecisionReason) {
-		decision.Streams[position].Kept = true
-		decision.Streams[position].Reason = reason
-		selection.StreamIndexes = append(selection.StreamIndexes, subtitleStreams[position].Index)
+		candidates = append(candidates, position)
+		judged = append(judged, decision.Streams[position])
 	}
 	if len(candidates) == 0 {
 		decision.Rule = domain.StreamSelectionRuleBitmapOnly
-		decision.MissingLanguages = domain.MissingRequestedLanguages(selection.LanguagesToKeep, nil)
+		decision.MissingLanguages = missing(nil)
 		return selection, nil
 	}
 	if reason, disabled := cleanupDisabled(profile, metadata, selection); disabled {
@@ -98,6 +141,7 @@ func (Selector) Select(probe *domain.ProbeResult, profile domain.SubtitleProfile
 	}
 
 	wanted := languageSet(selection.LanguagesToKeep)
+	matched := slices.ContainsFunc(brought, func(record domain.StreamDecision) bool { return wanted[record.ResolvedLanguage] })
 	for _, position := range candidates {
 		stream := subtitleStreams[position]
 		record := &decision.Streams[position]
@@ -112,11 +156,12 @@ func (Selector) Select(probe *domain.ProbeResult, profile domain.SubtitleProfile
 			record.Reason = domain.StreamDroppedCommentary
 		default:
 			keep(position, keepReason(*record, requested, selection.OriginalLanguage))
+			matched = true
 		}
 	}
 	// A language that only exists as a dropped image-based track is missing.
-	decision.MissingLanguages = domain.MissingRequestedLanguages(selection.LanguagesToKeep, judged)
-	if len(selection.StreamIndexes) > 0 {
+	decision.MissingLanguages = missing(judged)
+	if matched {
 		decision.Rule = domain.StreamSelectionRuleLanguageFilter
 		return selection, nil
 	}
@@ -148,27 +193,51 @@ func bitmap(stream domain.MediaStream) bool {
 	}
 }
 
+// Block is the subtitle-cleanup step: it decides which subtitle tracks of
+// the input stay, and which subtitle files beside it become tracks.
 type Block struct {
 	Selector Selector
+	// Files inspects the subtitle files beside the input. Its zero value
+	// runs the real ffprobe.
+	Files sidecar.Inspector
 }
 
 func (Block) Name() string {
 	return "subtitle-cleanup"
 }
 
-func (b Block) Run(_ context.Context, job *pipeline.JobContext) error {
-	selection, err := b.Selector.Select(job.Probe, job.Profile.Subtitles, job.Metadata)
-	if err != nil && selection.Decision == nil {
+func (b Block) Run(ctx context.Context, job *pipeline.JobContext) error {
+	var files sidecar.Selection
+	if job.Profile.Subtitles.Files.Embed {
+		found, err := b.Files.Select(ctx, job.Profile.Subtitles.Files, job.InputPath, job.Probe)
+		if err != nil {
+			return fmt.Errorf("inspect the subtitle files beside the input: %w", err)
+		}
+		files = found
+	}
+	selection, err := b.Selector.Select(job.Probe, job.Profile.Subtitles, job.Metadata, files)
+	if selection.Decision == nil {
 		return err
+	}
+	if job.ProcessedInput != "" {
+		selection.Decision.Rule = domain.StreamSelectionRuleProcessed
+		if len(selection.Files) == 0 {
+			// Nothing to add leaves nothing to do. What was decided about
+			// each file is still put on record: it is the only place that
+			// says why a file beside the video is not in it.
+			if len(files.Seen) > 0 {
+				job.Subtitles = &selection
+				pipeline.LogStreamSelection(job, *selection.Decision)
+			}
+			return pipeline.ErrProcessedInput
+		}
 	}
 	// A fail_job fallback returns both a decision and an error. The decision is
 	// attached anyway because it is the only record of why nothing matched, and
 	// the pipeline aborts on the returned error before any later block can read
 	// the empty selection.
 	job.Subtitles = &selection
-	if selection.Decision != nil {
-		pipeline.LogStreamSelection(job, *selection.Decision)
-	}
+	pipeline.LogStreamSelection(job, *selection.Decision)
 	return err
 }
 

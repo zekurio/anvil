@@ -61,19 +61,22 @@ type AttemptStreamSelection struct {
 }
 
 type PublishOperationDetail struct {
-	Kind                string               `json:"kind"`
-	Mode                string               `json:"mode"`
-	Stage               string               `json:"stage"`
-	ArtifactPath        string               `json:"artifact_path"`
-	DestinationPath     string               `json:"destination_path"`
-	CleanupSourcePath   string               `json:"cleanup_source_path,omitempty"`
-	CleanupEntries      []CleanupEntryDetail `json:"cleanup_entries,omitempty"`
-	CleanupDirectories  []string             `json:"cleanup_directories,omitempty"`
-	BackupPath          string               `json:"backup_path,omitempty"`
-	ArtifactSizeBytes   int64                `json:"artifact_size_bytes"`
-	DigestAlgorithm     string               `json:"digest_algorithm,omitempty"`
-	ConflictDescription string               `json:"conflict_description,omitempty"`
-	UpdatedAt           time.Time            `json:"updated_at"`
+	Kind               string               `json:"kind"`
+	Mode               string               `json:"mode"`
+	Stage              string               `json:"stage"`
+	ArtifactPath       string               `json:"artifact_path"`
+	DestinationPath    string               `json:"destination_path"`
+	CleanupSourcePath  string               `json:"cleanup_source_path,omitempty"`
+	CleanupEntries     []CleanupEntryDetail `json:"cleanup_entries,omitempty"`
+	CleanupDirectories []string             `json:"cleanup_directories,omitempty"`
+	// CleanupSubtitleFiles lists the subtitle files the result holds as
+	// tracks, which the operation deletes once the result is published.
+	CleanupSubtitleFiles []string  `json:"cleanup_subtitle_files,omitempty"`
+	BackupPath           string    `json:"backup_path,omitempty"`
+	ArtifactSizeBytes    int64     `json:"artifact_size_bytes"`
+	DigestAlgorithm      string    `json:"digest_algorithm,omitempty"`
+	ConflictDescription  string    `json:"conflict_description,omitempty"`
+	UpdatedAt            time.Time `json:"updated_at"`
 }
 
 // CleanupEntryDetail identifies package residue the publish journal will

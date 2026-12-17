@@ -1696,7 +1696,8 @@ func TestMigrationToVersion11(t *testing.T) {
 		`ALTER TABLE libraries_v10 RENAME TO libraries`,
 		`CREATE INDEX libraries_flow_idx ON libraries(flow_id)`,
 		`CREATE INDEX libraries_arr_idx ON libraries(arr_name) WHERE arr_name IS NOT NULL`,
-		`UPDATE schema_migrations SET version = 10 WHERE version = 11`,
+		`ALTER TABLE media_assets DROP COLUMN subtitle_files`,
+		`UPDATE schema_migrations SET version = 10 WHERE version = 12`,
 	} {
 		if _, err := state.db.ExecContext(ctx, statement); err != nil {
 			t.Fatalf("%s: %v", statement, err)

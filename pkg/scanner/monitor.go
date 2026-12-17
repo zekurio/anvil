@@ -78,6 +78,10 @@ type scanIdentity struct {
 	StableFor      config.Duration
 	PackageMode    string
 	IgnorableGlobs []string
+	// EmbedsSubtitleFiles changes with the library's flow, not with the
+	// library: a flow that starts to embed subtitle files makes every scan
+	// look for them.
+	EmbedsSubtitleFiles bool
 }
 
 func scanIdentityOf(library config.LibraryConfig) scanIdentity {
@@ -88,6 +92,8 @@ func scanIdentityOf(library config.LibraryConfig) scanIdentity {
 		StableFor:      library.StableFor,
 		PackageMode:    library.PackageMode,
 		IgnorableGlobs: library.IgnorableGlobs,
+
+		EmbedsSubtitleFiles: library.EmbedsSubtitleFiles,
 	}
 }
 
