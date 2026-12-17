@@ -62,6 +62,13 @@ func LogStreamSelection(job *JobContext, decision domain.StreamSelectionDecision
 		"dropped_indexes", decision.DroppedIndexes(),
 		"streams", decision.StreamSummaries(),
 	)...)
+	if len(decision.Files) > 0 {
+		files := make([]string, 0, len(decision.Files))
+		for _, file := range decision.Files {
+			files = append(files, file.Name+": "+file.Outcome())
+		}
+		slog.Info("subtitle files decided", append(base, "files", files)...)
+	}
 	if len(decision.MissingLanguages) > 0 {
 		slog.Warn("stream selection requested language missing from source", append(base,
 			"missing_languages", decision.MissingLanguages,

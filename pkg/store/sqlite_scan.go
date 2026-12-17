@@ -63,6 +63,7 @@ func scanMediaAsset(row scanner) (domain.MediaAsset, error) {
 		&asset.Fingerprint.HashValue,
 		&firstSeenAt,
 		&lastSeenAt,
+		&asset.SubtitleFiles,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.MediaAsset{}, ErrNotFound

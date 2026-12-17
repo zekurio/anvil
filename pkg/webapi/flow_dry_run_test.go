@@ -12,6 +12,8 @@ import (
 	"github.com/zekurio/anvil/pkg/domain"
 	"github.com/zekurio/anvil/pkg/ffmpeg"
 	"github.com/zekurio/anvil/pkg/flow"
+	"github.com/zekurio/anvil/pkg/process"
+	"github.com/zekurio/anvil/pkg/sidecar"
 )
 
 func TestFlowDryRun(t *testing.T) {
@@ -273,5 +275,108 @@ func TestFlowDryRunNotesTheOriginalLanguageOnlyWhenItMatters(t *testing.T) {
 	result := want[FlowTest](t, f.send(http.MethodPost, "/api/v1/flows/test", FlowTestRequest{Graph: graph, Path: film}), http.StatusOK)
 	if result.Outcome != flow.OutcomeProcess || strings.Contains(strings.Join(result.Plan, "\n"), "Original language") {
 		t.Fatalf("dry run = %+v, want no original-language note", result)
+	}
+}
+
+// subtitleProbe is ffprobe reading two subtitles from every file it is given.
+type subtitleProbe struct{}
+
+func (subtitleProbe) Run(context.Context, process.Command) (process.Result, error) {
+	return process.Result{Stdout: []byte(`{"streams":[{"codec_type":"subtitle","nb_read_packets":"2"}]}`)}, nil
+}
+
+// A dry run reads the subtitle files beside the file as a job does: the
+// command embeds the ones the flow takes, and the notes say what happens to
+// each.
+func TestFlowDryRunEmbedsSubtitleFiles(t *testing.T) {
+	f := newFixture(t, "", nil)
+	f.server.SubtitleFiles = sidecar.Inspector{Runner: subtitleProbe{}}
+	film := f.writeMedia("Films/film.mkv")
+	for name, content := range map[string]string{
+		"film.en.srt":        "1\n00:00:01,000 --> 00:00:02,000\nHello\n",
+		"film.de.forced.vtt": "WEBVTT\n\n00:01.000 --> 00:02.000\nHallo\n",
+		"film.fr.srt":        "1\n00:00:01,000 --> 00:00:02,000\nBonjour\n",
+		"film.es.srt":        "1\n00:00:01,000 --> 00:00:02,000\nSe\xf1or\n",
+	} {
+		if err := os.WriteFile(filepath.Join(filepath.Dir(film), name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.mediaLibrary("movies", f.defaultFlow().ID)
+	graph := flow.Graph{
+		Nodes: []flow.Node{
+			{ID: "in", Type: "input"},
+			{ID: "files", Type: "subtitles.embed_files", Options: map[string]any{"languages": []string{"eng", "deu", "spa"}}},
+			{ID: "publish", Type: "output.replace"},
+		},
+		Edges: []flow.Edge{{From: "in", To: "files"}, {From: "files", To: "publish"}},
+	}
+	result := want[FlowTest](t, f.send(http.MethodPost, "/api/v1/flows/test", FlowTestRequest{Graph: graph, Path: film}), http.StatusOK)
+	if result.Outcome != flow.OutcomeProcess {
+		t.Fatalf("dry run = %+v", result)
+	}
+	if line := "Subtitles: keep every track; embed the eng, deu, spa subtitle files and delete the files"; !slices.Contains(result.Plan, line) {
+		t.Errorf("plan = %q, want the line %q", result.Plan, line)
+	}
+	command := strings.Join(result.Command, " ")
+	dir := filepath.Dir(film)
+	// Name order: the German file is the second input, the English the third.
+	for _, part := range []string{
+		"-f webvtt -i " + filepath.Join(dir, "film.de.forced.vtt") + " -f srt -i " + filepath.Join(dir, "film.en.srt"),
+		"-map 1:0 -map 2:0",
+		"-c:s copy -c:s:1 subrip",
+		"-metadata:s:s:1 language=ger",
+		"-disposition:s:1 forced",
+		"-metadata:s:s:2 language=eng",
+	} {
+		if !strings.Contains(command, part) {
+			t.Errorf("command lacks %q:\n%s", part, command)
+		}
+	}
+	for _, left := range []string{"film.fr.srt", "film.es.srt"} {
+		if strings.Contains(command, left) {
+			t.Errorf("command reads %s, which the flow leaves alone:\n%s", left, command)
+		}
+	}
+	plan := strings.Join(result.Plan, "\n")
+	for _, note := range []string{
+		"Subtitle file: film.de.forced.vtt — embedded",
+		"Subtitle file: film.en.srt — embedded",
+		"Subtitle file: film.fr.srt — left alone, its language is not listed",
+		"Subtitle file: film.es.srt — left alone, its text is not UTF-8 or UTF-16",
+	} {
+		if !strings.Contains(plan, note) {
+			t.Errorf("plan lacks the note %q:\n%s", note, plan)
+		}
+	}
+
+	// A flow that embeds no files does not look at them.
+	plain := want[FlowTest](t, f.send(http.MethodPost, "/api/v1/flows/test", FlowTestRequest{Graph: flow.Default(), Path: film}), http.StatusOK)
+	if text := strings.Join(plain.Plan, "\n") + strings.Join(plain.Command, " "); strings.Contains(text, ".srt") || strings.Contains(text, "Subtitle file") {
+		t.Errorf("a flow without the node mentions subtitle files: %q, %q", plain.Plan, plain.Command)
+	}
+
+	// check.subtitle_files inspects the sidecars beside the tested file.
+	checkGraph := flow.Graph{
+		Nodes: []flow.Node{
+			{ID: "in", Type: "input"},
+			{ID: "has-de", Type: "check.subtitle_files", Options: map[string]any{"languages": []string{"deu"}}},
+			{ID: "out", Type: "output.replace"},
+			{ID: "skip", Type: "output.skip"},
+		},
+		Edges: []flow.Edge{
+			{From: "in", Port: 0, To: "has-de"},
+			{From: "has-de", Port: 0, To: "out"},
+			{From: "has-de", Port: 1, To: "skip"},
+		},
+	}
+	checked := want[FlowTest](t, f.send(http.MethodPost, "/api/v1/flows/test", FlowTestRequest{Graph: checkGraph, Path: film}), http.StatusOK)
+	if checked.Outcome != flow.OutcomeProcess {
+		t.Fatalf("check.subtitle_files dry run = %+v, want process", checked)
+	}
+	lonely := f.writeMedia("Films/lonely.mkv")
+	skipped := want[FlowTest](t, f.send(http.MethodPost, "/api/v1/flows/test", FlowTestRequest{Graph: checkGraph, Path: lonely}), http.StatusOK)
+	if skipped.Outcome != flow.OutcomeSkip {
+		t.Fatalf("check.subtitle_files dry run without files = %+v, want skip", skipped)
 	}
 }

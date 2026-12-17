@@ -28,6 +28,12 @@ type JobContext struct {
 	Profile        domain.Profile
 	Resources      domain.ResourceAllocation
 	Metadata       domain.JobMetadata
+	// ProcessedInput says why the input is a file anvil already produced,
+	// and is empty for any other input and for a job an operator forced. The
+	// worker sets it before the flow step. Such a file is never encoded
+	// again: the flow step narrows the profile to what may still happen to
+	// it, and a step that finds nothing left returns ErrProcessedInput.
+	ProcessedInput string
 	InputPath      string
 	// DestinationPath is the final publish path planned by the stage step;
 	// OutputPath is the temporary name the artifact is written to (see
@@ -42,6 +48,9 @@ type JobContext struct {
 	// what the library says now: the library may have been edited between a
 	// publish that was interrupted and the attempt that finished it.
 	SourceMediaRemoved bool
+	// SubtitleFileCleanup is set by the publish step: what became of each
+	// subtitle file the journaled operation was to delete.
+	SubtitleFileCleanup []domain.SubtitleFileCleanup
 
 	Probe      *domain.ProbeResult
 	Audio      *domain.AudioSelection
@@ -57,6 +66,11 @@ type JobContext struct {
 // step as finished, not failed, and returns the error so the caller can tell
 // what stopped the run.
 var ErrStop = errors.New("pipeline stopped by a step")
+
+// ErrProcessedInput stops the pipeline of a job whose input anvil already
+// produced (JobContext.ProcessedInput) once a step finds nothing left to do
+// to it. The job is then skipped, with ProcessedInput as its reason.
+var ErrProcessedInput = fmt.Errorf("anvil already processed the input and nothing is left to do: %w", ErrStop)
 
 // NewJobContext starts a job context for one occurrence of a library's media.
 // The input path follows from the library root and the occurrence paths.

@@ -568,6 +568,113 @@ func checkAudioChannelsNode() nodeDef {
 	}
 }
 
+func checkSubtitleFilesNode() nodeDef {
+	return nodeDef{
+		NodeType: NodeType{
+			ID:          typeCheckSubtitleFiles,
+			Kind:        KindCondition,
+			Group:       groupInspect,
+			Label:       "Check subtitle files",
+			Description: "Branches on whether supported subtitle files sit beside the video.",
+			Outputs:     conditionOutputs(),
+			Sections: []Section{{Title: "Condition", Fields: []Field{{
+				Key:         "languages",
+				Label:       "Languages",
+				Type:        FieldStringList,
+				Tokens:      true,
+				Hint:        "Tags such as eng or deu, matched against the language in the file name. Empty matches any valid subtitle file.",
+				Default:     []string{},
+				Mono:        true,
+				Placeholder: "eng",
+			}}}},
+		},
+		check: checkSubtitleFileLanguages,
+		warn:  warnSubtitleFileLanguages,
+		summary: func(o options) string {
+			languages := cleanList(o.list("languages"))
+			if len(languages) == 0 {
+				return "has subtitle files"
+			}
+			return "subtitle files in " + strings.Join(languages, ", ")
+		},
+		test: func(o options, facts Facts) (bool, string) {
+			if len(facts.SubtitleFiles) == 0 {
+				return false, "no subtitle files beside the video"
+			}
+			var valid []SubtitleFileFact
+			var invalidNames []string
+			for _, file := range facts.SubtitleFiles {
+				if file.Valid {
+					valid = append(valid, file)
+				} else {
+					invalidNames = append(invalidNames, file.Name)
+				}
+			}
+			if len(valid) == 0 {
+				if len(invalidNames) == 1 {
+					return false, "subtitle file name is not recognized: " + invalidNames[0]
+				}
+				return false, "subtitle file names are not recognized: " + strings.Join(invalidNames, ", ")
+			}
+			wantedList := cleanList(o.list("languages"))
+			if len(wantedList) == 0 {
+				names := make([]string, 0, len(valid))
+				for _, file := range valid {
+					names = append(names, file.Name)
+				}
+				if len(names) == 1 {
+					return true, "subtitle file is " + names[0]
+				}
+				return true, "subtitle files are " + strings.Join(names, ", ")
+			}
+			wanted := make([]string, 0, len(wantedList))
+			for _, entry := range wantedList {
+				if code := language.Normalize(entry); code != "" {
+					wanted = append(wanted, code)
+				}
+			}
+			matched := false
+			var found []string
+			for _, file := range valid {
+				tag := language.Normalize(file.Language)
+				matched = matched || (tag != "" && slices.Contains(wanted, tag))
+				if tag == "" {
+					tag = "und"
+				}
+				if !slices.Contains(found, tag) {
+					found = append(found, tag)
+				}
+			}
+			reason := "subtitle file languages are " + strings.Join(found, ", ")
+			if len(found) == 1 {
+				reason = "subtitle file language is " + found[0]
+			}
+			return matched, reason
+		},
+	}
+}
+
+func checkSubtitleFileLanguages(o options) []optionProblem {
+	if problems := blankEntries(o, "languages"); problems != nil {
+		return problems
+	}
+	// A file says its language in its name. The original language
+	// of the film is a fact about the film, which no name carries.
+	if slices.Contains(cleanList(o.list("languages")), originalLanguageToken) {
+		return []optionProblem{{Field: "languages", Message: "Subtitle files are chosen by the language in their name, so orig is not available here. Enter tags such as eng or deu."}}
+	}
+	return nil
+}
+
+func warnSubtitleFileLanguages(o options) []optionProblem {
+	for _, entry := range cleanList(o.list("languages")) {
+		if _, known := language.Code(entry); !known {
+			return []optionProblem{{Field: "languages", Message: fmt.Sprintf("%q is not a language anvil knows, so no file matches it. Enter a tag such as eng or deu.", entry)}}
+		}
+	}
+	return nil
+}
+
 // channelCount reads a channel-layout choice. The only layouts offered are
 // stereo ("2") and 5.1 ("6").
 func channelCount(value string) int {

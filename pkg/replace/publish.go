@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/zekurio/anvil/pkg/domain"
 	"github.com/zekurio/anvil/pkg/marker"
 	"github.com/zekurio/anvil/pkg/pipeline"
+	"github.com/zekurio/anvil/pkg/sidecar"
 )
 
 type PublishStage string
@@ -50,6 +52,14 @@ type CleanupEntry struct {
 	Identity FileIdentity `json:"identity"`
 }
 
+// SubtitleFileEntry is a subtitle file the artifact holds as a track, which
+// the operation deletes once the artifact is published. Hash is the SHA-256
+// of the content the track was made from.
+type SubtitleFileEntry struct {
+	Path string `json:"path"`
+	Hash string `json:"hash"`
+}
+
 type PublishOperation struct {
 	JobID              domain.JobID   `json:"job_id"`
 	Kind               string         `json:"kind"`
@@ -65,10 +75,14 @@ type PublishOperation struct {
 	IgnorableGlobs     []string       `json:"ignorable_globs,omitempty"`
 	CleanupEntries     []CleanupEntry `json:"cleanup_entries,omitempty"`
 	CleanupDirectories []CleanupEntry `json:"cleanup_directories,omitempty"`
-	ArtifactIdentity   FileIdentity   `json:"artifact_identity"`
-	CleanupIdentity    *FileIdentity  `json:"cleanup_identity,omitempty"`
-	DigestAlgorithm    string         `json:"digest_algorithm,omitempty"`
-	DigestValue        string         `json:"digest_value,omitempty"`
+	// CleanupSubtitleFiles are deleted after the source is dealt with and
+	// before any directory is pruned. Unlike every other recorded path, one
+	// that changed is no conflict: it is left where it is.
+	CleanupSubtitleFiles []SubtitleFileEntry `json:"cleanup_subtitle_files,omitempty"`
+	ArtifactIdentity     FileIdentity        `json:"artifact_identity"`
+	CleanupIdentity      *FileIdentity       `json:"cleanup_identity,omitempty"`
+	DigestAlgorithm      string              `json:"digest_algorithm,omitempty"`
+	DigestValue          string              `json:"digest_value,omitempty"`
 	// ContentSample is the marker.Sample hash of the artifact, taken when
 	// the operation is prepared; its size is ArtifactIdentity.SizeBytes.
 	// The completed job copies it into the published outputs ledger, which
@@ -105,6 +119,7 @@ const (
 	BoundaryDestinationMode    PublishBoundary = "destination_mode"
 	BoundaryArtifactRemoved    PublishBoundary = "artifact_removed"
 	BoundarySourceRemoved      PublishBoundary = "source_removed"
+	BoundarySubtitleFiles      PublishBoundary = "subtitle_files_removed"
 	BoundaryDirectoriesPruned  PublishBoundary = "directories_pruned"
 	BoundaryBackupRemoved      PublishBoundary = "backup_removed"
 	BoundarySourceCleaned      PublishBoundary = "source_cleaned"
@@ -246,7 +261,7 @@ func (m Manager) resume(ctx context.Context, job *pipeline.JobContext, op Publis
 		}
 	}
 	if op.Stage == PublishStagePublished {
-		if err := m.cleanup(ctx, &op); err != nil {
+		if err := m.cleanup(ctx, job, &op); err != nil {
 			return "", pendingUnlessConflict(err)
 		}
 	}
@@ -388,7 +403,7 @@ func (m Manager) prepareReplacement(ctx context.Context, op *PublishOperation) (
 	return false, nil
 }
 
-func (m Manager) cleanup(ctx context.Context, op *PublishOperation) error {
+func (m Manager) cleanup(ctx context.Context, job *pipeline.JobContext, op *PublishOperation) error {
 	if op.SetHandoffModes {
 		// The importer may already have taken the published file: a
 		// download destination is handed off precisely so that it moves on.
@@ -418,6 +433,18 @@ func (m Manager) cleanup(ctx context.Context, op *PublishOperation) error {
 		}
 		if err := m.removeRecorded(ctx, op, op.CleanupSourcePath, *op.CleanupIdentity,
 			"cleanup source identity changed", "remove source media after handoff", BoundarySourceRemoved); err != nil {
+			return err
+		}
+	}
+	if len(op.CleanupSubtitleFiles) > 0 {
+		outcome, err := m.cleanupSubtitleFiles(ctx, op)
+		if job != nil {
+			job.SubtitleFileCleanup = outcome
+		}
+		if err != nil {
+			return err
+		}
+		if err := m.boundary(BoundarySubtitleFiles); err != nil {
 			return err
 		}
 	}
@@ -510,7 +537,64 @@ func (m Manager) replacementOperation(job *pipeline.JobContext) (PublishOperatio
 	op.CleanupSourcePath = job.InputPath
 	op.CleanupIdentity = &originalIdentity
 	op.CleanupBackup = true
+	op.CleanupSubtitleFiles = subtitleFileEntries(job)
 	return op, nil
+}
+
+// subtitleFileEntries lists the subtitle files a publish deletes: the ones
+// the job embedded, unless the flow keeps them, and of those only the ones
+// the validation found in the artifact as tracks. A file is never deleted
+// on the strength of a plan alone.
+func subtitleFileEntries(job *pipeline.JobContext) []SubtitleFileEntry {
+	if job.Subtitles == nil || job.Validation == nil || job.Profile.Subtitles.Files.KeepFiles {
+		return nil
+	}
+	var entries []SubtitleFileEntry
+	for _, file := range job.Subtitles.Files {
+		if slices.Contains(job.Validation.EmbeddedSubtitleFiles, marker.SubtitleFileMark(file.Slot, file.Hash)) {
+			entries = append(entries, SubtitleFileEntry{Path: file.Path, Hash: file.Hash})
+		}
+	}
+	return entries
+}
+
+// cleanupSubtitleFiles deletes the subtitle files the published artifact
+// holds as tracks, each only while its content is still what was embedded.
+//
+// A file that changed, went away, or cannot be deleted stays where it is and
+// is no conflict, unlike every other path the journal records. The published
+// file is complete without it, and a subtitle manager may rewrite its file
+// at any moment. The next scan sees what is left and queues the video again.
+func (m Manager) cleanupSubtitleFiles(ctx context.Context, op *PublishOperation) ([]domain.SubtitleFileCleanup, error) {
+	outcome := make([]domain.SubtitleFileCleanup, 0, len(op.CleanupSubtitleFiles))
+	for _, entry := range op.CleanupSubtitleFiles {
+		// The files of a video lie beside it. Any other path is not one this
+		// package wrote into the journal.
+		if !filepath.IsAbs(entry.Path) || filepath.Dir(filepath.Clean(entry.Path)) != filepath.Dir(filepath.Clean(op.CleanupSourcePath)) {
+			return outcome, m.conflict(ctx, op, fmt.Sprintf("subtitle file %q is not beside the source", entry.Path))
+		}
+		result := domain.SubtitleFileCleanup{Name: filepath.Base(entry.Path)}
+		hash, err := sidecar.ContentHash(entry.Path)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			result.Reason = "it is no longer there"
+		case err != nil:
+			result.Reason = fmt.Sprintf("it cannot be read: %v", err)
+		case hash != entry.Hash:
+			result.Reason = "its content changed after it was embedded"
+		default:
+			if err := os.Remove(entry.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				result.Reason = fmt.Sprintf("it cannot be deleted: %v", err)
+				break
+			}
+			if err := syncDir(filepath.Dir(entry.Path)); err != nil {
+				return outcome, fmt.Errorf("sync directory after removing subtitle file %q: %w", entry.Path, err)
+			}
+			result.Deleted = true
+		}
+		outcome = append(outcome, result)
+	}
+	return outcome, nil
 }
 
 func (m Manager) handoffOperation(job *pipeline.JobContext) (PublishOperation, error) {
@@ -546,8 +630,19 @@ func (m Manager) handoffOperation(job *pipeline.JobContext) (PublishOperation, e
 		}
 		op.CleanupIdentity = &sourceIdentity
 	}
+	if op.CleanupSource {
+		// A kept source keeps its subtitle files: whoever still needs the
+		// one needs the others.
+		op.CleanupSubtitleFiles = subtitleFileEntries(job)
+	}
 	if op.PruneEmptyDirs {
-		cleanupPlan, err := PlanResidueCleanup(op.PruneRoot, op.CleanupSourcePath, op.IgnorableGlobs)
+		// The subtitle files go before the folders are pruned, so they are
+		// no residue that would keep the folders.
+		embedded := make([]string, 0, len(op.CleanupSubtitleFiles))
+		for _, entry := range op.CleanupSubtitleFiles {
+			embedded = append(embedded, filepath.Base(entry.Path))
+		}
+		cleanupPlan, err := PlanResidueCleanup(op.PruneRoot, op.CleanupSourcePath, op.IgnorableGlobs, embedded...)
 		if err != nil {
 			return PublishOperation{}, fmt.Errorf("plan handoff residue cleanup: %w", err)
 		}
@@ -722,6 +817,11 @@ func samePublishIntent(existing, intended PublishOperation) bool {
 	intended.CreatedAt = time.Time{}
 	existing.UpdatedAt = time.Time{}
 	intended.UpdatedAt = time.Time{}
+	// Which subtitle files go follows from the journaled artifact, like its
+	// identity: they are the ones it holds as tracks, whatever lies beside
+	// the source by now.
+	existing.CleanupSubtitleFiles = nil
+	intended.CleanupSubtitleFiles = nil
 	return reflect.DeepEqual(existing, intended)
 }
 

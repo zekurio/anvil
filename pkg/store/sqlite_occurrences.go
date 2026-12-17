@@ -199,11 +199,11 @@ func insertAssetOccurrenceTx(ctx context.Context, tx *sql.Tx, asset domain.Media
 	result, err := tx.ExecContext(ctx, `
 INSERT INTO media_assets (
 	source_id, relative_path, generation, is_current, role, status, size_bytes, mod_time,
-	hash_algorithm, hash_value, first_seen_at, last_seen_at, updated_at
-) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	hash_algorithm, hash_value, first_seen_at, last_seen_at, updated_at, subtitle_files
+) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `, int64(asset.SourceID), asset.RelativePath, generation, string(asset.Role), string(asset.Status),
 		asset.Fingerprint.SizeBytes, encodeTimePtr(asset.Fingerprint.ModTime), asset.Fingerprint.HashAlgorithm, asset.Fingerprint.HashValue,
-		encodeTime(asset.FirstSeenAt), encodeTime(asset.LastSeenAt), encodeTime(asset.LastSeenAt))
+		encodeTime(asset.FirstSeenAt), encodeTime(asset.LastSeenAt), encodeTime(asset.LastSeenAt), asset.SubtitleFiles)
 	if err != nil {
 		return domain.MediaAsset{}, fmt.Errorf("insert asset occurrence: %w", err)
 	}

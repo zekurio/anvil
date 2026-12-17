@@ -59,8 +59,15 @@ type MediaAsset struct {
 	Role         MediaAssetRole
 	Status       MediaAssetStatus
 	Fingerprint  FileFingerprint
-	FirstSeenAt  time.Time
-	LastSeenAt   time.Time
+	// SubtitleFiles is the digest (sidecar.Digest) of the subtitle files
+	// beside the asset that its occurrence accounts for: the ones a scan saw
+	// when it recorded the occurrence, or the ones the job that completed it
+	// left behind. A scan that sees a file this does not account for queues
+	// the asset again. It is empty when there are none, and while the
+	// library's flow embeds no subtitle files.
+	SubtitleFiles string
+	FirstSeenAt   time.Time
+	LastSeenAt    time.Time
 }
 
 type FileFingerprint struct {

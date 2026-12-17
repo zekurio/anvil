@@ -2,7 +2,7 @@
 // steps, job states, stream-selection reasons, and the reasons an action left
 // a job alone. Anything not listed here is shown as the daemon wrote it.
 
-import type { FileStatus, JobActionSkip, JobState, PipelineContextDetail, Progress, SkipReason, StreamDecision, StreamSelectionDecision, VideoResult } from "../../api";
+import type { FileStatus, JobActionSkip, JobState, PipelineContextDetail, Progress, SkipReason, StreamDecision, StreamSelectionDecision, SubtitleFileDecision, VideoResult } from "../../api";
 import { formatBitrate, formatPercent, joinDot, plural } from "../../lib/format";
 import type { JobStatus } from "../../ui";
 
@@ -11,9 +11,9 @@ import type { JobStatus } from "../../ui";
 const STEP_LABELS: Record<string, string> = {
   probe: "Probing",
   flow: "Resolving flow",
+  "subtitle-cleanup": "Selecting subtitles",
   "crop-detect": "Detecting crop",
   "audio-cleanup": "Selecting audio",
-  "subtitle-cleanup": "Selecting subtitles",
   stage: "Staging",
   "crf-search": "Searching quality",
   encode: "Encoding",
@@ -87,6 +87,7 @@ const VIDEO_RESULT_LABELS: Record<VideoResult, string | undefined> = {
   copied_by_flow: "Remuxed",
   copied_dolby_vision: "Video kept",
   copied_no_fit: "Video kept",
+  copied_processed: "Subtitles added",
 };
 
 /** What a completed job did with the video, as a sentence. */
@@ -100,6 +101,8 @@ export function videoResultSentence(result: VideoResult): string {
       return "Copied. This Dolby Vision profile has no base layer that plays without the RPU, so a re-encode would show wrong colors.";
     case "copied_no_fit":
       return "Copied. No quality setting met the target within the size limit, so the source video was kept.";
+    case "copied_processed":
+      return "Copied. anvil had already processed this file, so the job only added its subtitle files.";
   }
 }
 
@@ -150,6 +153,8 @@ const DECISION_REASONS: Record<string, string> = {
   sdh: "it is an SDH track",
   remove_all: "the flow removes every subtitle track",
   bitmap: "it is an image-based subtitle",
+  embedded_file: "it came from a subtitle file",
+  replaced_by_file: "a newer subtitle file replaces it",
 };
 
 /** Why one track was kept or dropped, in words; an unknown reason keeps its raw name. */
@@ -166,7 +171,8 @@ export function selectionSummary(decision: StreamSelectionDecision): string {
   const missing = decision.missing_languages?.length ? ` The file has no ${kind} in ${decision.missing_languages.join(", ")}.` : "";
   switch (decision.rule) {
     case "no_streams":
-      return `The file has no ${kind}s.`;
+      // Tracks an earlier job embedded from subtitle files are listed, and are not the file's own.
+      return decision.streams?.length ? "Every subtitle track came from a subtitle file." : `The file has no ${kind}s.`;
     case "cleanup_disabled":
       return `Every ${kind} was kept: ${decision.cleanup_disabled_reason || "stream cleanup was off for this job"}.`;
     case "keep_all":
@@ -183,9 +189,27 @@ export function selectionSummary(decision: StreamSelectionDecision): string {
       return `No ${kind} is in ${list(decision.resolved_languages ?? decision.requested_languages)}, so the first one was kept.`;
     case "fallback_fail_job":
       return `No ${kind} is in ${list(decision.resolved_languages ?? decision.requested_languages)}, and the flow fails the job in that case.`;
+    case "already_processed":
+      return decision.files?.some((file) => file.embedded) ? "anvil had already processed this file, so the job only added its subtitle files." : "anvil had already processed this file, and no subtitle file was left to embed.";
     default:
       return decision.rule;
   }
+}
+
+const FILE_REASONS: Record<string, string> = {
+  embedded: "added as a subtitle track",
+  already_embedded: "the video already holds this file as a track",
+  language_not_requested: "its language is not on the node's list",
+  name_not_understood: "its name is not understood",
+  not_utf8: "its text is not UTF-8 or UTF-16",
+  unreadable: "it cannot be read as subtitles",
+  duplicate: "another file has the same name",
+};
+
+/** Why a subtitle file was embedded or left alone, in words (pkg/domain SubtitleFileDecision.Outcome). */
+export function fileReason(decision: SubtitleFileDecision): string {
+  const reason = FILE_REASONS[decision.reason] ?? decision.reason;
+  return decision.detail ? `${reason} (${decision.detail})` : reason;
 }
 
 const LAYOUTS: Record<number, string> = { 1: "1.0", 2: "2.0", 6: "5.1", 8: "7.1" };

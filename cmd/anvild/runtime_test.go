@@ -10,14 +10,17 @@ import (
 
 	"github.com/zekurio/anvil/pkg/config"
 	"github.com/zekurio/anvil/pkg/ffmpeg"
+	"github.com/zekurio/anvil/pkg/flow"
 	"github.com/zekurio/anvil/pkg/store"
 )
 
-// fakeSnapshotStore holds daemon settings the way the store does and no
-// libraries.
+// fakeSnapshotStore holds daemon settings the way the store does, and the
+// libraries and flows a test gives it.
 type fakeSnapshotStore struct {
 	mu        sync.Mutex
 	overrides config.DaemonOverrides
+	libraries []store.Library
+	flows     []store.Flow
 }
 
 func (s *fakeSnapshotStore) set(overrides config.DaemonOverrides) {
@@ -33,11 +36,15 @@ func (s *fakeSnapshotStore) DaemonSettings(context.Context) (config.DaemonOverri
 }
 
 func (s *fakeSnapshotStore) ListLibraries(context.Context) ([]store.Library, error) {
-	return []store.Library{}, nil
+	return s.libraries, nil
 }
 
 func (s *fakeSnapshotStore) ListArrs(context.Context) ([]store.Arr, error) {
 	return []store.Arr{}, nil
+}
+
+func (s *fakeSnapshotStore) ListFlows(context.Context) ([]store.Flow, error) {
+	return s.flows, nil
 }
 
 func loadFile(t *testing.T, data string, opts options) config.Config {
@@ -198,5 +205,29 @@ func TestReloadReplacesProbeForChangedRenderDevice(t *testing.T) {
 	}
 	if len(started) != 0 {
 		t.Fatal("refresh started a probe with the same render device")
+	}
+}
+
+// A scan cannot read flows, so the snapshot tells it which libraries have a
+// flow that embeds subtitle files.
+func TestSnapshotMarksLibrariesWhoseFlowEmbedsSubtitleFiles(t *testing.T) {
+	embedding := flow.Default()
+	embedding.Nodes = append(embedding.Nodes, flow.Node{ID: "files", Type: "subtitles.embed_files"})
+	state := &fakeSnapshotStore{
+		flows: []store.Flow{{ID: 1, Graph: flow.Default()}, {ID: 2, Graph: embedding}},
+		libraries: []store.Library{
+			{LibraryConfig: config.LibraryConfig{Name: "movies", Path: "/media/movies", FlowID: 1}},
+			{LibraryConfig: config.LibraryConfig{Name: "shows", Path: "/media/shows", FlowID: 2}},
+			{LibraryConfig: config.LibraryConfig{Name: "orphans", Path: "/media/orphans", FlowID: 3}},
+		},
+	}
+	cfg, err := withStoreSnapshot(context.Background(), loadFile(t, "", options{}), state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]bool{"movies": false, "shows": true, "orphans": false} {
+		if got := cfg.Libraries[name].EmbedsSubtitleFiles; got != want {
+			t.Errorf("%s embeds subtitle files = %t, want %t", name, got, want)
+		}
 	}
 }

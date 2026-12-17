@@ -56,6 +56,12 @@ func writeJobShow(out io.Writer, report control.JobShowResponse) error {
 					w.Printf("    %s\n", textout.OrNone(directory))
 				}
 			}
+			if len(operation.CleanupSubtitleFiles) > 0 {
+				w.Printf("  Cleanup subtitle files:\n")
+				for _, file := range operation.CleanupSubtitleFiles {
+					w.Printf("    %s\n", textout.OrNone(file))
+				}
+			}
 			w.Printf("  Backup: %s\n", textout.OrNone(operation.BackupPath))
 			w.Field("Artifact size", textout.Bytes(operation.ArtifactSizeBytes))
 			w.Printf("  Digest: %s\n", textout.OrNone(strings.TrimSpace(operation.DigestAlgorithm)))
@@ -191,6 +197,9 @@ func writeStreamSelection(w *textout.Writer, indent string, decision domain.Stre
 		w.Printf("%s  [%d] %s %s %s %s (%s)\n",
 			indent, stream.Index, textout.OrNone(stream.Language), textout.OrNone(stream.Codec),
 			strconv.Quote(stream.Title), state, stream.Reason)
+	}
+	for _, file := range decision.Files {
+		w.Printf("%s  file %s %s: %s\n", indent, strconv.Quote(file.Name), textout.OrNone(file.Language), file.Outcome())
 	}
 }
 

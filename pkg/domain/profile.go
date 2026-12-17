@@ -187,11 +187,29 @@ type SubtitleProfile struct {
 	KeepCommentary    bool
 	Fallback          StreamFallback
 	UnknownAsOriginal bool
-	// RemoveAll drops every subtitle track and overrides every other field.
+	// RemoveAll drops every subtitle track of the input and overrides every
+	// other field but Files.
 	RemoveAll bool
 	// DropBitmap drops image-based tracks (hdmv_pgs_subtitle, dvd_subtitle,
 	// dvb_subtitle) before the language rules run.
 	DropBitmap bool
+	// Files says what happens to the subtitle files beside the input. The
+	// zero value leaves them alone, and is left out of the encoded profile
+	// so a profile that never mentions them encodes as it always has.
+	Files SubtitleFilePolicy `json:",omitzero"`
+}
+
+// SubtitleFilePolicy embeds the subtitle files beside the input, such as
+// Movie.en.srt beside Movie.mkv, as tracks of the result. The rules for the
+// input's own tracks do not apply to them: a file is there because someone
+// put it there.
+type SubtitleFilePolicy struct {
+	Embed bool
+	// Languages limits the files to these languages; empty takes every file.
+	Languages []string
+	// KeepFiles leaves an embedded file where it is. Without it the publish
+	// step deletes the file once the result holds it.
+	KeepFiles bool
 }
 
 type ValidationPolicy struct {

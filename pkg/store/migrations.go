@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const currentSchemaVersion = 11
+const currentSchemaVersion = 12
 
 // minUpgradableSchemaVersion is the oldest schema version schemaMigrations can
 // still upgrade in place. Anything older predates the migration chain and is
@@ -22,12 +22,13 @@ const minUpgradableSchemaVersion = 5
 // reads, so preflight fails with ErrIncompatibleSchema instead of a raw SQL
 // error from deep inside a query.
 //
-// It is 11 because preflight reads libraries through ListLibraries, and
-// version 11 gave libraries its id primary key and disabled column.
-// Version 10 gave jobs the forced and video_result columns, version 8 added
+// It is 12 because preflight reads asset occurrences, and version 12 gave
+// media_assets its subtitle_files column. Version 11 gave libraries its id
+// primary key and disabled column, which preflight reads through
+// ListLibraries. Version 10 gave jobs the forced and video_result columns, version 8 added
 // the libraries table, and version 9 took its kind column out. Starting the
 // daemon once migrates the database.
-const minReadOnlySchemaVersion = 11
+const minReadOnlySchemaVersion = 12
 
 const currentSchema = `
 CREATE TABLE schema_migrations (
@@ -131,6 +132,7 @@ CREATE TABLE media_assets (
 	first_seen_at TEXT NOT NULL,
 	last_seen_at TEXT NOT NULL,
 	updated_at TEXT NOT NULL,
+	subtitle_files TEXT NOT NULL DEFAULT '',
 	UNIQUE (source_id, relative_path, generation)
 );
 
@@ -291,6 +293,7 @@ var schemaMigrations = []schemaMigration{
 	{version: 9, apply: dropLibraryKind},
 	{version: 10, apply: recognizeProcessedFiles},
 	{version: 11, apply: addLibraryIDAndDisabled},
+	{version: 12, apply: addAssetSubtitleFiles},
 }
 
 func (s *SQLiteStore) migrate(ctx context.Context) error {
@@ -860,6 +863,18 @@ CREATE INDEX libraries_arr_idx ON libraries(arr_name) WHERE arr_name IS NOT NULL
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			return fmt.Errorf("add library id and disabled column: %w", err)
 		}
+	}
+	return nil
+}
+
+// addAssetSubtitleFiles is version 12. An asset occurrence records which
+// subtitle files beside it are accounted for (domain.MediaAsset.SubtitleFiles),
+// so a scan can queue a video again when one arrives or changes. Every
+// existing occurrence starts with none: the first scan of a library whose
+// flow embeds subtitle files queues the videos that have some.
+func addAssetSubtitleFiles(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, `ALTER TABLE media_assets ADD COLUMN subtitle_files TEXT NOT NULL DEFAULT ''`); err != nil {
+		return fmt.Errorf("add asset subtitle files: %w", err)
 	}
 	return nil
 }

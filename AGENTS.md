@@ -15,12 +15,13 @@
 - Data flow: `pkg/scanner` applies each library's allow/deny rules and enqueues
   jobs into `pkg/store`, `pkg/scheduler` leases them under a thread budget
   (`pkg/resources`) and leaves paused libraries out, `pkg/worker` runs a
-  `pkg/pipeline` of named blocks (`probe`, `flow`, `crop-detect`,
-  `audio-cleanup`, `subtitle-cleanup`, `stage`, `crf-search`, `encode`,
+  `pkg/pipeline` of named blocks (`probe`, `flow`, `subtitle-cleanup`,
+  `crop-detect`, `audio-cleanup`, `stage`, `crf-search`, `encode`,
   `validate`, `publish`, `cleanup`). Each block lives in its own package and
   registers itself in `worker.DefaultPipeline`. `pkg/flowstep` is the `flow`
   block: it sits right after `probe`, sets `job.Profile`, and every later
-  block reads that.
+  block reads that. `subtitle-cleanup` comes next because it can end a job
+  before the expensive steps (see subtitle files below).
 - The daemon's loops read libraries, Arr connections, and daemon settings
   from a runtime snapshot, not from the store. `cmd/anvild/runtime.go` merges
   the `[daemon]` values saved in the web UI into `anvil.toml` as last loaded
@@ -30,8 +31,10 @@
   merges the store back in (a reload never reverts a UI edit), start-up merges
   right after the store opens, and all of them set the live log level and
   wake the scanner and scheduler through `Reconfigured` channels. Flows
-  are not in the snapshot: the worker reads the library's flow from the store
-  when an attempt starts and records it on the attempt.
+  are not in the snapshot (except `EmbedsSubtitleFiles`, derived from each
+  library's flow, so `updateFlow` refreshes when that flag toggles): the worker
+  reads the library's flow from the store when an attempt starts and records it
+  on the attempt.
 - The web UI lives in `web/` (SolidJS 2, TypeScript, Vite). `pnpm build`
   writes `web/dist`, which `web/embed.go` embeds. A checkout without a build
   embeds only `web/dist/.gitkeep`, and the daemon then serves the API alone.
@@ -252,6 +255,50 @@ process output goes to per-attempt log files plus artifact events
   (`domain.Job.Forced`, set only by `ForceOccurrence`, the requeue) skips the
   check. anvil's own replace in place is not a change to a scan, because
   `CompleteJobOccurrence` records the new fingerprint.
+- A processed input is not skipped at once. The worker sets
+  `job.ProcessedInput` to the reason and lets `flow` and `subtitle-cleanup`
+  run, since subtitle files may still be added. `flowstep` narrows the
+  profile with `flow.ProcessedProfile` (a remux that keeps everything, plus
+  the flow's `Subtitles.Files`, `Publish`, and standardized track titles for
+  newly embedded subtitle tracks only), and either step returns
+  `pipeline.ErrProcessedInput` when nothing is left to do, which the worker
+  turns into the same `already processed` skip. Such a remux completes with
+  `VideoResult` `copied_processed`. No other part of a flow may reach a
+  processed input.
+- Subtitle files (`pkg/sidecar`, nodes `subtitles.embed_files` and
+  `check.subtitle_files`, `Profile.Subtitles.Files`): a file is embedded only
+  when nothing is guessed. Its name must parse (`sidecar.ParseName`), its text
+  must be UTF-8 or BOM-marked UTF-16 (decoded to UTF-8 in Go and staged into
+  the attempt's staging directory before ffprobe/ffmpeg read it, avoiding both
+  TOCTOU races and ffmpeg's UTF-16 bug), ffprobe must read a subtitle from it
+  with the demuxer its extension names, and it is read with `O_NOFOLLOW` up to
+  32 MiB. Every other file is left alone with a `domain.SubtitleFileReason`.
+  An embedded track carries `anvil.subtitle_file=<sha256>:<slot>`
+  (`marker.SubtitleFileMark`); the same slot and hash later is
+  `already_embedded`, the same slot with another hash replaces the track.
+  Change the accepted formats or encodings only with a run of
+  `ANVIL_MEDIA_TEST=1 go test ./pkg/ffmpeg`.
+- Deleting an embedded subtitle file needs proof, not a plan. `validate`
+  records the marks it found on the output (`EmbeddedSubtitleFiles`), publish
+  journals only those (`PublishOperation.CleanupSubtitleFiles`, path and
+  hash), and cleanup deletes a file only while `sidecar.ContentHash` still
+  matches. A changed, missing, or undeletable file is left and is not a
+  conflict; a path that is not beside the source is. A move that keeps its
+  source keeps the files.
+- A late or changed subtitle file queues its video through the scan, not
+  through a watcher of its own. `media_assets.subtitle_files` holds
+  `sidecar.Digest` of the files a scan saw, and
+  `scanApplication.subtitleFilesChanged` queues a video that is done when
+  `sidecar.Added` finds a new entry. A held job or an unresolved publish
+  journal leaves everything as it is, and a video the scan may not queue
+  keeps its old digest so the file still counts as new later. Completion
+  writes the digest of what the job left
+  (`CompleteJobOccurrenceInput.SubtitleFiles`, nil to leave it). The scanner
+  computes the digest only for a library whose
+  flow embeds (`config.LibraryConfig.EmbedsSubtitleFiles`, derived in
+  `cmd/anvild/runtime.go` from `flow.EmbedsSubtitleFiles` and part of the
+  scan identity), and such a library treats a subtitle file event as one for
+  the video that owns it (`sidecar.Owner`).
 - Part-file cleanup and the job detail rebuild where an attempt staged from
   what that attempt recorded: its library snapshot and resolved profile
   (`replace.StagedDestinations`, used by `controlapi` and by the worker when
@@ -305,6 +352,8 @@ process output goes to per-attempt log files plus artifact events
   revision). Web API routes key libraries by `id` (`/api/v1/libraries/{id}`).
   A disabled library skips filesystem watches, scheduled and manual scans,
   requeueing, and job leasing while preserving its files and job history.
+- Schema version 12 added `media_assets.subtitle_files`. The read-only
+  handle selects it, so `minReadOnlySchemaVersion` is 12 as well.
 - A scan that finds a file denied skips every job of it that only waits
   (`pending` or `retrying`, whatever its attempt count) and has no unresolved
   publish journal. A job a worker holds is left alone. The skipped ids go

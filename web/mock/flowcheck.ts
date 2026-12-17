@@ -295,6 +295,15 @@ function encoderArgsRule(args: string[]): string {
 /** The warn hooks: options that are valid but will not do what they say. */
 const WARNINGS: Record<string, (o: Options) => Problem[]> = {
   "check.library": (o) => requireEntries(o, "libraries", "Choose at least one library, or every file takes the false branch."),
+  // Short of the daemon's language table (pkg/language): the mock takes any tag of two or three letters.
+  "check.subtitle_files": (o) => {
+    const unknown = cleanList(o.list("languages")).find((entry) => !/^[a-z]{2,3}$/i.test(entry));
+    return unknown === undefined ? [] : [{ field: "languages", message: `${quote(unknown)} is not a language anvil knows, so no file matches it. Enter a tag such as eng or deu.` }];
+  },
+  "subtitles.embed_files": (o) => {
+    const unknown = cleanList(o.list("languages")).find((entry) => !/^[a-z]{2,3}$/i.test(entry));
+    return unknown === undefined ? [] : [{ field: "languages", message: `${quote(unknown)} is not a language anvil knows, so no file matches it. Enter a tag such as eng or deu.` }];
+  },
 };
 
 /** config.GlobProblem, short of doublestar's full grammar: the mock catches unbalanced brackets and braces. */
@@ -357,6 +366,11 @@ const CHECKS: Record<string, (o: Options) => Problem[]> = {
     const missing = requireEntries(o, "codecs", "Add at least one codec.");
     return missing.length > 0 ? missing : blankEntries(o, "codecs");
   },
+  "check.subtitle_files": (o) => {
+    const blank = blankEntries(o, "languages");
+    if (blank.length > 0) return blank;
+    return cleanList(o.list("languages")).includes("orig") ? [{ field: "languages", message: "Subtitle files are chosen by the language in their name, so orig is not available here. Enter tags such as eng or deu." }] : [];
+  },
   "video.encode": (o) => {
     const problems: Problem[] = [];
     if (o.number("crf_min") > o.number("crf_max")) problems.push({ field: "crf_min", message: "Must be less than or equal to Highest CRF." });
@@ -380,6 +394,11 @@ const CHECKS: Record<string, (o: Options) => Problem[]> = {
   "audio.keep": (o) => blankEntries(o, "languages"),
   "audio.encode": (o) => blankEntries(o, "source_codecs"),
   "subtitles.keep": (o) => blankEntries(o, "languages"),
+  "subtitles.embed_files": (o) => {
+    const blank = blankEntries(o, "languages");
+    if (blank.length > 0) return blank;
+    return cleanList(o.list("languages")).includes("orig") ? [{ field: "languages", message: "Subtitle files are chosen by the language in their name, so orig is not available here. Enter tags such as eng or deu." }] : [];
+  },
   "output.move": (o) => {
     const destination = o.text("destination");
     if (destination === "") return [{ field: "destination", message: "Enter the folder to move the result to, as an absolute path such as /srv/imports/tv." }];
@@ -473,6 +492,10 @@ const SUMMARIES: Record<string, (o: Options) => string> = {
   "check.audio_language": (o) => `audio.language in ${listOr(cleanList(o.list("languages")), "nothing")}`,
   "check.audio_codec": (o) => `audio.codec in ${listOr(cleanList(o.list("codecs")), "nothing")}`,
   "check.audio_channels": (o) => `audio.channels above ${o.text("more_than")}`,
+  "check.subtitle_files": (o) => {
+    const languages = cleanList(o.list("languages"));
+    return languages.length === 0 ? "has subtitle files" : `subtitle files in ${languages.join(", ")}`;
+  },
   "video.encode": (o) => {
     const parts = [encoderOf(o), o.text("quality_mode") === "fixed" ? `crf ${o.number("crf")}` : `${o.text("metric")} ${formatNumber(o.number("target"))}`];
     if (o.text("preset").trim() !== "") parts.push(`preset ${o.text("preset").trim()}`);
@@ -490,6 +513,7 @@ const SUMMARIES: Record<string, (o: Options) => string> = {
   "subtitles.keep": keepSummary,
   "subtitles.drop_bitmap": () => "hdmv_pgs_subtitle, dvd_subtitle, dvb_subtitle",
   "subtitles.remove_all": () => "every subtitle track",
+  "subtitles.embed_files": (o) => [listOr(cleanList(o.list("languages")), "every language"), o.on("keep_files") ? "keep the files" : "delete the files"].join(DOT),
   "container.metadata": (o) => {
     const titles: Record<string, string> = { preserve: "keep titles", strip: "strip titles", standardize: "standardize titles" };
     const parts = [o.text("metadata") === "strip" ? "strip metadata" : "keep metadata", titles[o.text("track_titles")] ?? ""];
@@ -752,6 +776,8 @@ function decide(type: string, o: Options, file: FileFacts, place: Place): { ok: 
       const found = unique(file.audio.map((track) => track.codec || "unknown"));
       return { ok: file.audio.some((track) => wanted.includes(track.codec)), reason: `${found.length === 1 ? "audio codec is" : "audio codecs are"} ${found.join(", ")}` };
     }
+    case "check.subtitle_files":
+      return { ok: false, reason: "no subtitle files beside the video" };
     default: {
       if (file.audio.length === 0) return { ok: false, reason: "no audio tracks" };
       const most = Math.max(...file.audio.map((track) => track.channels ?? 0));
@@ -770,6 +796,7 @@ interface Plan {
   subtitlesKeep?: Options;
   dropBitmap: boolean;
   removeAll: boolean;
+  embedFiles?: Options;
   metadata?: Options;
   /** Set by the publishing output the walk ends at. */
   publish?: Publish;
@@ -804,6 +831,11 @@ function planLines(plan: Plan): string[] {
     const kinds = keep && languages.length > 0 ? [keep.on("keep_forced") && "forced", keep.on("keep_sdh") && "SDH", keep.on("keep_commentary") && "commentary"].filter(Boolean) : [];
     if (kinds.length > 0) subtitles += `, including ${kinds.join(", ")}`;
     if (plan.dropBitmap) subtitles += "; drop image-based";
+  }
+  if (plan.embedFiles) {
+    const languages = cleanList(plan.embedFiles.list("languages"));
+    subtitles += languages.length > 0 ? `; embed the ${languages.join(", ")} subtitle files` : "; embed every subtitle file";
+    subtitles += plan.embedFiles.on("keep_files") ? " and keep the files" : " and delete the files";
   }
 
   const container = ["mkv"];
@@ -916,6 +948,7 @@ function walk(graph: Graph, file: FileFacts, place: Place): Walk {
     else if (type.id === "subtitles.keep") plan.subtitlesKeep = o;
     else if (type.id === "subtitles.drop_bitmap") plan.dropBitmap = true;
     else if (type.id === "subtitles.remove_all") plan.removeAll = true;
+    else if (type.id === "subtitles.embed_files") plan.embedFiles = o;
     else if (type.id === "container.metadata") plan.metadata = o;
     if (type.kind === "output") {
       plan.publish = publishOf(type.id, o);

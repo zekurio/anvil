@@ -11,30 +11,32 @@ import (
 
 // Node type IDs. They are stored in graphs, so they never change.
 const (
-	typeInput              = "input"
-	typeCheckLibrary       = "check.library"
-	typeCheckPath          = "check.path"
-	typeCheckVideoCodec    = "check.video_codec"
-	typeCheckResolution    = "check.resolution"
-	typeCheckHDR           = "check.hdr"
-	typeCheckBitrate       = "check.bitrate"
-	typeCheckFileSize      = "check.file_size"
-	typeCheckAudioLanguage = "check.audio_language"
-	typeCheckAudioCodec    = "check.audio_codec"
-	typeCheckAudioChannels = "check.audio_channels"
-	typeVideoEncode        = "video.encode"
-	typeVideoCopy          = "video.copy"
-	typeVideoCrop          = "video.crop"
-	typeAudioKeep          = "audio.keep"
-	typeAudioEncode        = "audio.encode"
-	typeAudioDownmix       = "audio.downmix"
-	typeSubtitlesKeep      = "subtitles.keep"
-	typeSubtitlesDropImage = "subtitles.drop_bitmap"
-	typeSubtitlesRemoveAll = "subtitles.remove_all"
-	typeContainerMetadata  = "container.metadata"
-	typeOutputReplace      = "output.replace"
-	typeOutputMove         = "output.move"
-	typeOutputSkip         = "output.skip"
+	typeInput               = "input"
+	typeCheckLibrary        = "check.library"
+	typeCheckPath           = "check.path"
+	typeCheckVideoCodec     = "check.video_codec"
+	typeCheckResolution     = "check.resolution"
+	typeCheckHDR            = "check.hdr"
+	typeCheckBitrate        = "check.bitrate"
+	typeCheckFileSize       = "check.file_size"
+	typeCheckAudioLanguage  = "check.audio_language"
+	typeCheckAudioCodec     = "check.audio_codec"
+	typeCheckAudioChannels  = "check.audio_channels"
+	typeCheckSubtitleFiles  = "check.subtitle_files"
+	typeVideoEncode         = "video.encode"
+	typeVideoCopy           = "video.copy"
+	typeVideoCrop           = "video.crop"
+	typeAudioKeep           = "audio.keep"
+	typeAudioEncode         = "audio.encode"
+	typeAudioDownmix        = "audio.downmix"
+	typeSubtitlesKeep       = "subtitles.keep"
+	typeSubtitlesDropImage  = "subtitles.drop_bitmap"
+	typeSubtitlesRemoveAll  = "subtitles.remove_all"
+	typeSubtitlesEmbedFiles = "subtitles.embed_files"
+	typeContainerMetadata   = "container.metadata"
+	typeOutputReplace       = "output.replace"
+	typeOutputMove          = "output.move"
+	typeOutputSkip          = "output.skip"
 )
 
 // Palette headings, in palette order.
@@ -91,6 +93,7 @@ func nodeDefs() []nodeDef {
 		checkAudioLanguageNode(),
 		checkAudioCodecNode(),
 		checkAudioChannelsNode(),
+		checkSubtitleFilesNode(),
 		videoEncodeNode(),
 		videoCopyNode(),
 		videoCropNode(),
@@ -100,6 +103,7 @@ func nodeDefs() []nodeDef {
 		subtitlesKeepNode(),
 		subtitlesDropImageNode(),
 		subtitlesRemoveAllNode(),
+		subtitlesEmbedFilesNode(),
 		containerMetadataNode(),
 		outputReplaceNode(),
 		outputMoveNode(),

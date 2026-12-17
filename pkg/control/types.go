@@ -74,7 +74,7 @@ type JobResponse struct {
 	PublishStage    string              `json:"publish_stage,omitempty"`
 	// VideoResult is what the completed job did with the video: "encoded",
 	// or why it kept the source video ("copied_by_flow",
-	// "copied_dolby_vision", "copied_no_fit"). Absent until the job
+	// "copied_dolby_vision", "copied_no_fit", "copied_processed"). Absent until the job
 	// completes, and for a job that completed before it was recorded.
 	VideoResult string `json:"video_result,omitempty"`
 	// MatchedOn reports every path of this job the absolute_path selector

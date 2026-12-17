@@ -407,6 +407,12 @@ type LibraryConfig struct {
 	// when a move prunes the folders its source leaves empty. Empty uses
 	// DefaultIgnorableGlobs; doublestar glob patterns.
 	IgnorableGlobs []string
+	// EmbedsSubtitleFiles says the library's flow holds a node that embeds
+	// the subtitle files beside a video (flow.EmbedsSubtitleFiles). A scan
+	// then watches those files too. It is not a setting: the daemon derives
+	// it from the flow when it builds its runtime snapshot, and nothing
+	// stores it.
+	EmbedsSubtitleFiles bool
 }
 
 // LegacyLibraryConfig is a [libraries.NAME] table of anvil.toml. It is

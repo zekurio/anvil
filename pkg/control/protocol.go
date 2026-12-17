@@ -43,7 +43,9 @@ import (
 // Version 2 added library.list and flow.list. Version 3 replaced a library's
 // kind and handoff path with reprocess. Version 4 dropped reprocess and added
 // a job's video_result. Version 5 added a library's id and disabled flag.
-const ProtocolVersion uint16 = 5
+// Version 6 added the subtitle files of a stream selection and of a publish
+// operation.
+const ProtocolVersion uint16 = 6
 
 const (
 	// FrameHeaderSize is the fixed magic+version+length prefix of every frame.

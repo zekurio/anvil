@@ -12,6 +12,7 @@ import (
 
 	"github.com/zekurio/anvil/pkg/config"
 	"github.com/zekurio/anvil/pkg/domain"
+	"github.com/zekurio/anvil/pkg/sidecar"
 )
 
 type scanSourceGroup struct {
@@ -484,17 +485,30 @@ func (a *scanApplication) applyAsset(ctx context.Context, sourceID domain.MediaS
 		}
 		found = false
 	}
+	if found && entry.SubtitleFilesObserved && entry.SubtitleFiles != asset.SubtitleFiles {
+		again, err := a.subtitleFilesChanged(ctx, asset, entry)
+		if err != nil {
+			return false, err
+		}
+		if again {
+			if err := a.retireAsset(ctx, asset.ID); err != nil {
+				return false, err
+			}
+			found = false
+		}
+	}
 	switch {
 	case !found:
 		var err error
 		asset, err = insertAssetOccurrenceTx(ctx, a.tx, domain.MediaAsset{
-			SourceID:     sourceID,
-			RelativePath: path,
-			Role:         role,
-			Status:       domain.MediaAssetActive,
-			Fingerprint:  entry.AssetFingerprint,
-			FirstSeenAt:  a.now,
-			LastSeenAt:   a.now,
+			SourceID:      sourceID,
+			RelativePath:  path,
+			Role:          role,
+			Status:        domain.MediaAssetActive,
+			Fingerprint:   entry.AssetFingerprint,
+			SubtitleFiles: entry.SubtitleFiles,
+			FirstSeenAt:   a.now,
+			LastSeenAt:    a.now,
 		})
 		if err != nil {
 			return false, err
@@ -510,7 +524,7 @@ WHERE id = ?
 	}
 	a.touchedAssets = append(a.touchedAssets, int64(asset.ID))
 
-	if found && entry.Enqueue && asset.Status == domain.MediaAssetProcessed && !a.snapshot.jobs[asset.ID] {
+	if _, queued := a.snapshot.jobs[asset.ID]; found && entry.Enqueue && asset.Status == domain.MediaAssetProcessed && !queued {
 		// Before version 10 a scan recorded a file at a path the library had
 		// seen before as processed, without a job, whatever the file was.
 		// Queued now, it gets the worker's check once: a file anvil produced
@@ -541,8 +555,54 @@ WHERE id = ?
 	return active, nil
 }
 
+// subtitleFilesChanged deals with a scan that found other subtitle files
+// beside an unchanged video than its occurrence accounts for, and reports
+// whether the video is to be queued again as a new occurrence.
+//
+// That is the case when a file arrived or changed and the occurrence's job is
+// done: a completed job did not embed the file, and a skipped one may have
+// been skipped for the lack of one. Everything else is settled without a new
+// job:
+//
+//   - A job a worker holds, or one with an unresolved publish journal, is
+//     left alone, and so is what the occurrence records. Retiring the
+//     occurrence would throw away an encode that is under way. The job
+//     records what it saw when it completes, and the scan after that finds
+//     the file it missed.
+//   - A job that waits reads the files when it runs, so the occurrence just
+//     takes the new set.
+//   - A failed or canceled job stays as it is. A subtitle file is no reason
+//     to run a failed encode again, and a requeue embeds the file.
+//   - Files that only went away leave nothing to do.
+//   - A video the scan may not queue, such as one a rule denies, keeps what
+//     its occurrence records, so the file still counts as new once the scan
+//     may queue the video.
+func (a *scanApplication) subtitleFilesChanged(ctx context.Context, asset domain.MediaAsset, entry ScanEntry) (bool, error) {
+	job, queued := a.snapshot.jobs[asset.ID]
+	done := !queued
+	switch {
+	case queued && job.unresolvedPublish:
+		return false, nil
+	case queued:
+		switch job.state {
+		case domain.JobStateLeased, domain.JobStateRunning, domain.JobStateValidating, domain.JobStateReplacing:
+			return false, nil
+		case domain.JobStateComplete, domain.JobStateSkipped:
+			done = true
+		}
+	}
+	if done && sidecar.Added(asset.SubtitleFiles, entry.SubtitleFiles) {
+		return entry.Enqueue, nil
+	}
+	if _, err := a.tx.ExecContext(ctx, `UPDATE media_assets SET subtitle_files = ?, updated_at = ? WHERE id = ?`,
+		entry.SubtitleFiles, encodeTime(a.now), int64(asset.ID)); err != nil {
+		return false, fmt.Errorf("record subtitle files of asset occurrence: %w", err)
+	}
+	return false, nil
+}
+
 func (a *scanApplication) enqueue(ctx context.Context, sourceID domain.MediaSourceID, assetID domain.MediaAssetID) error {
-	if a.snapshot.jobs[assetID] {
+	if _, queued := a.snapshot.jobs[assetID]; queued {
 		a.result.ExistingJobs++
 		return nil
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"strings"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/zekurio/anvil/pkg/flow"
 	"github.com/zekurio/anvil/pkg/language"
 	"github.com/zekurio/anvil/pkg/pipeline"
+	"github.com/zekurio/anvil/pkg/sidecar"
 	"github.com/zekurio/anvil/pkg/subtitle"
 	"github.com/zekurio/anvil/pkg/video"
 )
@@ -33,6 +35,10 @@ var ErrSkipped = fmt.Errorf("the flow ended at a skip node: %w", pipeline.ErrSto
 // and the job metadata. On a
 // process outcome it sets job.Profile; on a skip outcome it returns
 // ErrSkipped. Either way job.FlowResolution says what was decided and why.
+//
+// An input anvil already processed (job.ProcessedInput) gets the profile
+// flow.ProcessedProfile leaves of what the flow resolved, or
+// pipeline.ErrProcessedInput when that is nothing.
 //
 // The step is not checkpointed. Evaluating a flow costs nothing, and it is a
 // pure function of the flow, the file's place, the probe, and the metadata, so running it again
@@ -57,14 +63,36 @@ func (b Block) Run(_ context.Context, job *pipeline.JobContext) error {
 	if err := json.Unmarshal(job.Flow.Graph, &graph); err != nil {
 		return fmt.Errorf("decode flow %q: %w", job.Flow.Name, err)
 	}
+	var subtitleFiles []flow.SubtitleFileFact
+	if flow.ChecksSubtitleFiles(graph) {
+		var err error
+		subtitleFiles, err = SubtitleFileFacts(job.InputPath)
+		if err != nil {
+			return err
+		}
+	}
 	resolution, err := flow.Evaluate(graph, flow.Facts{
-		Library:      job.Library.Name,
-		RelativePath: relativePath(job.Library.Path, job.InputPath),
-		Probe:        *job.Probe,
-		Metadata:     job.Metadata,
+		Library:       job.Library.Name,
+		RelativePath:  relativePath(job.Library.Path, job.InputPath),
+		Probe:         *job.Probe,
+		Metadata:      job.Metadata,
+		SubtitleFiles: subtitleFiles,
 	})
 	if err != nil {
 		return fmt.Errorf("flow %q: %w", job.Flow.Name, err)
+	}
+	profile := resolution.Profile
+	if job.ProcessedInput != "" {
+		// What the flow does to a fresh file is not what happens to this
+		// one. A skip, or a profile that embeds no subtitle files, leaves
+		// nothing to do, and the job is skipped as already processed, as it
+		// was before the flow ever saw such a file: no resolution is put on
+		// record that reads as if the flow had decided it.
+		narrowed, plan, ok := flow.ProcessedProfile(profile)
+		if resolution.Outcome == flow.OutcomeSkip || !ok {
+			return pipeline.ErrProcessedInput
+		}
+		profile, resolution.Plan = narrowed, plan
 	}
 	job.FlowResolution = &domain.FlowResolution{
 		FlowID:    job.Flow.ID,
@@ -79,7 +107,6 @@ func (b Block) Run(_ context.Context, job *pipeline.JobContext) error {
 		return ErrSkipped
 	}
 
-	profile := resolution.Profile
 	source, found := domain.PrimaryVideoStream(job.Probe.Streams)
 	settings := domain.EffectiveVideoProfile(profile, job.Metadata, source.Codec)
 	copyVideo, _ := ffmpeg.VideoCopyState(settings, source, nil)
@@ -104,6 +131,32 @@ func (b Block) Run(_ context.Context, job *pipeline.JobContext) error {
 	job.Profile = profile
 	DisableUnsafeStreamCleanup(profile, &job.Metadata)
 	return nil
+}
+
+// SubtitleFileFacts lists the supported subtitle files beside videoPath as
+// flow facts for check.subtitle_files, treating a missing directory as none.
+func SubtitleFileFacts(videoPath string) ([]flow.SubtitleFileFact, error) {
+	if videoPath == "" {
+		return nil, nil
+	}
+	entries, err := sidecar.Files(videoPath)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("list subtitle files for %q: %w", videoPath, err)
+	}
+	video := filepath.Base(videoPath)
+	facts := make([]flow.SubtitleFileFact, 0, len(entries))
+	for _, entry := range entries {
+		name := sidecar.ParseName(video, entry.Name)
+		facts = append(facts, flow.SubtitleFileFact{
+			Name:     entry.Name,
+			Language: name.Language,
+			Valid:    name.Problem == "",
+		})
+	}
+	return facts, nil
 }
 
 // relativePath is the input's slash-separated path below the library root,

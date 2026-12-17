@@ -20,6 +20,7 @@ import (
 	"github.com/zekurio/anvil/pkg/probe"
 	"github.com/zekurio/anvil/pkg/process"
 	"github.com/zekurio/anvil/pkg/search"
+	"github.com/zekurio/anvil/pkg/sidecar"
 	"github.com/zekurio/anvil/pkg/subtitle"
 	"github.com/zekurio/anvil/pkg/validate"
 )
@@ -296,7 +297,7 @@ func TestStreamPlansWithFFmpeg(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			subtitleSelection, err := (subtitle.Selector{}).Select(&source, profile.Subtitles, domain.JobMetadata{})
+			subtitleSelection, err := (subtitle.Selector{}).Select(&source, profile.Subtitles, domain.JobMetadata{}, sidecar.Selection{})
 			if err != nil {
 				t.Fatal(err)
 			}

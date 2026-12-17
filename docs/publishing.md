@@ -18,6 +18,13 @@ attempt finishes the journaled publish from where it stopped before it looks
 at anything else. Replace file keeps the source beside it as
 `<file>.anvil.bak` until the publish is committed.
 
+The subtitle files a job embedded are part of that record. The journal lists
+each one with the hash of what was embedded, and only the files validation
+found as tracks in the result. They are deleted after the source is dealt
+with, each only while it still has that content. A file that changed, is
+gone, or cannot be deleted is left, and the attempt says so. None of that
+fails the job.
+
 Validation is observational for quality findings: it records things such as
 duration drift or changed color tags on the job without failing it. A missing,
 empty, or unreadable output file is still a hard failure so a broken artifact

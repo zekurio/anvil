@@ -335,6 +335,18 @@ export const NODE_TYPES: NodeType[] = [
       segmented: true,
     },
   ]),
+  condition("check.subtitle_files", "Check subtitle files", "Branches on whether supported subtitle files sit beside the video.", [
+    {
+      key: "languages",
+      label: "Languages",
+      type: "string_list",
+      tokens: true,
+      hint: "Tags such as eng or deu, matched against the language in the file name. Empty matches any valid subtitle file.",
+      default: [],
+      mono: true,
+      placeholder: "eng",
+    },
+  ]),
 
   {
     id: "video.encode",
@@ -560,6 +572,29 @@ export const NODE_TYPES: NodeType[] = [
     description: "Removes every subtitle track. A later Keep subtitles node overrides it.",
     outputs: [""],
     sections: [],
+  },
+  {
+    id: "subtitles.embed_files",
+    kind: "subtitles",
+    group: "Subtitles",
+    label: "Embed subtitle files",
+    description: "Adds the subtitle files beside the video, such as Film.en.srt, as tracks. The other subtitle nodes do not remove them.",
+    outputs: [""],
+    sections: [
+      section("Files", [
+        {
+          key: "languages",
+          label: "Languages",
+          type: "string_list",
+          tokens: true,
+          hint: "Tags such as eng or deu, matched against the language in the file name. Empty takes every file.",
+          default: [],
+          mono: true,
+          placeholder: "eng",
+        },
+        { key: "keep_files", label: "Keep the files", type: "bool", hint: "Off deletes each file once the result holds it as a track.", default: false },
+      ]),
+    ],
   },
 
   {

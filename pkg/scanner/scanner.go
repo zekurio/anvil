@@ -15,7 +15,9 @@ import (
 
 	"github.com/zekurio/anvil/pkg/config"
 	"github.com/zekurio/anvil/pkg/domain"
+	"github.com/zekurio/anvil/pkg/mediapath"
 	replacepkg "github.com/zekurio/anvil/pkg/replace"
+	"github.com/zekurio/anvil/pkg/sidecar"
 	"github.com/zekurio/anvil/pkg/store"
 )
 
@@ -95,6 +97,10 @@ type CandidatePlan struct {
 	Denied      bool
 	Unstable    bool
 	Enqueueable bool
+	// SubtitleFilesObserved says the scan looked for subtitle files beside
+	// the candidate, and SubtitleFiles is what it found (sidecar.Digest).
+	SubtitleFilesObserved bool
+	SubtitleFiles         string
 }
 
 // ErrLibraryDisabled reports a direct scan of a disabled library.
@@ -215,6 +221,9 @@ func (s Scanner) planPaths(ctx context.Context, library config.LibraryConfig, ro
 			Denied:              candidate.denied,
 			Unstable:            unstable,
 			Enqueueable:         enqueueable,
+
+			SubtitleFilesObserved: candidate.subtitleFilesObserved,
+			SubtitleFiles:         candidate.subtitleFiles,
 		})
 	}
 	return plan, nil
@@ -237,6 +246,9 @@ func (s Scanner) applyPlan(ctx context.Context, plan LibraryPlan) (ScanResult, e
 			AssetFingerprint: domain.FileFingerprint{SizeBytes: candidate.SizeBytes, ModTime: candidate.ModTime},
 			Persist:          !candidate.Ignored && !candidate.Unstable,
 			Enqueue:          candidate.Enqueueable,
+
+			SubtitleFilesObserved: candidate.SubtitleFilesObserved,
+			SubtitleFiles:         candidate.SubtitleFiles,
 		}
 		if candidate.Denied {
 			entry.DeniedReason = candidate.IgnoreReason
@@ -293,6 +305,9 @@ type candidate struct {
 	ignored             bool
 	ignoreReason        string
 	denied              bool
+	// subtitleFilesObserved and subtitleFiles are CandidatePlan's.
+	subtitleFilesObserved bool
+	subtitleFiles         string
 }
 
 type sourceStat struct {
@@ -327,6 +342,12 @@ type discovery struct {
 	candidates []candidate
 	stats      map[string]sourceStat
 	skipped    int
+
+	// subtitleDir and subtitleFiles hold the subtitle files of the directory
+	// visited last, by video: a walk visits the files of one directory in a
+	// row, so its videos share one listing.
+	subtitleDir   string
+	subtitleFiles map[string][]sidecar.Entry
 }
 
 func discoverPaths(ctx context.Context, root string, library config.LibraryConfig, completion *CompletionTracker, paths []string) ([]candidate, map[string]sourceStat, int, error) {
@@ -507,8 +528,51 @@ func (d *discovery) visitFile(absPath, rel string, entry fs.DirEntry) error {
 		d.skip(absPath, rel, info, "sample")
 		return nil
 	}
-	d.candidates = append(d.candidates, buildCandidate(d.library, absPath, rel, info, false, ""))
+	found := buildCandidate(d.library, absPath, rel, info, false, "")
+	if d.library.EmbedsSubtitleFiles {
+		entries, err := d.subtitleFilesOf(absPath)
+		if err != nil {
+			return err
+		}
+		found.subtitleFiles = sidecar.Digest(entries)
+		found.subtitleFilesObserved = true
+		// A standalone file's subtitle files are not visited as package
+		// residue, so fold any still-settling subtitle file into the video's
+		// stability window without altering the video's own fingerprint.
+		if found.sourceKind == domain.SourceKindFile {
+			key := sourceKey(found.sourceKind, found.sourceRelativePath)
+			stat := d.stats[key]
+			dir := filepath.Dir(absPath)
+			for _, sub := range entries {
+				subPath := filepath.Join(dir, sub.Name)
+				if !d.completion.CompletedSince(subPath, sub.ModTime) && sub.ModTime.After(stat.pendingModTime) {
+					stat.pendingModTime = sub.ModTime
+				}
+			}
+			d.stats[key] = stat
+		}
+	}
+	d.candidates = append(d.candidates, found)
 	return nil
+}
+
+// subtitleFilesOf returns the subtitle files beside a video. Only a library
+// whose flow embeds such files asks: for every other one a subtitle file is
+// none of anvil's business.
+func (d *discovery) subtitleFilesOf(video string) ([]sidecar.Entry, error) {
+	if dir := filepath.Dir(video); dir != d.subtitleDir || d.subtitleFiles == nil {
+		files, err := sidecar.ReadDir(dir)
+		// A directory that went away takes its video with it, which the
+		// next scan finds.
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		d.subtitleDir, d.subtitleFiles = dir, files
+		if d.subtitleFiles == nil {
+			d.subtitleFiles = map[string][]sidecar.Entry{}
+		}
+	}
+	return d.subtitleFiles[filepath.Base(video)], nil
 }
 
 func (d *discovery) skipEntry(absPath, rel string, entry fs.DirEntry, reason string) error {
@@ -619,12 +683,7 @@ func matchesAny(patterns []string, rel string) (bool, error) {
 // LikelyMediaFile reports whether a path has one of the extensions the
 // scanner treats as media. It looks at the name only.
 func LikelyMediaFile(rel string) bool {
-	switch strings.ToLower(path.Ext(rel)) {
-	case ".mkv", ".mp4", ".m4v", ".mov", ".avi", ".webm", ".ts", ".m2ts":
-		return true
-	default:
-		return false
-	}
+	return mediapath.IsVideo(rel)
 }
 
 func classifyMediaAsset(rel string) domain.MediaAssetRole {
@@ -663,6 +722,8 @@ func (s Scanner) ScanPaths(ctx context.Context, library config.LibraryConfig, pa
 		resolvedRoot = filepath.Clean(resolved)
 	}
 	sources := make(map[string]struct{})
+	// unowned says an event named a subtitle file no video claims.
+	unowned := false
 	for _, eventPath := range paths {
 		rel, err := filepath.Rel(root, eventPath)
 		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
@@ -675,6 +736,19 @@ func (s Scanner) ScanPaths(ctx context.Context, library config.LibraryConfig, pa
 			return s.ScanLibrary(ctx, library)
 		}
 		rel = filepath.ToSlash(rel)
+		if library.EmbedsSubtitleFiles && sidecar.IsSubtitleFile(rel) {
+			// A subtitle file matters through the video it belongs to. One
+			// that belongs to none, or whose video is gone, changes nothing —
+			// unless it sits inside a package folder, where every file counts
+			// toward the package's size and stability.
+			video, owned := subtitleFileOwner(resolvedRoot, rel)
+			if owned {
+				rel = video
+			} else if !library.GroupsPackages() || !strings.Contains(rel, "/") {
+				unowned = true
+				continue
+			}
+		}
 		if !library.GroupsPackages() && !LikelyMediaFile(rel) {
 			return s.ScanLibrary(ctx, library)
 		}
@@ -682,6 +756,9 @@ func (s Scanner) ScanPaths(ctx context.Context, library config.LibraryConfig, pa
 		sources[source] = struct{}{}
 	}
 	if len(sources) == 0 {
+		if unowned {
+			return ScanResult{Libraries: 1}, nil
+		}
 		return s.ScanLibrary(ctx, library)
 	}
 	selected := make([]string, 0, len(sources))
@@ -690,6 +767,27 @@ func (s Scanner) ScanPaths(ctx context.Context, library config.LibraryConfig, pa
 	}
 	sort.Strings(selected)
 	return s.scan(ctx, library, root, selected)
+}
+
+// subtitleFileOwner finds the video the subtitle file at rel, a path below
+// the library root, belongs to, by the names in its directory. The file
+// itself may be gone: its name still says whose it was.
+func subtitleFileOwner(root, rel string) (string, bool) {
+	listing, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(path.Dir(rel))))
+	if err != nil {
+		return "", false
+	}
+	names := make([]string, 0, len(listing))
+	for _, entry := range listing {
+		if entry.Type().IsRegular() {
+			names = append(names, entry.Name())
+		}
+	}
+	video, owned := sidecar.Owner(sidecar.Videos(names), path.Base(rel))
+	if !owned {
+		return "", false
+	}
+	return path.Join(path.Dir(rel), video), true
 }
 
 func matchesExcludedPath(patterns []string, rel string, directory bool) (bool, error) {

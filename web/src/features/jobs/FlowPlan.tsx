@@ -8,6 +8,7 @@ const ASPECT_ICONS: Record<string, IconName> = {
   Video: NODE_KINDS.video.icon,
   Audio: NODE_KINDS.audio.icon,
   Subtitles: NODE_KINDS.subtitles.icon,
+  "Subtitle file": NODE_KINDS.subtitles.icon,
   Container: NODE_KINDS.container.icon,
   Output: NODE_KINDS.output.icon,
   File: "file-video",

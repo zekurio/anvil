@@ -30,6 +30,12 @@ rewrote the tags, and by the `anvil.processed` tag on its video stream, which
 covers files published before the sample was recorded. The skipped job names
 the job that published the file when Anvil knows it.
 
+When the library's flow has an Embed subtitle files node, a subtitle file
+that is new or changed beside a video queues that video as well, also one
+Anvil processed long ago. See
+[Subtitle files](audio-subtitles.md#subtitle-files). The rules judge the
+video, not the subtitle file: a video they deny is not queued for one.
+
 The intake settings matter for download folders: whether each top-level folder
 is one package or every file stands alone (the default), the quiet period that
 marks a file as complete when Anvil saw no completion event, and the residue

@@ -895,6 +895,56 @@ func subtitlesRemoveAllNode() nodeDef {
 	}
 }
 
+func subtitlesEmbedFilesNode() nodeDef {
+	return nodeDef{
+		NodeType: NodeType{
+			ID:          typeSubtitlesEmbedFiles,
+			Kind:        KindSubtitles,
+			Group:       groupSubtitles,
+			Label:       "Embed subtitle files",
+			Description: "Adds the subtitle files beside the video, such as Film.en.srt, as tracks. The other subtitle nodes do not remove them.",
+			Outputs:     []string{""},
+			Sections: []Section{{Title: "Files", Fields: []Field{
+				{
+					Key:         "languages",
+					Label:       "Languages",
+					Type:        FieldStringList,
+					Tokens:      true,
+					Hint:        "Tags such as eng or deu, matched against the language in the file name. Empty takes every file.",
+					Default:     []string{},
+					Mono:        true,
+					Placeholder: "eng",
+				},
+				{
+					Key:     "keep_files",
+					Label:   "Keep the files",
+					Type:    FieldBool,
+					Hint:    "Off deletes each file once the result holds it as a track.",
+					Default: false,
+				},
+			}}},
+		},
+		check: checkSubtitleFileLanguages,
+		warn:  warnSubtitleFileLanguages,
+		summary: func(o options) string {
+			parts := []string{listOr(cleanList(o.list("languages")), "every language")}
+			if o.on("keep_files") {
+				parts = append(parts, "keep the files")
+			} else {
+				parts = append(parts, "delete the files")
+			}
+			return strings.Join(parts, dot)
+		},
+		apply: func(o options, profile *domain.Profile) {
+			profile.Subtitles.Files = domain.SubtitleFilePolicy{
+				Embed:     true,
+				Languages: cleanList(o.list("languages")),
+				KeepFiles: o.on("keep_files"),
+			}
+		},
+	}
+}
+
 // preserveOrStripField is a two-way choice short enough to share a row.
 func preserveOrStripField(key, label string) Field {
 	return Field{

@@ -191,7 +191,7 @@ export type AttemptState = "running" | "succeeded" | "failed" | "canceled";
 /* ---------- pkg/domain/media_info.go ---------- */
 
 /** What an encode did with the video, and when it kept the source video, what made it. */
-export type VideoResult = "encoded" | "copied_by_flow" | "copied_dolby_vision" | "copied_no_fit";
+export type VideoResult = "encoded" | "copied_by_flow" | "copied_dolby_vision" | "copied_no_fit" | "copied_processed";
 
 export type AttemptEventType = "block_started" | "block_finished" | "block_failed" | "artifact";
 
@@ -208,7 +208,8 @@ export type StreamSelectionRule =
   | "language_filter"
   | "fallback_keep_all"
   | "fallback_keep_first"
-  | "fallback_fail_job";
+  | "fallback_fail_job"
+  | "already_processed";
 
 export type StreamDecisionReason =
   | "language_match"
@@ -223,7 +224,9 @@ export type StreamDecisionReason =
   | "forced"
   | "sdh"
   | "remove_all"
-  | "bitmap";
+  | "bitmap"
+  | "embedded_file"
+  | "replaced_by_file";
 
 export interface StreamDecision {
   index: number;
@@ -247,6 +250,33 @@ export interface StreamSelectionDecision {
   missing_languages?: string[];
   cleanup_disabled_reason?: string;
   streams?: StreamDecision[];
+  /** The subtitle files found beside the input; a subtitle selection only. */
+  files?: SubtitleFileDecision[];
+}
+
+/* ---------- pkg/domain/subtitle_file.go ---------- */
+
+export type SubtitleFileReason = "embedded" | "already_embedded" | "language_not_requested" | "name_not_understood" | "not_utf8" | "unreadable" | "duplicate";
+
+/** What happened to one subtitle file beside the input. */
+export interface SubtitleFileDecision {
+  name: string;
+  codec?: string;
+  language?: string;
+  forced?: boolean;
+  hearing_impaired?: boolean;
+  default?: boolean;
+  embedded: boolean;
+  reason: SubtitleFileReason;
+  /** What the reason alone does not say, such as the part of the name that was not understood. */
+  detail?: string;
+}
+
+/** What the publish step did with one embedded subtitle file. The payload of the "subtitle-file-cleanup" event is a list of these. */
+export interface SubtitleFileCleanup {
+  name: string;
+  deleted: boolean;
+  reason?: string;
 }
 
 /* ---------- pkg/control/types.go ---------- */
@@ -340,6 +370,8 @@ export interface PublishOperationDetail {
   cleanup_source_path?: string;
   cleanup_entries?: CleanupEntryDetail[];
   cleanup_directories?: string[];
+  /** The subtitle files the result holds as tracks, deleted once it is published. */
+  cleanup_subtitle_files?: string[];
   backup_path?: string;
   artifact_size_bytes: number;
   digest_algorithm?: string;

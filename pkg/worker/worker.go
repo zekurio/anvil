@@ -29,6 +29,7 @@ import (
 	replacepkg "github.com/zekurio/anvil/pkg/replace"
 	"github.com/zekurio/anvil/pkg/scheduler"
 	"github.com/zekurio/anvil/pkg/search"
+	"github.com/zekurio/anvil/pkg/sidecar"
 	"github.com/zekurio/anvil/pkg/staging"
 	"github.com/zekurio/anvil/pkg/store"
 	"github.com/zekurio/anvil/pkg/subtitle"
@@ -184,9 +185,11 @@ func (r Runner) Run(ctx context.Context, assignment scheduler.Assignment) error 
 	initialMetadata := metadata
 	jobContext.Metadata = metadata
 	// Whether the input is a file anvil produced is decided once, from the
-	// probe and the file's content, before the flow: nothing after it may
-	// run for such a file. The flow step is never resumed from a checkpoint,
-	// so the check runs on every attempt.
+	// probe and the file's content, before the flow. Such a file is never
+	// encoded again: the flow step leaves of its profile only what may still
+	// happen to it, and the steps stop with pipeline.ErrProcessedInput once
+	// that is nothing. The flow step is never resumed from a checkpoint, so
+	// the check runs on every attempt.
 	checkedProcessed := false
 	pipelineRunner.BeforeStep = func(ctx context.Context, step string, job *pipeline.JobContext) error {
 		if step != "probe" && !checkedProcessed {
@@ -195,9 +198,7 @@ func (r Runner) Run(ctx context.Context, assignment scheduler.Assignment) error 
 			if err != nil {
 				return err
 			}
-			if reason != "" {
-				return &processedInputError{reason: reason}
-			}
+			job.ProcessedInput = reason
 		}
 		if step == "publish" {
 			return r.verifyCurrentOccurrence(ctx, job)
@@ -224,9 +225,8 @@ func (r Runner) Run(ctx context.Context, assignment scheduler.Assignment) error 
 		now:       r.now,
 	})
 	if err := pipelineRunner.Run(pipelineCtx, jobContext); err != nil {
-		var processed *processedInputError
-		if errors.As(err, &processed) {
-			return r.skipProcessed(context.WithoutCancel(ctx), jobContext, processed.reason)
+		if errors.Is(err, pipeline.ErrProcessedInput) {
+			return r.skipProcessed(context.WithoutCancel(ctx), jobContext, cfg, jobContext.ProcessedInput)
 		}
 		if errors.Is(err, flowstep.ErrSkipped) {
 			return r.skipByFlow(context.WithoutCancel(ctx), jobContext)
@@ -279,18 +279,6 @@ func flowFingerprint(graph flow.Graph) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-// processedInputError stops the pipeline of a job whose input anvil already
-// produced. reason becomes the skipped job's last error, which the web UI
-// reads: it starts with "already processed", and names the job that
-// published the file when the ledger knows it.
-type processedInputError struct {
-	reason string
-}
-
-func (e *processedInputError) Error() string {
-	return e.reason
-}
-
 func processedInput(job *pipeline.JobContext) bool {
 	return job != nil && job.Probe != nil && marker.Processed(*job.Probe)
 }
@@ -298,9 +286,12 @@ func processedInput(job *pipeline.JobContext) bool {
 // alreadyProcessed says why job's input is a file anvil produced, or returns
 // "" when it is not, or when an operator forced the job. Rerunning a flow on
 // its own output would encode the file a second time and lose quality for
-// nothing, so every other job skips such a file: a download folder whose
-// flow replaces in place, and a library that a renamed, upgraded, or
-// imported file reaches after another flow processed it.
+// nothing, so every other job leaves such a file as it is, but for the
+// subtitle files a flow embeds: a download folder whose flow replaces in
+// place, and a library that a renamed, upgraded, or imported file reaches
+// after another flow processed it. The reason becomes the skipped job's last
+// error, which the web UI reads: it starts with "already processed", and
+// names the job that published the file when the ledger knows it.
 //
 // The published outputs ledger is asked first, by the file's content
 // sample: it still knows the file after a tool rewrote its tags, and it
@@ -332,12 +323,18 @@ func (r Runner) alreadyProcessed(ctx context.Context, job *pipeline.JobContext) 
 	return "", nil
 }
 
-// skipProcessed ends an attempt whose input anvil already produced. Like
-// skipByFlow it reclaims the part files earlier attempts of the job left: a
-// skipped job has no next attempt that would overwrite them.
-func (r Runner) skipProcessed(ctx context.Context, jobContext *pipeline.JobContext, reason string) error {
+// skipProcessed ends an attempt whose input anvil already produced and that
+// found nothing left to do to it. Like skipByFlow it reclaims the part files
+// earlier attempts of the job left: a skipped job has no next attempt that
+// would overwrite them.
+func (r Runner) skipProcessed(ctx context.Context, jobContext *pipeline.JobContext, cfg config.Config, reason string) error {
 	job, attempt := jobContext.Job, jobContext.Attempt
-	r.recordCleanupFailure(ctx, jobContext, r.reclaimStagedParts(ctx, jobContext, nil, ""))
+	var cleanupErrs []error
+	if jobContext.StagingDir != "" {
+		cleanupErrs = append(cleanupErrs, staging.Manager{Root: staging.Root(r.tempDir(cfg))}.Cleanup(jobContext))
+	}
+	cleanupErrs = append(cleanupErrs, r.reclaimStagedParts(ctx, jobContext, nil, ""))
+	r.recordCleanupFailure(ctx, jobContext, errors.Join(cleanupErrs...))
 	if _, err := r.Store.FinishAttempt(ctx, attempt.ID, domain.AttemptStateSucceeded, "", r.now()); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return r.attemptTaken(job, attempt)
@@ -466,9 +463,11 @@ func DefaultPipeline(tempDir string, journal replacepkg.PublishJournal, capabili
 		Blocks: []pipeline.Block{
 			probe.Block{Prober: prober},
 			flowstep.Block{EncoderCapabilities: capabilities},
+			// Ahead of every step that costs time: it is the one that finds
+			// nothing left to do to a file anvil already processed.
+			subtitle.Block{PrepareStagingDir: stageManager.PrepareDir},
 			crop.Block{},
 			audio.Block{},
-			subtitle.Block{},
 			staging.StageBlock{Manager: stageManager},
 			search.Block{History: history},
 			ffmpeg.Block{},
@@ -617,12 +616,27 @@ func (r Runner) complete(ctx context.Context, job *pipeline.JobContext) error {
 		// pipeline.JobContext.SourceMediaRemoved.
 		SourceMediaRemoved:    job.SourceMediaRemoved,
 		FinalInputFingerprint: finalInputFingerprint(job),
+		SubtitleFiles:         accountedSubtitleFiles(job),
 		VideoResult:           jobVideoResult(job),
 		CompletedAt:           r.now(),
 	}); err != nil {
 		return fmt.Errorf("complete job occurrence: %w", err)
 	}
 	return nil
+}
+
+// accountedSubtitleFiles is the digest of the subtitle files the job
+// accounts for: every one it saw that is still there, embedded and kept or
+// left alone. A file that arrived after the job looked is not among them,
+// so the next scan finds a set it does not know and queues the video again.
+// It is nil, which leaves the recorded digest as it is, for an attempt that
+// only finished a journaled publish, and for a flow that embeds no files.
+func accountedSubtitleFiles(job *pipeline.JobContext) *string {
+	if job.Subtitles == nil || !job.Profile.Subtitles.Files.Embed {
+		return nil
+	}
+	digest := sidecar.Digest(sidecar.Remaining(job.Subtitles.SeenFiles))
+	return &digest
 }
 
 // jobVideoResult is what the encode planned for the video, or empty for an

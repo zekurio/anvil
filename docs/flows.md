@@ -31,18 +31,24 @@ and publishes through the journal. It never overwrites an existing
 destination. It tags the video stream of what it publishes with
 `anvil.processed=true` and records a sample of the file's content, and a later
 job whose input has either is skipped. Requeueing a file runs it again anyway.
+The one thing a job still does to a processed file is add subtitle files, when
+the flow has an [Embed subtitle files](audio-subtitles.md#subtitle-files) node
+on the file's path.
 
 A completed job says what it did with the video: Done for an encode, Remuxed
-when the flow copies the video, and Video kept when the encode had to copy it,
+when the flow copies the video, Video kept when the encode had to copy it,
 because no quality setting met the target within the size limit or because a
-Dolby Vision profile has no base layer that plays without the RPU.
+Dolby Vision profile has no base layer that plays without the RPU, and
+Subtitles added when the file was already processed and the job only embedded
+subtitle files.
 
 There is no per-file flow override, no scaling node, and no tone mapping.
 
 ## Node reference
 
 Condition nodes read where the file came from, the main video stream, the
-audio tracks, or the file as a whole. Each has a `true` and a `false` output.
+audio tracks, subtitle files beside the video, or the file as a whole. Each has
+a `true` and a `false` output.
 
 | Node | True when | Options and defaults |
 | --- | --- | --- |
@@ -56,6 +62,7 @@ audio tracks, or the file as a whole. Each has a `true` and a `false` output.
 | `check.audio_language` Check audio language | Any audio track is in one of the languages. | Language tags, or `orig`. Default `eng`. An untagged track never matches. |
 | `check.audio_codec` Check audio codec | Any audio track uses one of the codecs. | Codec names as ffprobe prints them. Default `truehd`, `dts`. |
 | `check.audio_channels` Check audio channels | Any audio track has more channels than a layout. | Stereo or 5.1. Default stereo. |
+| `check.subtitle_files` Check subtitle files | Supported subtitle files with recognized names sit beside the video (in one of the listed languages, when given). | Languages, empty for any valid subtitle file. |
 
 Action nodes each have one output.
 
@@ -70,6 +77,7 @@ Action nodes each have one output.
 | `subtitles.keep` Keep subtitles | Which subtitle tracks stay. | Languages, empty for all. The same fallback choices as audio. Keep forced, SDH, and commentary tracks. Count untagged tracks as the original language. |
 | `subtitles.drop_bitmap` Remove image subtitles | Drops image-based tracks. | None. |
 | `subtitles.remove_all` Remove all subtitles | Drops every subtitle track. | None. |
+| `subtitles.embed_files` Embed subtitle files | Adds the subtitle files beside the video as tracks. | Languages, empty for every file. Keep the files, off by default: an embedded file is deleted after the publish. See [Subtitle files](audio-subtitles.md#subtitle-files). |
 | `container.metadata` Clean metadata | Container metadata, track titles, attachments, chapters. | Each is preserve or strip. Track titles can also be standardized, and default to strip. The rest default to preserve. |
 
 `input` Input file starts the flow. `output.replace` Replace file,

@@ -17,6 +17,7 @@ import (
 	"github.com/zekurio/anvil/pkg/ffmpeg"
 	"github.com/zekurio/anvil/pkg/flow"
 	"github.com/zekurio/anvil/pkg/flowstep"
+	"github.com/zekurio/anvil/pkg/sidecar"
 	"github.com/zekurio/anvil/pkg/subtitle"
 	"github.com/zekurio/anvil/pkg/video"
 )
@@ -83,8 +84,15 @@ func (s *Server) testFlow(_ http.ResponseWriter, r *http.Request) (int, any, err
 	// The library and the path below its root were fixed before the probe,
 	// from the name the operator gave: a library edited meanwhile does not
 	// change what the file is evaluated as.
+	var subtitleFiles []flow.SubtitleFileFact
+	if flow.ChecksSubtitleFiles(graph) {
+		subtitleFiles, err = flowstep.SubtitleFileFacts(target.resolved)
+		if err != nil {
+			return fail(err)
+		}
+	}
 	resolution, err := flow.Evaluate(graph, flow.Facts{
-		Library: domain.LibraryName(target.library), RelativePath: target.relative, Probe: probed, Metadata: metadata,
+		Library: domain.LibraryName(target.library), RelativePath: target.relative, Probe: probed, Metadata: metadata, SubtitleFiles: subtitleFiles,
 	})
 	if err != nil {
 		return fail(err)
@@ -104,7 +112,14 @@ func (s *Server) testFlow(_ http.ResponseWriter, r *http.Request) (int, any, err
 	if metadata.StreamCleanupDisabledReason != "" {
 		result.Plan = append(result.Plan, "Original language: not looked up in a test, so every track is kept here")
 	}
-	command, notes, err := s.dryRunCommand(profile, input, probed, metadata)
+	// The subtitle files beside the file are read as a job reads them, each
+	// by ffprobe, under a deadline of their own.
+	filesCtx, cancelFiles := context.WithTimeout(r.Context(), timeout)
+	defer cancelFiles()
+	command, notes, err := s.dryRunCommand(filesCtx, profile, target, probed, metadata)
+	if r.Context().Err() != nil {
+		return fail(r.Context().Err())
+	}
 	if err != nil {
 		// The flow is valid and resolved, but this file cannot be encoded with
 		// it. That is a result of the test, not a failed request.
@@ -216,7 +231,7 @@ func below(root, path string) bool {
 // the profile, the way the pipeline builds it: the audio and subtitle steps
 // select tracks, then the encode step plans. What only a run can know is left
 // as a placeholder, and the notes say which parts those are.
-func (s *Server) dryRunCommand(profile domain.Profile, input string, probed domain.ProbeResult, metadata domain.JobMetadata) (command, notes []string, err error) {
+func (s *Server) dryRunCommand(ctx context.Context, profile domain.Profile, target dryRunTarget, probed domain.ProbeResult, metadata domain.JobMetadata) (command, notes []string, err error) {
 	daemon := s.Config().Daemon
 	source, hasVideo := domain.PrimaryVideoStream(probed.Streams)
 	// The flow step refuses an encoder this host cannot run before any other
@@ -236,9 +251,21 @@ func (s *Server) dryRunCommand(profile domain.Profile, input string, probed doma
 	if err != nil {
 		return nil, nil, fmt.Errorf("audio: %w", err)
 	}
-	subtitleSelection, err := subtitle.Selector{}.Select(&probed, profile.Subtitles, metadata)
+	// The files are looked for beside the file the checks resolved, which
+	// lies inside the library, and only regular files are read.
+	var files sidecar.Selection
+	if profile.Subtitles.Files.Embed {
+		files, err = s.SubtitleFiles.Select(ctx, profile.Subtitles.Files, target.resolved, &probed)
+		if err != nil {
+			return nil, nil, fmt.Errorf("subtitle files: %w", err)
+		}
+	}
+	subtitleSelection, err := subtitle.Selector{}.Select(&probed, profile.Subtitles, metadata, files)
 	if err != nil {
 		return nil, nil, fmt.Errorf("subtitles: %w", err)
+	}
+	for _, decision := range files.Decisions {
+		notes = append(notes, fmt.Sprintf("Subtitle file: %s — %s", decision.Name, decision.Outcome()))
 	}
 	// The thread count is the share the scheduler gives a job when every
 	// worker is busy; a job that starts on an idle daemon may get more.
@@ -249,7 +276,7 @@ func (s *Server) dryRunCommand(profile domain.Profile, input string, probed doma
 	plan, err := ffmpeg.BuildPlanFromRequest(ffmpeg.BuildPlanRequest{
 		Profile:      profile,
 		RenderDevice: daemon.RenderDevice,
-		InputPath:    input,
+		InputPath:    target.input,
 		OutputPath:   outputPlaceholder,
 		Resources:    domain.ResourceAllocation{Threads: threads},
 		Audio:        &audioSelection,

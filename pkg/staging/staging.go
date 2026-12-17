@@ -145,20 +145,33 @@ type CleanupStaleResult struct {
 	Errors        []string
 }
 
-// Prepare creates the per-attempt scratch directory and plans the artifact
-// paths. The encode step creates the output directory when it is ready to write.
-func (m Manager) Prepare(job *pipeline.JobContext) error {
+// PrepareDir creates the per-attempt scratch directory and records it on job
+// without planning output artifact paths. Steps ahead of stage use it for
+// attempt-local scratch such as staged subtitle files.
+func (m Manager) PrepareDir(job *pipeline.JobContext) (string, error) {
 	if job == nil {
-		return errors.New("staging job context is required")
+		return "", errors.New("staging job context is required")
+	}
+	if job.StagingDir != "" {
+		return job.StagingDir, nil
 	}
 	dir, err := m.Plan(fmt.Sprintf("%d", job.Job.ID), fmt.Sprintf("%d", job.Attempt.ID))
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return fmt.Errorf("create staging dir: %w", err)
+		return "", fmt.Errorf("create staging dir: %w", err)
 	}
 	job.StagingDir = dir
+	return dir, nil
+}
+
+// Prepare creates the per-attempt scratch directory and plans the artifact
+// paths. The encode step creates the output directory when it is ready to write.
+func (m Manager) Prepare(job *pipeline.JobContext) error {
+	if _, err := m.PrepareDir(job); err != nil {
+		return err
+	}
 	return replace.PlanArtifactPaths(job)
 }
 
