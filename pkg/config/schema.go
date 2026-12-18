@@ -119,8 +119,8 @@ type WebConfig struct {
 	// proxy passes the path on unchanged. Empty serves from the root.
 	// Changing it needs a restart.
 	BasePath string `toml:"base_path"`
-	// File holding the single shared password, preferred over password. Its
-	// trailing newline is ignored. Re-read on SIGHUP.
+	// File holding the single shared password (recommended over password; do
+	// not set both). Trailing CR/LF is ignored. Re-read on SIGHUP.
 	PasswordFile string `toml:"password_file"`
 	// Literal password, redacted by check-config --show. Set this or
 	// password_file; with neither, the UI asks for no sign-in.
@@ -132,22 +132,23 @@ type WebConfig struct {
 
 // DaemonConfig contains process-wide runtime settings. The keys from
 // worker_count through log_level can also be changed in the web UI, unless
-// this file sets them: a key written here pins it. media_roots and the paths
-// are file-only.
+// this file sets them: a key written here pins it. media_roots, render_device,
+// and the paths are file-only.
 type DaemonConfig struct {
 	// Absolute directory roots the web API may browse and assign to libraries.
 	// Empty leaves filesystem browsing and library locations unrestricted.
 	// Re-read on SIGHUP.
 	MediaRoots []string `toml:"media_roots"`
-	// Scratch directory for search samples and process logs. Encode artifacts
-	// are written on the destination filesystem as <name>.job-<id>.anvil-part:
-	// beside the destination when a flow replaces the file, under
-	// <destination>/.anvil-work when it moves the result. Defaults to anvil
-	// inside the system temporary directory.
+	// Scratch directory for search samples, process logs, and staged subtitle
+	// files. Encode artifacts are written on the destination filesystem as
+	// <name>.mkv.job-<id>.anvil-part: beside the destination when a flow
+	// replaces the file, under <destination>/.anvil-work when it moves the
+	// result. Defaults to anvil inside the system temporary directory.
 	TempDir string `toml:"temp_dir"`
 
-	// DRM render node for VAAPI and QSV. Empty uses /dev/dri/renderD128
-	// for VAAPI and FFmpeg's automatic device selection for QSV. File-only.
+	// Absolute DRM render node for VAAPI and QSV. Empty uses
+	// /dev/dri/renderD128 for VAAPI and FFmpeg's automatic device selection
+	// for QSV. File-only; re-read on SIGHUP.
 	RenderDevice string `toml:"render_device"`
 	// SQLite state path, on persistent storage: the store is the only copy of
 	// the libraries, flows, Arr connections, and daemon settings. Defaults to
@@ -204,8 +205,8 @@ type ProfileConfig struct {
 // CropConfig controls crop sampling and the safety policy applied to candidates.
 type CropConfig struct {
 	// Sample crop candidates at these input offsets; an empty list spreads
-	// windows across the input instead; at most 100 non-negative Go duration
-	// strings.
+	// windows across the input instead; empty or 2 through 100 non-negative
+	// Go duration strings.
 	SeekOffsets []Duration `toml:"seek_offsets"`
 	// Crop windows spread across the input, one per sample slice; 0 uses one
 	// per 3 minutes of runtime, clamped to 4-24 windows; 0 or integer from 2

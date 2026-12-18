@@ -118,3 +118,44 @@ func TestScannerSkipsAndRejectsDisabledLibrary(t *testing.T) {
 		t.Fatalf("ScanLibrary on disabled library = %v, want ErrLibraryDisabled", err)
 	}
 }
+
+func TestDiscoverCandidatesSkipsTopLevelSampleDirectory(t *testing.T) {
+	root := t.TempDir()
+	for _, rel := range []string{
+		"sample/clip.mkv",
+		"Samples/clip2.mkv",
+		"nested/sample-clips/clip3.mkv",
+		"unsampled/movie.mkv",
+	} {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("video"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Custom ignorable globs replace DefaultIgnorableGlobs, so top-level sample*
+	// directories must still be classified as samples directly.
+	library := config.LibraryConfig{IgnorableGlobs: []string{"**/*.nfo"}}
+	candidates, _, _, err := discoverCandidates(context.Background(), root, library, &CompletionTracker{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var active, skipped []string
+	for _, c := range candidates {
+		if c.ignored {
+			skipped = append(skipped, c.libraryRelativePath)
+		} else {
+			active = append(active, c.libraryRelativePath)
+		}
+	}
+	slices.Sort(skipped)
+	if want := []string{"unsampled/movie.mkv"}; !slices.Equal(active, want) {
+		t.Fatalf("active = %v, want %v", active, want)
+	}
+	if want := []string{"Samples/clip2.mkv", "nested/sample-clips/clip3.mkv", "sample/clip.mkv"}; !slices.Equal(skipped, want) {
+		t.Fatalf("skipped = %v, want %v", skipped, want)
+	}
+}

@@ -65,7 +65,7 @@ export default function QueuePage() {
   const retryFailed = async () => {
     const agreed = await confirm({
       title: `Retry ${plural(failed(), "failed job")}?`,
-      description: "Failed jobs in every library start again from the first step.",
+      description: "Failed jobs in every library are queued to run again, reusing saved results when unchanged.",
       confirmLabel: `Retry ${plural(failed(), "failed job")}`,
     });
     if (!agreed) return;
