@@ -2,24 +2,26 @@
 #
 # anvil.toml holds the process settings: [daemon] and [web]. Libraries, flows,
 # and Arr connections live in the daemon's store and are created and edited in
-# the web UI. A daemon needs no configuration file at all to start; it then
-# listens on http://127.0.0.1:8484 and keeps its state under the system
-# temporary directory.
+# the web UI. A daemon needs no configuration file at all to start; it listens
+# on http://127.0.0.1:8484, keeps its store at /var/lib/anvil/anvil.db as root
+# or $XDG_STATE_HOME/anvil/anvil.db (~/.local/state/anvil/anvil.db) otherwise,
+# and keeps scratch and the default control socket under the system temporary
+# directory.
 #
 # The [daemon] keys from worker_count through log_level can also be changed on
 # the web UI's Settings page, which saves them in the store. A key written in
 # this file pins it: the UI shows it read-only, and only this file changes it.
-# Leave a key out to manage it in the UI. media_roots, the paths, and all of
-# [web] are file-only.
+# Leave a key out to manage it in the UI. media_roots, render_device, the paths,
+# and all of [web] are file-only.
 #
 # The [daemon] and [web] sections show defaults. Machine-specific daemon paths
 # and CPU counts use stable examples.
 
 [daemon]
 media_roots = [] # Absolute directory roots the web API may browse and assign to libraries. Empty leaves filesystem browsing and library locations unrestricted. Re-read on SIGHUP.
-temp_dir = "/var/lib/anvil/tmp" # Scratch directory for search samples and process logs. Encode artifacts are written on the destination filesystem as <name>.job-<id>.anvil-part: beside the destination when a flow replaces the file, under <destination>/.anvil-work when it moves the result. Defaults to anvil inside the system temporary directory.
+temp_dir = "/var/lib/anvil/tmp" # Scratch directory for search samples, process logs, and staged subtitle files. Encode artifacts are written on the destination filesystem as <name>.mkv.job-<id>.anvil-part: beside the destination when a flow replaces the file, under <destination>/.anvil-work when it moves the result. Defaults to anvil inside the system temporary directory.
 store_path = "/var/lib/anvil/anvil.db" # SQLite state path, on persistent storage: the store is the only copy of the libraries, flows, Arr connections, and daemon settings. Defaults to /var/lib/anvil/anvil.db as root, otherwise to anvil/anvil.db in $XDG_STATE_HOME or ~/.local/state; set it when there is no home directory. A missing directory is created 0700.
-render_device = "" # Absolute DRM render node. Empty uses /dev/dri/renderD128 for VAAPI and automatic device selection for QSV. File-only.
+render_device = "" # Absolute DRM render node for VAAPI and QSV. Empty uses /dev/dri/renderD128 for VAAPI and FFmpeg's automatic device selection for QSV. File-only; re-read on SIGHUP.
 control_socket = "/run/anvil/anvild.sock" # Daemon Unix socket. Defaults to anvild.sock inside temp_dir; must be absolute and outside the store's directory.
 worker_count = 2 # Simultaneous jobs. Defaults to the CPU count; integer >= 1.
 total_threads = 8 # Shared encode-thread budget. Defaults to the CPU count; integer >= 0.
@@ -38,161 +40,6 @@ log_level = "info" # Keep logs useful without excessive detail; "debug", "info",
 enabled = true # Serve the web UI and API; false runs the daemon with anvilctl alone.
 listen = "127.0.0.1:8484" # TCP address to listen on; "host:port". Changing it needs a restart.
 base_path = "" # URL path the UI and API are served under, such as "/anvil", for a reverse proxy that serves anvil beside other sites on one host. The proxy passes the path on unchanged. Empty serves from the root. Changing it needs a restart.
-# password_file = "/run/secrets/anvil-web" # File holding the single shared password, preferred over password. Its trailing newline is ignored. Re-read on SIGHUP.
+# password_file = "/run/secrets/anvil-web" # File holding the single shared password (recommended over password; do not set both). Trailing CR/LF is ignored. Re-read on SIGHUP.
 # password = "change-me" # Literal password, redacted by check-config --show. Set this or password_file; with neither, the UI asks for no sign-in.
 allow_unauthenticated = false # Accept a listen address other machines can reach without a password. Only for a network where everyone may change and delete the media.
-
-# ---------------------------------------------------------------------------
-# Import-only sections
-#
-# [profiles], [arrs], and [libraries] are what Anvil was configured with
-# before libraries moved into the store. They still parse, and the first start
-# of a daemon whose store has never seen them imports them once: every profile
-# a library uses becomes a flow that resolves to the same settings, and
-# include, exclude, and ignore_regex become the library's rules. After that
-# import the daemon ignores them and says so in its log at every start. Do not
-# add them to a new installation. A library whose imported flow does not
-# validate, or whose folders overlap another library's or temp_dir, is
-# imported paused. A library of kind "download" is imported paused too, with
-# its stable_for, package_mode, and ignorable_globs kept:
-# the flow it gets replaces files in place, so give it a flow that ends in a
-# Move file output to its old handoff_path before resuming it. The handoff
-# settings themselves are not imported, and neither is a media library's
-# replacement_mode. An Arr connection made in the web UI takes a literal key
-# only; api_key_file exists for this import.
-#
-# Names after profiles, arrs, and libraries are your own non-empty names. The
-# default profile section shows defaults; arr, library, and override sections
-# are examples.
-# ---------------------------------------------------------------------------
-
-[profiles.default-av1]
-container = "mkv" # Output container; only "mkv".
-
-[profiles.default-av1.video]
-codec = "av1" # Output video codec; "av1", "hevc"/"h265", or "h264"/"avc".
-accelerator = "software" # Encoder backend; "software", "qsv", "vaapi", or "amf".
-preset = "6" # Speed setting supported by the selected encoder. Empty uses its default.
-bit_depth = 10 # Preserve more tonal detail when the encoder supports it; 8 or 10.
-crf_min = 18 # Lowest search CRF; integer no greater than crf_max.
-crf_max = 40 # Highest search CRF; integer no lower than crf_min.
-samples = 0 # Search sample count; 0 uses one per 12 minutes, rounded up; integer from 0 through 100. Short inputs use one whole-file sample.
-hardest_samples = 0 # Samples the search keeps after its first CRF scores them all, the lowest scorers; 0 keeps every sample; integer from 0 through 100, no more than samples when samples is set.
-sample_duration = "20s" # Length of each search sample; positive Go duration, default "20s".
-metric = "vmaf" # Quality metric measured by FFmpeg; "vmaf" or "xpsnr".
-target = 95.0 # Minimum score for metric; number from 0 through 100. Required when metric is "xpsnr" (typical XPSNR target: 35-50).
-min_savings_percent = 20.0 # Minimum estimated video-only savings from sample sizes, including container overhead; number from 0 through 100.
-force_encode_on_no_fit = false # On no fit, use the best measured quality within the size limit, or the best measured quality overall if no candidate fits the size limit.
-skip_encode = false # Copy video instead of searching and encoding when policy requires it.
-ffmpeg_args = [] # Encoder parameter bundles of allow-listed value-only keys and value-only tuning option/value pairs shared by search and final encoding. Files, URLs, devices, filters, mapping, timing, and rate control are not accepted.
-
-[profiles.default-av1.crop]
-seek_offsets = [] # Sample crop candidates at these input offsets; an empty list spreads windows across the input instead; at most 100 non-negative Go duration strings.
-samples = 0 # Crop windows spread across the input, one per sample slice; 0 uses one per 3 minutes of runtime, clamped to 4-24 windows; 0 or integer from 2 through 100.
-frame_count = 300 # Frames analyzed at each seek offset; integer from 1 through 10000.
-limit = 64 # ffmpeg cropdetect black threshold; integer from 1 through 255.
-round = 16 # Round crop width and height to this multiple during detection; integer >= 1.
-reset_count = 0 # Reset cropdetect's largest-area history after this many frames; 0 disables reset; integer >= 0.
-min_retained_area_percent = 70.0 # Reject candidates retaining less source area and continue without cropping; finite number > 0 through 100.
-min_width = 128 # Reject a crop narrower than this encoder safety floor; integer >= 1.
-min_height = 128 # Reject a crop shorter than this encoder safety floor; integer >= 1.
-required_alignment = 2 # Require crop dimensions and offsets to be divisible by this encoder alignment; integer >= 1.
-
-# Detection unions the picture bounds every window reports. Dark scenes only
-# reveal part of the picture, so they can never veto the wider bounds another
-# window saw; the safety checks above are what reject an implausible candidate.
-# Unsafe crop candidates are recorded in job events and saved context, then
-# discarded before CRF search and encode; cached candidates are revalidated
-# before retries reuse them. Lower the retained-area threshold explicitly for
-# unusually wide content that legitimately needs a deeper crop.
-
-# Example override. These names match a canonical source codec family.
-# Each field is optional here: omit it to inherit video settings; argument lists append.
-
-[profiles.default-av1.video.overrides.hevc]
-codec = "av1" # Override output codec for matching sources; omit to inherit.
-accelerator = "software" # Override encoder backend for matching sources; omit to inherit.
-preset = "6" # Override encoder preset for matching sources; omit to inherit.
-bit_depth = 10 # Override output bit depth for matching sources; omit to inherit.
-crf_min = 18 # Override lowest CRF for matching sources; omit to inherit.
-crf_max = 40 # Override highest CRF for matching sources; omit to inherit.
-metric = "vmaf" # Override search metric for matching sources; omit to inherit. Changing the metric requires setting target too.
-target = 96.0 # Override the metric target for matching sources; omit to inherit.
-min_savings_percent = 40.0 # Override the savings floor for matching sources; omit to inherit.
-force_encode_on_no_fit = false # Override no-fit behavior for matching sources; omit to inherit.
-skip_encode = false # Copy matching video instead of encoding only when explicitly needed; omit to inherit.
-ffmpeg_args = [] # Append source-specific ffmpeg arguments.
-
-[profiles.default-av1.audio]
-languages_to_keep = [] # Retain original language plus chosen tags; language tags and "orig".
-keep_commentary = false # Keep commentary audio tracks.
-fallback = "keep_all" # Keep something when no requested audio matches; "keep_all", "keep_first", or "fail_job".
-unknown_as_original = false # Treat unlabeled streams as original when metadata supplies one.
-
-[profiles.default-av1.subtitles]
-languages_to_keep = [] # Retain original language plus chosen tags; language tags and "orig".
-keep_forced = false # Retain forced subtitles even when filtering.
-keep_sdh = false # Retain SDH subtitles for accessibility.
-keep_commentary = false # Keep commentary subtitle tracks.
-fallback = "keep_all" # Keep something when no requested subtitle matches; "keep_all", "keep_first", or "fail_job".
-unknown_as_original = false # Treat unlabeled subtitles as original when metadata supplies one.
-
-[profiles.default-av1.validation]
-duration_tolerance_seconds = 0.0 # Flag duration drift beyond this tolerance without failing the job; number >= 0.
-
-[profiles.default-av1.metadata]
-mode = "preserve" # Preserve or strip container metadata; "preserve" or "strip".
-track_titles = "strip" # Preserve, clear, or standardize stream titles; "preserve", "strip", or "standardize".
-
-[profiles.default-av1.attachments]
-mode = "preserve" # Preserve or strip; "preserve" or "strip".
-
-[profiles.default-av1.chapters]
-mode = "preserve" # Preserve or strip; "preserve" or "strip".
-
-[arrs.movies]
-type = "radarr" # Metadata provider kind; "radarr" or "sonarr".
-base_url = "http://radarr:7878" # Provider URL used for original-language lookup; non-empty URL.
-api_key_file = "/run/secrets/radarr-api-key" # Secret-file credential, preferred over api_key. Set this or api_key.
-
-[arrs.tv]
-type = "sonarr" # Metadata provider kind; "radarr" or "sonarr".
-base_url = "http://sonarr:8989" # Provider URL used for original-language lookup; non-empty URL.
-api_key = "replace-with-a-secret" # Literal credential, redacted by check-config --show. Set this or api_key_file.
-
-[libraries.movies]
-kind = "media" # Replace media in place or process downloader output; "media" or "download".
-path = "/srv/media/movies" # Root scanned for source files; non-empty path.
-profile = "default-av1" # Named encoding policy; existing profile name.
-scan_interval = "1h" # Override daemon scan cadence for this library; omit to use daemon.scan_interval; duration > 0 when set.
-priority = 0 # Prefer higher-priority libraries when work competes; integer.
-include = ["*.mkv", "*.mp4"] # Limit candidates to matching paths; empty matches all; doublestar glob patterns.
-exclude = ["**/.staging/**"] # Skip paths before candidate discovery; doublestar glob patterns.
-ignore_regex = ["(?i)/sample/"] # Record matching media as ignored; valid Go regular expressions.
-concurrency_limit = 0 # Cap active jobs from this library; 0 means no per-library cap; integer >= 0.
-arr = "movies" # Use this Arr instance for metadata; omit to disable lookup; existing arr name.
-
-[libraries.movies.media]
-replacement_mode = "replace" # Replace source files or publish a copy beside them; "replace" or "copy".
-
-[libraries.downloads]
-kind = "download" # Replace media in place or process downloader output; "media" or "download".
-path = "/srv/downloads/complete/tv" # Root scanned for source files; non-empty path.
-profile = "default-av1" # Named encoding policy; existing profile name.
-scan_interval = "5m" # Override daemon scan cadence for this library; omit to use daemon.scan_interval; duration > 0 when set.
-priority = 10 # Prefer higher-priority libraries when work competes; integer.
-include = ["*.mkv", "*.mp4"] # Limit candidates to matching paths; empty matches all; doublestar glob patterns.
-exclude = ["**/sample*/**", "**/*sample*"] # Skip paths before candidate discovery; doublestar glob patterns.
-ignore_regex = [] # Record matching media as ignored; valid Go regular expressions.
-concurrency_limit = 1 # Cap active jobs from this library; 0 means no per-library cap; integer >= 0.
-arr = "tv" # Use this Arr instance for metadata; omit to disable lookup; existing arr name.
-
-[libraries.downloads.download]
-handoff_path = "/srv/imports/tv" # Destination watched by the importer; non-empty path for download libraries.
-stable_for = "5m" # Fallback quiet period when no completion event is observed; close-write and moved-in transfers enqueue after debounce; duration >= 0.
-package_mode = "auto" # Treat a download as a file or directory; "auto", "directory", or "file".
-handoff_mode = "move" # Copy for safety or move when the downloader no longer needs it; "move" or "copy".
-preserve_relative_path = true # Keep the package-relative directory structure below handoff_path.
-cleanup_source_media = true # Delete source media only after a successful handoff.
-prune_empty_dirs = true # Remove empty release directories only with source cleanup.
-ignorable_globs = ["**/samples/**", "**/sample*/**", "**/*sample*", "**/*.txt", "**/*.url", "**/*.sfv", "**/*.srr", "**/*.nzb", "**/__MACOSX/**", "**/.DS_Store", "**/.nfs*"] # Excluded from download-package discovery and stability handling. During successful handoff source cleanup, matching paths may be deleted when cleanup_source_media and prune_empty_dirs are enabled. A non-empty list replaces the built-in default; doublestar glob patterns.

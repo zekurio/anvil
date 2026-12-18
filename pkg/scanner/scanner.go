@@ -689,7 +689,7 @@ func LikelyMediaFile(rel string) bool {
 func classifyMediaAsset(rel string) domain.MediaAssetRole {
 	lower := strings.ToLower(rel)
 	base := strings.ToLower(path.Base(rel))
-	if strings.Contains(lower, "/sample") || strings.Contains(base, "sample") {
+	if strings.Contains("/"+lower, "/sample") || strings.Contains(base, "sample") {
 		return domain.MediaAssetRoleSample
 	}
 	return domain.MediaAssetRolePrimaryVideo

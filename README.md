@@ -31,7 +31,8 @@ Anvil is early and changes often. Expect sharp edges.
 
 You need `ffmpeg` and `ffprobe` on `PATH`, built with your video encoder and
 with the `libvmaf` or `xpsnr` filter. The default flow uses `libsvtav1` and
-`libvmaf`. Building takes Go 1.26.4 or newer and Node.js 22.12 or newer.
+`libvmaf`. Building takes Go 1.26.4 or newer, Node.js 22.12 or newer, and
+pnpm 11 or newer.
 
 ```sh
 git clone https://github.com/zekurio/anvil
@@ -94,33 +95,34 @@ bin/anvilctl jobs
 
 ## Documentation
 
-The guides live in [`docs/`](docs/README.md):
+Flow nodes, encoder ranges, and CLI flags are documented in the product itself:
 
-| Guide | What it covers |
-| --- | --- |
-| [Libraries](docs/libraries.md) | Folders, scanning, download intake, and the rules that decide which files are queued. |
-| [Flows](docs/flows.md) | How a flow is evaluated, and every node with its options and defaults. |
-| [Queue and jobs](docs/jobs.md) | The pipeline, job states, retries, and the worker and thread budget. |
-| [Video](docs/video.md) | CRF search, fixed CRF, encoder arguments, crop, HDR, and Dolby Vision. |
-| [Audio and subtitles](docs/audio-subtitles.md) | Track selection, audio codecs and their limits, and the `orig` language. |
-| [Publishing](docs/publishing.md) | Part files, the publish journal, and validation. |
-| [Web UI access and security](docs/security.md) | Passwords, sessions, reverse proxies, `media_roots`, and file modes. |
-| [Configuration](docs/configuration.md) | `anvil.toml`, the Settings page, `check-config`, `preflight`, and reloads. |
-| [Deployment](docs/deployment.md) | The NixOS module, and running without Nix. |
-| [Operating with anvilctl](docs/anvilctl.md) | Commands, selectors, exit codes, cleanup, and backups. |
-| [Upgrading](docs/upgrading.md) | Moving from a TOML-configured Anvil to the store. |
-| [Development](docs/development.md) | The dev shell, `make` targets, tests, and the flake outputs. |
+- Run `anvilctl help` (and `anvilctl help COMMAND`) for the CLI reference.
+- Run `anvild check-config --show` for effective process settings, or see
+  [`examples/anvil.toml`](examples/anvil.toml) and
+  [`examples/anvil-reference.toml`](examples/anvil-reference.toml).
+- Use the flow editor and **Test on a file** to inspect node options, defaults,
+  encoder limits, and the generated `ffmpeg` command.
+- See [`nix/modules/anvil.nix`](nix/modules/anvil.nix) for the full NixOS module
+  option reference.
 
-[`examples/anvil.toml`](examples/anvil.toml) is a minimal config, and
-[`examples/anvil-reference.toml`](examples/anvil-reference.toml) documents
-every setting and its default.
+Operational guides in `docs/`:
+
+- [Deployment and security](docs/deployment.md): NixOS module, building without
+  Nix, `anvil.toml` and `SIGHUP` reloads, passwords, reverse proxies,
+  `media_roots`, file modes, and backups.
+- [Operational behavior](docs/operations.md): journaled publish and conflict
+  recovery, already-processed detection, sidecar subtitles and Bazarr, `orig`
+  fallback, HDR/Dolby Vision, and scanner exclusions.
 
 ## Contributing
 
 Found a bug or have an idea?
 [Open an issue](https://github.com/zekurio/anvil/issues/new).
-[`docs/development.md`](docs/development.md) covers building and testing, and
-[`AGENTS.md`](AGENTS.md) the branch, commit, and code conventions.
+[`Makefile`](Makefile) lists the build and check targets (`nix develop` or
+`direnv allow` provides the toolchain), [`web/README.md`](web/README.md) covers
+the frontend, and [`AGENTS.md`](AGENTS.md) covers architecture and code
+conventions.
 
 ## License
 

@@ -113,8 +113,15 @@ func runStagingCleanup(ctx context.Context, e *env, args []string) error {
 	if err != nil {
 		return err
 	}
+	return emitStagingCleanup(e, response)
+}
+
+func emitStagingCleanup(e *env, response control.StagingCleanupResponse) error {
 	if e.json {
-		return writeJSON(e.out, response)
+		if err := writeJSON(e.out, response); err != nil {
+			return err
+		}
+		return stagingCleanupError(response)
 	}
 	return writeStagingCleanup(e.out, e.errOut, response)
 }

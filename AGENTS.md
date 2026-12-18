@@ -14,7 +14,7 @@
   `domain.Profile` for one probed file.
 - Data flow: `pkg/scanner` applies each library's allow/deny rules and enqueues
   jobs into `pkg/store`, `pkg/scheduler` leases them under a thread budget
-  (`pkg/resources`) and leaves paused libraries out, `pkg/worker` runs a
+  (`pkg/resources`) and leaves paused and disabled libraries out, `pkg/worker` runs a
   `pkg/pipeline` of named blocks (`probe`, `flow`, `subtitle-cleanup`,
   `crop-detect`, `audio-cleanup`, `stage`, `crf-search`, `encode`,
   `validate`, `publish`, `cleanup`). Each block lives in its own package and
@@ -43,10 +43,12 @@
   `pkg/process/kill_unix.go`, `cmd/anvild/ownership_*`), with inotify stubbed
   out off Linux and `flake.nix` exposing `devShells` for darwin while
   `packages`/`apps` stay Linux-only.
-- `README.md` is the introduction and quick start. Operator documentation
-  lives in `docs/`, one guide per topic, indexed by `docs/README.md` and the
-  table in `README.md`. Update the guide when the behavior it describes
-  changes, and put new detail there, not in the README.
+- `README.md` is the introduction and quick start. Operator docs stay lean in
+  `docs/deployment.md` and `docs/operations.md` (deployment, security, reverse
+  proxies, backups, and non-obvious runtime contracts). Do not hand-mirror flow
+  node catalogs, encoder limits, CLI flags, or NixOS options into prose: the
+  web UI (`pkg/flow`, `pkg/video`), `anvilctl help`, `anvild check-config --show`,
+  and `nix/modules/anvil.nix` own those references.
 - The default branch is `main` and it is the only long-lived branch; use `main`
   or `origin/main` for diffs.
 - Go `1.26.4` with a deliberately small dependency set: `BurntSushi/toml`,
@@ -210,8 +212,8 @@ process output goes to per-attempt log files plus artifact events
   `--shutdown-timeout` override, and the web API refuses a value for a pinned
   key. Precedence is option, file, store, default.
   `DaemonOverrides.Problems` and `Validate` share one set of daemon rules.
-  `media_roots`, the paths, and `[web]` stay file-only: a signed-in browser
-  must never widen its own confinement. `[libraries]`, `[profiles]`, and `[arrs]`
+  `media_roots`, `render_device`, the paths, and `[web]` stay file-only: a
+  signed-in browser must never widen its own confinement. `[libraries]`, `[profiles]`, and `[arrs]`
   decode into `Config.Legacy` and are import-only: `store.ImportLegacyConfig`
   reads them once, and nothing at runtime may look at them.
   `Config.Libraries` and `Config.Arrs` are the snapshot of the store, which
@@ -310,50 +312,40 @@ process output goes to per-attempt log files plus artifact events
   `currentSchemaVersion` and add a migration entry, never edit an old one.
   Bump `minReadOnlySchemaVersion` too when the migration changes something
   `preflight` reads.
-- Schema version 8 added `flows`, `libraries`, `arrs`, and `meta`. `meta`
-  records one-time actions (the seeded `Default AV1` flow, the legacy import)
-  so they never run twice: a deleted default flow stays deleted, and a TOML
-  file edited later is never imported again. It also holds the one setting
-  kept there, `daemon_settings`: the JSON of `config.DaemonOverrides` saved in
-  the web UI (`DaemonSettings`, `SetDaemonSettings`), replaced as a whole and
-  removed when nothing is saved. Flows carry a revision, and
-  `UpdateFlow` refuses a stale one with `ErrRevisionConflict`. `DeleteLibrary`
-  removes the library with its jobs, sources, and scan records in one
-  transaction. Jobs that only wait go with it. It refuses with a
-  `LibraryBusyError` (`ErrActiveWork`) in two cases: a worker holds a job
-  (`leased`, `running`, `validating`, `replacing`, or still listed by
-  `scheduler.RunningJobs`, which covers a canceled job whose attempt is
-  winding down), or a publish journal is at `prepared`, `published`, or
-  `source_cleaned`. A journal in `conflict` does not refuse it. The same
-  transaction reads where the deleted jobs staged and returns it
-  (`store.DeletedJob`); the web API removes those part files after the
-  delete (`controlapi.Service.RemoveParts`). A flow or Arr connection still
-  assigned to a library is not deleted (`InUseError`).
-- Schema version 9 dropped `libraries.kind`. A download library's
-  `stable_for`, `package_mode`, and `ignorable_globs` moved to the top of its
-  settings JSON with `reprocess` on; its handoff settings and a media
-  library's replacement mode were dropped. A legacy TOML download library is
-  imported paused, because the flow its profile becomes replaces in place.
-- Schema version 10 added the `published_outputs` ledger and the jobs
-  columns `forced` and `video_result` (rebuilt ahead of the checkpoint, as
-  version 8 did), and dropped `reprocess` from the library settings. The
-  publish journal records the artifact's `marker.Sample` when it prepares an
-  operation (`PublishOperation.ContentSample`), from the artifact because an
-  importer may take a handed-off file before the job completes, and
-  `CompleteJobOccurrence` copies it into the ledger in its transaction. The
-  ledger has no foreign key: it outlives pruning and library deletion.
-  `video_result` (`domain.VideoResult`) names what decided a copied video.
-- Schema version 11 gave `libraries` a surrogate integer `id` primary key
-  (with `name TEXT NOT NULL UNIQUE COLLATE NOCASE`) and a `disabled` column.
-  Library names are free-form (1–80 printable runes, no control characters)
-  and can be renamed via `UpdateLibrary(ctx, id, ...)`, which atomically
-  updates `jobs`, `media_sources`, `library_scans`, `source_scans`,
-  `published_outputs`, and any `check.library` flow nodes (bumping their
-  revision). Web API routes key libraries by `id` (`/api/v1/libraries/{id}`).
-  A disabled library skips filesystem watches, scheduled and manual scans,
-  requeueing, and job leasing while preserving its files and job history.
-- Schema version 12 added `media_assets.subtitle_files`. The read-only
-  handle selects it, so `minReadOnlySchemaVersion` is 12 as well.
+- Store tables and invariants (current schema v12, `minReadOnlySchemaVersion`
+  is 12 because `preflight` reads `media_assets.subtitle_files`):
+  - `meta` records one-time actions (the seeded `Default AV1` flow, the legacy
+    import) so they never run twice: a deleted default flow stays deleted, and
+    a TOML file edited later is never imported again. It also holds
+    `daemon_settings` (JSON of `config.DaemonOverrides`, replaced as a whole
+    and removed when empty).
+  - `flows` carry a revision, and `UpdateFlow` refuses a stale one with
+    `ErrRevisionConflict`. A flow or Arr connection still assigned to a library
+    cannot be deleted (`InUseError`).
+  - `libraries` use a surrogate integer `id` primary key (`name TEXT NOT NULL
+    UNIQUE COLLATE NOCASE`, free-form 1–80 printable runes, no control chars)
+    plus `paused` and `disabled` flags. Libraries have no kind; publication
+    mode lives on flow output nodes. `UpdateLibrary(ctx, id, ...)` atomically
+    renames across `jobs`, `media_sources`, `library_scans`, `source_scans`,
+    `published_outputs`, and `check.library` flow nodes (bumping their
+    revision). Disabled libraries skip filesystem watches, scheduled/manual
+    scans, requeueing, and job leasing while preserving files and history.
+  - `DeleteLibrary` removes the library with its jobs, sources, and scan
+    records in one transaction. Waiting jobs go with it. It refuses with
+    `LibraryBusyError` (`ErrActiveWork`) when a worker holds a job (`leased`,
+    `running`, `validating`, `replacing`, or listed by `scheduler.RunningJobs`,
+    covering a canceled job winding down) or a publish journal is in flight
+    (`prepared`, `published`, or `source_cleaned`). A `conflict` journal does
+    not block deletion. The transaction returns staged destinations
+    (`store.DeletedJob`), and the web API cleans up their part files afterwards
+    (`controlapi.Service.RemoveParts`).
+  - `published_outputs` records each published artifact's `marker.Sample`
+    (captured in `PublishOperation.ContentSample` when prepared, since an
+    importer may take a handed-off file before completion, then copied into the
+    ledger inside `CompleteJobOccurrence`). It has no foreign key so it
+    outlives pruning and library deletion. `jobs.forced` bypasses the
+    already-processed check, and `jobs.video_result` (`domain.VideoResult`)
+    names what decided a copied video.
 - A scan that finds a file denied skips every job of it that only waits
   (`pending` or `retrying`, whatever its attempt count) and has no unresolved
   publish journal. A job a worker holds is left alone. The skipped ids go
@@ -394,11 +386,15 @@ process output goes to per-attempt log files plus artifact events
   The `flow` step itself is never checkpointed. Attempt-local output is never
   resumed except through the publish journal.
 - `validate` is observational: `validate.Block.Run` logs and returns `nil` even
-  on `ErrValidationFailed`. A missing artifact is the one hard failure. Native CRF search in `pkg/search` is the encode acceptance authority. A fixed CRF skips the search and is checked against the encoder's range (`video.QualityRange`).
+  on `ErrValidationFailed`. Missing (`ErrOutputMissing`) and unusable
+  (`ErrOutputUnusable`: empty, non-regular, stat error, unreadable by ffprobe)
+  artifacts, plus cancellation, are hard failures. Native CRF search in
+  `pkg/search` is the encode acceptance authority. A fixed CRF skips the search
+  and is checked against the encoder's range (`video.QualityRange`).
 - HDR signalling (color tags, HDR10 static metadata, Dolby Vision record and
   RPU) comes from `probe.FFProbe`, which also decodes the first frames of the
   primary video. Re-encodes drop the Dolby Vision RPU, so
-  `ffmpeg.videoCopyState` copies video whose base layer is not viewable on its
+  `ffmpeg.VideoCopyState` copies video whose base layer is not viewable on its
   own (profile 5, 10.0), whatever the flow resolved.
 - `pkg/audio` plans each kept track as copy or encode. The per-codec layout
   and bitrate limits in `pkg/audio/plan.go` are measured against real ffmpeg;
@@ -409,9 +405,10 @@ process output goes to per-attempt log files plus artifact events
   overwrite an existing destination, and record intent before mutating the
   filesystem. The `stage` step plans the destination (`replace.PlanDestination`)
   and the artifact is written on the destination filesystem as
-  `<name>.job-<id>.anvil-part` (beside the destination for a replace, under
+  `<name>.mkv.job-<id>.anvil-part` (beside the destination for a replace, under
   `<destination>/.anvil-work` for a move, so an importer never sees it), so publish is fsync + hardlink + unlink, never a bulk copy; `pkg/staging` keeps only
-  scratch (search samples) under `temp_dir`.
+  scratch (search samples, staged UTF-8 subtitle files, and process logs) under
+  `temp_dir`.
 - The default `store_path` is persistent, never under a temporary directory:
   `config.SystemStorePath` (`/var/lib/anvil/anvil.db`) as root, otherwise
   `anvil/anvil.db` in `$XDG_STATE_HOME` (when absolute) or `~/.local/state`.
@@ -461,8 +458,9 @@ const typeSubtitlesDropImage = "subtitles.drop_image"
 
 - One node type owns one part of `domain.Profile`, and its `apply` writes only
   that part. This is what makes "the last node on the path wins" true.
-  `video.encode` and `video.copy` share the video part on purpose, and
-  `output.replace` and `output.move` the publish part.
+  `video.encode` and `video.copy` share the video part on purpose,
+  `subtitles.keep` and `subtitles.remove_all` share `Subtitles.RemoveAll`, and
+  `output.replace` and `output.move` share the publish part.
 - Whatever no node sets comes from `baseProfile`: a remux that copies and
   keeps everything. A new profile field needs a base value that leaves the
   file alone.
@@ -478,12 +476,12 @@ const typeSubtitlesDropImage = "subtitles.drop_image"
   edges. `Validate` reports a larger one with a single issue and reads no
   further, so every analysis may assume the bound. Keep new analyses linear
   in the size of the graph.
-- `video.encode`'s `ffmpeg_args` is an allow-list
-  (`ffmpeg.ValidateEncoderArgs`): the three encoder parameter bundles, each
-  limited to its own list of value-only keys (`encoderParams`), and a fixed
-  set of value-only tuning options. Add an option or a key only when its
-  value cannot name a file, URL, device, stream, or filter. Do not turn
-  either list into a deny-list.
+- `video.encode`'s `ffmpeg_args` is a per-encoder allow-list
+  (`ffmpeg.ValidateEncoderArgs`): each encoder in `pkg/video/encoders.go`
+  declares its own `ParamsOption` (for software encoders, limited to its own
+  list of value-only keys in `encoderParams`) and `TuningOptions`. Add an
+  option or a key only when its value cannot name a file, URL, device, stream,
+  or filter. Do not turn either list into a deny-list.
 - `flow.Canonical` fingerprints checkpoints and tells flows apart. A change in
   what a graph does must change its canonical form. Position, label, node and
   edge order, and spelling out a default must not.
@@ -562,8 +560,9 @@ func (s *Server) getLibrary(w http.ResponseWriter, r *http.Request) {
 - An Arr API key enters through `ArrWrite.APIKey` only. No response carries a
   key (`api_key_set` says whether there is one), and the API cannot set
   `api_key_file`; an imported key file stays until a literal key replaces it.
-  `metadata.Resolver` refuses redirects and reads at most `maxResponseBytes`
-  of a response.
+  `metadata.Resolver` refuses redirects and bounds responses
+  (`maxResponseBytes` 4 MiB for parse lookups, `maxListResponseBytes` 64 MiB
+  for library lists).
 - Paths that come from a browser are untrusted. The flow dry run only probes a
   regular file inside a library root, with symlinks resolved, and checks the
   library before it asks the filesystem, so a path outside every library gets

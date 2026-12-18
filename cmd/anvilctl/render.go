@@ -296,6 +296,10 @@ func writeStagingCleanup(out io.Writer, errOut io.Writer, response control.Stagi
 	}); err != nil {
 		return err
 	}
+	return stagingCleanupError(response)
+}
+
+func stagingCleanupError(response control.StagingCleanupResponse) error {
 	if len(response.Errors) > 0 {
 		return fmt.Errorf("staging cleanup completed with %d errors", len(response.Errors))
 	}

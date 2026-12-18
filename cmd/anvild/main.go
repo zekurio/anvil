@@ -830,7 +830,7 @@ Every live operation is asked of the running daemon with anvilctl:
   anvilctl scan [LIBRARY]
   anvilctl stats [LIBRARY]
   anvilctl requeue --library NAME RELATIVE_PATH
-  anvilctl staging cleanup [--older-than DURATION] [--dry-run]
+  anvilctl staging cleanup [--older-than DURATION] [--dry-run] [--legacy-parts]
   anvilctl backup DESTINATION
   anvilctl help [COMMAND]
 

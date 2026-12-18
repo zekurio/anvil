@@ -83,3 +83,35 @@ func TestJobListingGroupsWithoutLosingIdentity(t *testing.T) {
 		t.Fatalf("expected only input filenames in rows\n%s", text)
 	}
 }
+
+func TestStagingCleanupExitMatchesBetweenHumanAndJSON(t *testing.T) {
+	withErrors := control.StagingCleanupResponse{
+		Root: "/var/lib/anvil/tmp/staging", OlderThan: "24h",
+		Candidates: 1, Errors: []string{"/var/lib/anvil/tmp/staging/job-1-attempt-1: permission denied"},
+	}
+
+	var humanOut, humanErr bytes.Buffer
+	err := emitStagingCleanup(&env{out: &humanOut, errOut: &humanErr}, withErrors)
+	if err == nil || exitCode(err) != exitFailed {
+		t.Fatalf("human err = %v (exit %d), want exitFailed", err, exitCode(err))
+	}
+
+	var jsonOut, jsonErr bytes.Buffer
+	err = emitStagingCleanup(&env{out: &jsonOut, errOut: &jsonErr, json: true}, withErrors)
+	if err == nil || exitCode(err) != exitFailed {
+		t.Fatalf("json err = %v (exit %d), want exitFailed", err, exitCode(err))
+	}
+	var decoded control.StagingCleanupResponse
+	if err := json.Unmarshal(jsonOut.Bytes(), &decoded); err != nil {
+		t.Fatalf("invalid json stdout %q: %v", jsonOut.String(), err)
+	}
+	if !reflect.DeepEqual(decoded, withErrors) {
+		t.Fatalf("decoded = %+v, want %+v", decoded, withErrors)
+	}
+
+	clean := control.StagingCleanupResponse{Root: "/var/lib/anvil/tmp/staging", OlderThan: "24h", Candidates: 1, Removed: 1}
+	jsonOut.Reset()
+	if err := emitStagingCleanup(&env{out: &jsonOut, errOut: &jsonErr, json: true}, clean); err != nil {
+		t.Fatalf("clean json err = %v, want nil", err)
+	}
+}
